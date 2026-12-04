@@ -21,7 +21,7 @@ to build, run, visualise and compare simulations.
 - [Project Structure](#project-structure)
 - [Workflow](#workflow)
 - [File Formats](#file-formats)
-- [Sample Runs](#sample-runs)
+- [Examples](#examples)
 - [Command Line](#command-line)
 - [Keyboard Shortcuts](#keyboard-shortcuts)
 - [License](#license)
@@ -37,7 +37,7 @@ to build, run, visualise and compare simulations.
 | **Output** | `.grid` (text) or `.gridb` (binary) results; PNG export at 200 dpi |
 | **GUI** | PySide6 (Qt 6): TOML editor with curve editors, runner with live preview, viewer, run comparison |
 | **Visualisation** | 9 plot types: maps, cross-sections, time series, strat columns, net-change maps |
-| **Speed** | Optional numba compilation: every sample runs in under a minute |
+| **Speed** | Optional numba compilation: the 160 × 100-node examples run in seconds to a few minutes |
 | **Reproducible** | float32 arithmetic in a fixed order: the same input gives the same output file, with or without numba |
 
 ---
@@ -80,10 +80,11 @@ pip install -r requirements.txt  # numpy, PySide6, matplotlib, numba
 ```bash
 # GUI
 python sedarch_gui.py
-python sedarch_gui.py input/carboclastics.toml   # open a run file
+python sedarch_gui.py examples/04_birdsfoot_lobes/run.toml   # open a run file
 
 # Command line
-python -m sedarch input/carboclastics.toml       # writes output/carboclastics_out.grid
+python -m sedarch examples/04_birdsfoot_lobes/run.toml
+# writes examples/04_birdsfoot_lobes/output/result.gridb
 ```
 
 ---
@@ -100,16 +101,17 @@ SedArch_Python_GUI_v1/
 │   ├── core/               # sediment columns, grid operations, geometry
 │   └── processes/          # waves, dispersion, channels, basins, growth,
 │                           # tectonics, faults
-├── input/                  # 40 sample run files (*.toml)
-│   ├── maps/               # bathymetry and tectonic maps (.grid)
-│   ├── curves/             # sea-level, growth, dispersion curves (.toml)
-│   └── imported/           # scattered points for bathymetry import
+├── examples/               # 21 depositional-system examples
+│   ├── <NN_name>/          # run.toml, maps/, curves/, NOTE.md, output/
+│   ├── make_examples.py    # builds the example inputs
+│   ├── run_examples.py     # runs them, several at a time
+│   └── check_examples.py   # measures and summary figures
 └── docs/
     ├── FILE_FORMATS.md     # run files, maps, results
     └── ENGINE.md           # engine layout, step loop, Python API
 ```
 
-Results are written to `output/` (created by the first run).
+Each run writes its result to the `output` path given in its run file.
 
 ---
 
@@ -136,12 +138,12 @@ time; everything else in the file (other groups, comments, `include` curves) is 
 changed fields, checks that the text is valid TOML, and writes the file.
 
 **Curve editors** — a table with a live chart. Rows can be added, removed and edited, or
-loaded from a curve file (`curve = [[x, y], ...]`, as in `input/curves/`). An edited curve
+loaded from a curve file (`curve = [[x, y], ...]`, as in `examples/*/curves/`). An edited curve
 is written into the run file as an inline array.
 
-Paths in a run file are relative to the run folder: the folder above `input/` for files kept
-in an `input/` folder (as in the samples: `"input/maps/..."`, `"output/..."`), otherwise the
-run file's own folder.
+Paths in a run file are relative to the run folder: the project folder for the examples
+(their paths read `"examples/<name>/maps/..."`) and for files kept in an `input/` folder
+(`"input/maps/..."`), otherwise the run file's own folder.
 
 ---
 
@@ -205,13 +207,13 @@ A run is described in a TOML file:
 
 ```toml
 title = "A trivial example of dispersion"
-output = "output/simple_out.grid"  # .grid (text) or .gridb (binary)
+output = "output/result.gridb"  # .grid (text) or .gridb (binary)
 
 [grid]
 cellside = 100  # m
 
 [bathymetry]
-file = "input/maps/top_slope_4p_60x40.grid"  # or values = [...], or plane = {...}
+file = "maps/bathymetry.grid"  # or values = [...], or plane = {...}
 
 [sediments]
 diameters = [10, 1, 0.1]  # mm
@@ -222,11 +224,11 @@ start = -1000  # ka
 step_duration = 20  # ka
 step_count = 10
 sealevel = -100  # m
-sealevel_curve = { include = "input/curves/sealevel_rise.toml" }
+sealevel_curve = { include = "curves/sealevel.toml" }
 
 [[dispersion]]
 factor = 0.1  # m^2/ka
-level_curve = { include = "input/curves/dispersion_curve.toml" }
+level_curve = { include = "curves/disp_level.toml" }
 ```
 
 Process groups are `[[dispersion]]`, `[[growth]]`, `[[channel]]`, `[[wave]]`,
@@ -243,65 +245,25 @@ See [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) for the complete reference.
 
 ---
 
-## Sample Runs
+## Examples
 
-The 40 samples in `input/` show each process. Run any of them from the GUI or the command
-line, from the project folder.
+[`examples/`](examples/README.md) holds 21 runs (160 × 100 nodes of 100 m, 50 steps of
+2 ka), one per classic depositional setting, each with its nearest real-world analog and
+what to check:
 
-| File | Processes | Grid (nodes) | Steps |
-|---|---|---|---|
-| `agg_small.toml` | Growth | 3 × 4 | 50 |
-| `aggradation.toml` | Growth | 10 × 10 | 10 |
-| `atoll.toml` | Growth · Waves · Sea level | 61 × 41 | 30 |
-| `atoll_add.toml` | Growth · Waves · Sea level | 61 × 41 | 30 |
-| `atoll_mult.toml` | Growth · Waves · Sea level | 61 × 41 | 30 |
-| `basins.toml` | Channels · Sea level | 61 × 41 | 20 |
-| `bathymetry_import.toml` | Dispersion · Sea level (bathymetry from scattered points) | 61 × 41 | 5 |
-| `carb_mound.toml` | Growth · Waves · Sea level | 61 × 41 | 20 |
-| `carb_reef.toml` | Growth · Waves · Sea level | 61 × 41 | 20 |
-| `carboclastics.toml` | Dispersion · Growth · Sea level | 61 × 41 | 100 |
-| `carbonates.toml` | Growth · Sea level | 61 × 41 | 100 |
-| `delta.toml` | Dispersion · Channels · Sea level | 61 × 41 | 40 |
-| `dispersion.toml` | Dispersion · Sea level | 61 × 41 | 10 |
-| `dispersion_long.toml` | Dispersion · Sea level | 61 × 41 | 100 |
-| `dispersion_long_sealevel.toml` | Dispersion · Sea level (with an initial `sealevel`) | 61 × 41 | 100 |
-| `fault_normal.toml` | Dispersion · Channels · Faults · Sea level | 61 × 41 | 40 |
-| `fault_pullapart.toml` | Dispersion · Channels · Faults · Sea level | 61 × 41 | 30 |
-| `fault_thrust.toml` | Dispersion · Growth · Faults · Sea level | 61 × 41 | 30 |
-| `fluvial.toml` | Growth · Channels · Sea level | 61 × 41 | 5 |
-| `fluvial_long.toml` | Dispersion · Growth · Channels · Sea level | 61 × 41 | 50 |
-| `fluvial_multi.toml` | Dispersion · Channels · Sea level | 160 × 100 | 11 |
-| `fluvial_simple.toml` | Growth · Channels · Sea level | 61 × 41 | 3 |
-| `fluvial_volve_1.toml` | Dispersion · Growth · Sea level (stage 1 of 4) | 160 × 100 | 16 |
-| `fluvial_volve_2.toml` | Dispersion · Channels · Sea level (continues stage 1) | 160 × 100 | 10 |
-| `fluvial_volve_3.toml` | Dispersion · Growth · Sea level (continues stage 2) | 160 × 100 | 16 |
-| `fluvial_volve_4.toml` | Dispersion · Channels · Sea level (continues stage 3) | 160 × 100 | 5 |
-| `idle.toml` | Sea level only (no transport) | 4 × 3 | 16 |
-| `simple.toml` | Dispersion | 4 × 3 | 1 |
-| `single_cell.toml` | Growth (single cell test) | 2 × 2 | 2 |
-| `stage_1.toml` | Dispersion · Growth · Sea level (stage 1 of 2; tectonics factor 0) | 61 × 41 | 5 |
-| `stage_2.toml` | Dispersion · Channels · Tectonics · Sea level (continues stage 1) | 61 × 41 | 5 |
-| `tectonics.toml` | Dispersion · Tectonics · Sea level | 61 × 41 | 100 |
-| `time_curves.toml` | Dispersion · Channels · Waves · Sea level (two channel groups switched by time curves) | 35 × 35 | 10 |
-| `turb_erosive.toml` | Dispersion · Channels · Sea level | 61 × 41 | 50 |
-| `turb_fan.toml` | Dispersion · Channels · Sea level | 61 × 41 | 10 |
-| `turb_fan_long.toml` | Dispersion · Growth · Channels · Sea level | 61 × 41 | 40 |
-| `turb_mound.toml` | Dispersion · Channels · Sea level | 61 × 41 | 9 |
-| `turbidites.toml` | Dispersion · Channels · Sea level | 61 × 41 | 50 |
-| `waves.toml` | Waves · Sea level | 61 × 41 | 3 |
-| `waves_mound.toml` | Dispersion · Waves · Sea level | 61 × 41 | 10 |
+| Group | Examples |
+|---|---|
+| Alluvial and fluvial | coalescing alluvial fans · braided gravel plain · meandering river |
+| Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · strandplain |
+| Carbonates | ooid ramp · rimmed shelf · atoll · mixed reef–river shelf · pinnacle reefs |
+| Deep water | basin-floor turbidite fan · gullied slope |
+| Tectonic basins | half-graben lake · thrust-front foreland wedge · pull-apart trough |
+| Sea level | forced regression · transgression · highstand–lowstand cycles · incised valley fill |
 
-Runs that continue an earlier stage (`continue_from`) read that stage's result from
-`output/`, so run the stages in order (`stage_1` before `stage_2`, `fluvial_volve_1` to `_4`).
-
-### Depositional-system examples
-
-[`examples/`](examples/README.md) holds 21 larger runs (160 × 100 nodes, 100 ka), one per
-classic depositional setting: alluvial fans, braided and meandering rivers, river-, wave-
-and tide-influenced deltas, strandplains, carbonate ramps, rimmed shelves, atolls,
-pinnacle reefs, turbidite fans, slope gullies, rift, foreland and pull-apart basins, and
-sea-level-driven sequences. Each names its nearest real-world analog and what to check,
-and `examples/check_examples.py` draws maps and sections to compare with it.
+Each folder holds the run file, its maps and curves, a note, and the result with a summary
+figure (`output/summary.png`: maps, thickness, composition and two sections).
+`examples/check_examples.py` prints measures to compare with the analog. See
+[`examples/README.md`](examples/README.md) for the full table, run times and how to run them.
 
 ---
 
@@ -311,13 +273,13 @@ Run from the project folder:
 
 ```bash
 # One run
-python -m sedarch input/carboclastics.toml
+python -m sedarch examples/10_lagoon_ring/run.toml
 
-# Several in turn (stage_2 continues from stage_1's result)
-python -m sedarch input/stage_1.toml input/stage_2.toml
+# Several in turn (a run with continue_from reads the result of the one before)
+python -m sedarch stage_1.toml stage_2.toml
 
 # Show the keyword text a run file is turned into (no run)
-python -m sedarch --keyword input/simple.toml
+python -m sedarch --keyword examples/10_lagoon_ring/run.toml
 ```
 
 Each result goes to the `output` file of its run file. Relative paths are taken from the
@@ -329,7 +291,7 @@ The engine can also be used from Python, with a callback after every step (see
 ```python
 from sedarch.model.simulation import Simulation
 
-sim = Simulation("input/waves.toml",
+sim = Simulation("examples/08_ooid_ramp/run.toml",
                  step_callback=lambda step, total, time, top, sealevel: False)
 sim.run()
 ```

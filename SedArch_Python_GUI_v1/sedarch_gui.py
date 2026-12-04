@@ -604,8 +604,7 @@ class CurveEditorDialog(QDialog):
     def __init__(self, title: str, data: np.ndarray,
                  x_label="X", y_label="Y", parent=None, start_dir=None):
         super().__init__(parent)
-        self._start_dir = start_dir or str(Path(__file__).parent / "input"
-                                           / "curves")
+        self._start_dir = start_dir or str(_samples_dir())
         self.setWindowTitle(f"Edit Curve — {title}")
         self.setMinimumSize(700, 500)
         self._data = data.copy() if data is not None else np.zeros((0, 2))
@@ -742,12 +741,21 @@ class CurveEditorDialog(QDialog):
 
 def run_dir_for(path: str) -> str:
     """Folder a run file's relative paths are taken from: the folder above
-    'input/' for files kept in an input folder (as the samples, whose paths
-    read "input/maps/..."), else the run file's own folder."""
+    'input/' for files kept in an input folder (paths read "input/maps/..."),
+    the folder above 'examples/' for an example (paths read
+    "examples/<name>/maps/..."), else the run file's own folder."""
     d = Path(path).resolve().parent
     if d.name.lower() == "input":
         return str(d.parent)
+    if d.parent.name.lower() == "examples":
+        return str(d.parent.parent)
     return str(d)
+
+
+def _samples_dir() -> Path:
+    """Folder the file dialogs open in: input/ if present, else examples/"""
+    here = Path(__file__).parent
+    return here / "input" if (here / "input").is_dir() else here / "examples"
 
 
 def _toml_num(x) -> str:
@@ -1262,7 +1270,7 @@ class InputEditorWidget(QWidget):
         self._parse_into_fields(_DEFAULT_TOML)
 
     def _on_open(self):
-        default_dir = str(Path(__file__).parent / "input")
+        default_dir = str(_samples_dir())
         path, _ = QFileDialog.getOpenFileName(
             self, "Open TOML run file", default_dir,
             "TOML run files (*.toml);;All files (*)")
@@ -1276,7 +1284,7 @@ class InputEditorWidget(QWidget):
             self._write_file(self._toml_path)
 
     def _on_save_as(self):
-        default_dir = str(Path(__file__).parent / "input")
+        default_dir = str(_samples_dir())
         path, _ = QFileDialog.getSaveFileName(
             self, "Save TOML run file", default_dir,
             "TOML run files (*.toml);;All files (*)")
@@ -1732,7 +1740,7 @@ class RunWidget(QWidget):
             self.rundir_edit.setText(run_dir_for(text))
 
     def _browse_input(self):
-        default_dir = str(Path(__file__).parent / "input")
+        default_dir = str(_samples_dir())
         p, _ = QFileDialog.getOpenFileName(self, "Input TOML", default_dir,
                                             "TOML run files (*.toml);;All files (*)")
         if p:
