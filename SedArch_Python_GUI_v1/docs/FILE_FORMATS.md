@@ -8,30 +8,44 @@
 
 ## 1. Run file (`.toml`)
 
-A run is described in a TOML file. Example (`input/dispersion_long.toml`):
+A run is described in a TOML file. Example (`examples/08_ooid_ramp/run.toml`):
 
 ```toml
-title = "Dispersion"
-output = "output/dispersion_long_out.grid"  # .grid (text) or .gridb (binary)
+title = "Ooid ramp: carbonate ramp without a rim"
+output = "examples/08_ooid_ramp/output/result.gridb"  # .grid (text) or .gridb (binary)
 
 [grid]
 cellside = 100  # m
 
 [bathymetry]
-file = "input/maps/top_slope_4p_60x40.grid"
+file = "examples/08_ooid_ramp/maps/bathymetry.grid"
 
 [sediments]
-diameters = [20, 10, 5, 1]  # mm
-base_fractions = [0.25, 0.25, 0.25, 0.25]
+diameters = [2, 0.25, 0.02, 1]  # mm
+base_fractions = [0, 0.3, 0.7, 0]
 
 [time]
-step_duration = 20  # ka
-step_count = 100
-sealevel_curve = { include = "input/curves/sealevel_cycles_rise_15ma.toml" }
+start = 0
+step_duration = 2  # ka
+step_count = 50
+sealevel = 0  # m
+sealevel_curve = [[0, 0]]  # constant
 
 [[dispersion]]
-factor = 0.1  # m^2/ka
-level_curve = { include = "input/curves/dispersion_curve.toml" }
+factor = 0.05  # m2/ka
+level_curve = { include = "examples/08_ooid_ramp/curves/disp_level.toml" }
+
+[[wave]]
+factor = 1
+sources = [  # azimuth (deg), amplitude (m), period (s)
+  [90, 1, 8],
+]
+
+[[growth]]
+factor = 1.5  # m/ka
+sed_id = 4
+level_curve = { include = "examples/08_ooid_ramp/curves/carb_level.toml" }
+energy_curve = { include = "examples/08_ooid_ramp/curves/carb_energy.toml" }
 ```
 
 ### TOML syntax
@@ -75,7 +89,7 @@ and `nan` are not supported. A key given twice is an error.
   `[name]`. A group with factor 0 is off.
 - **Curves and tables** (`*_curve`, `sources`, `trace`): rows
   `[[a, b], [c, d], ...]`, or `{ include = "file.toml" }`, a TOML file holding
-  one array key (`input/curves/*.toml` use `curve = [...]`). Curves are
+  one array key (`examples/*/curves/*.toml` use `curve = [...]`). Curves are
   interpolated linearly and hold their first or last value outside their range.
 - **Maps** (`map`, `base_fractions` entries): a `.grid` file or
   `{ values = [[...], ...] }`. All maps must have the size of the bathymetry.

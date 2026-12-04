@@ -6,14 +6,14 @@ The `sedarch` package is the SedArch simulation engine. File formats are in
 ## Running
 
 ```bash
-python -m sedarch input/simple.toml                       # one run
-python -m sedarch input/stage_1.toml input/stage_2.toml   # runs in turn
-python -m sedarch --keyword input/simple.toml             # print the keyword text, no run
+python -m sedarch examples/08_ooid_ramp/run.toml             # one run
+python -m sedarch stage_1.toml stage_2.toml                  # runs in turn
+python -m sedarch --keyword examples/08_ooid_ramp/run.toml   # print the keyword text, no run
 ```
 
 Relative paths in a run file (maps, curves, `output`) are taken from the
-current folder, so the samples are run from the project folder
-(`input/...`, `output/...`). With the environment variable `WSC_RP` set, they
+current folder, so the examples are run from the project folder
+(`examples/<name>/...`). With the environment variable `WSC_RP` set, they
 are taken from the run file's folder instead. The log goes to stderr.
 
 From Python:
@@ -25,7 +25,7 @@ def on_step(step, total, time, top, sealevel):
     print(step, total, time, top.shape, sealevel)
     return False            # True stops the run after this step
 
-sim = Simulation("input/waves.toml", step_callback=on_step)
+sim = Simulation("examples/08_ooid_ramp/run.toml", step_callback=on_step)
 sim.run()                   # False when the input could not be read
 sim.ok, sim.cancelled, sim.v.outfile
 ```
