@@ -4,11 +4,3 @@ __pycache__/
 *.nbc
 .DS_Store
 .venv/
-validation/
-
-# Sample input and output folders are kept locally only
-/input/
-/output/
-
-# Example results are kept, run logs (local paths) are not
-examples/*/output/run.log
