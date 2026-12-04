@@ -294,6 +294,15 @@ line, from the project folder.
 Runs that continue an earlier stage (`continue_from`) read that stage's result from
 `output/`, so run the stages in order (`stage_1` before `stage_2`, `fluvial_volve_1` to `_4`).
 
+### Depositional-system examples
+
+[`examples/`](examples/README.md) holds 21 larger runs (160 × 100 nodes, 100 ka), one per
+classic depositional setting: alluvial fans, braided and meandering rivers, river-, wave-
+and tide-influenced deltas, strandplains, carbonate ramps, rimmed shelves, atolls,
+pinnacle reefs, turbidite fans, slope gullies, rift, foreland and pull-apart basins, and
+sea-level-driven sequences. Each names its nearest real-world analog and what to check,
+and `examples/check_examples.py` draws maps and sections to compare with it.
+
 ---
 
 ## Command Line

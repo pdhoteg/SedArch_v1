@@ -1,0 +1,7 @@
+# sea level (time ka, m): fall, lowstand, rise
+curve = [
+  [0, 0],
+  [20, -60],
+  [70, -60],
+  [100, 5],
+]
