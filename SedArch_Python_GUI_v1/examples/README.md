@@ -48,7 +48,7 @@ Each folder holds:
 | `maps/*.grid` | Bathymetry and any growth, tectonics or subsidence maps |
 | `curves/*.toml` | Dispersion, carbonate and sea-level curves |
 | `NOTE.md` | Setting, nearest analog and what to check |
-| `output/` | Created by the run (not kept in the repository) |
+| `output/` | Created by the run
 
 ## Running
 

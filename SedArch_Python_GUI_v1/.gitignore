@@ -4,8 +4,11 @@ __pycache__/
 *.nbc
 .DS_Store
 .venv/
-output/
 validation/
-input/regularize_paramfile.txt
-input/imported/large.irap
-input/imported/PlatformReworked.hdf5
+
+# Sample input and output folders are kept locally only
+/input/
+/output/
+
+# Example results are kept, run logs (local paths) are not
+examples/*/output/run.log
