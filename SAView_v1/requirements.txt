@@ -1,6 +1,0 @@
-PyQt6>=6.4.0
-PyOpenGL>=3.1.6
-PyOpenGL-accelerate>=3.1.6
-numpy>=1.22.0
-tomli>=2.0; python_version < "3.11"
-h5py>=3.8
