@@ -9,6 +9,7 @@ the results.
 |--------|------------|
 | [`SedArch_Python_GUI_v1/`](SedArch_Python_GUI_v1) | the SedArch simulation engine (Python) and its desktop GUI (PySide6): run files, runner, viewer, run comparison |
 | [`SAView_v1/`](SAView_v1) | SAView, a GPU-accelerated 4D viewer of stratigraphic models (PyQt6, OpenGL) |
+| [`SedArchPostPro_v1/`](SedArchPostPro_v1) | SedArchPostPro: 4D viewer and post-processing tools for SedArch models (PySide6, OpenGL): fitdepth, rockprops, wells, crop, avgmaps, regrid, mcstats, ParaView/NetCDF and GPM HDF5 export |
 
 ---
 
