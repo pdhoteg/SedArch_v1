@@ -1,0 +1,22 @@
+title = "Dispersion with initial sea level"
+output = "output/dispersion_long_sealevel_out.grid"
+
+[grid]
+cellside = 100
+
+[bathymetry]
+file = "input/maps/top_slope_4p_60x40.grid"
+
+[sediments]
+diameters = [20, 10, 5, 1]
+base_fractions = [0.25, 0.25, 0.25, 0.25]
+
+[time]
+step_duration = 20
+step_count = 100
+sealevel = -100
+sealevel_curve = { include = "input/curves/sealevel_cycles_rise_15ma.toml" }
+
+[[dispersion]]
+factor = 0.1
+level_curve = { include = "input/curves/dispersion_curve.toml" }

@@ -1,0 +1,25 @@
+title = "A trivial example of dispersion"
+output = "output/simple_out.grid"  # Output file
+
+[grid]
+cellside = 100  # Square cell size in m
+
+[bathymetry]
+values = [  # Initial bathymetry (elevation) in m
+  [10, 20, 30, 40],
+  [20, 30, 40, 50],
+  [30, 40, 50, 60],
+]
+
+[sediments]
+diameters = [10, 1, 0.1]  # Diameters in mm
+base_fractions = [0.34, 0.33, 0.33]  # Base sediment proportions
+
+[time]
+start = -1000  # Start time in ka
+step_duration = 20  # Step duration in k
+step_count = 1  # Number of steps
+sealevel = -100  # Initial sea level in m
+
+[[dispersion]]
+factor = 0.1  # Base dispersion factor (m^2/ka)

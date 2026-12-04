@@ -1,0 +1,180 @@
+"""Rank and conversion of raw grid-file values.
+
+Types (as core/types.h):
+  Vec       1-D float32 array
+  Grid      2-D float32 array (n_rows = nx, n_cols = ny), value (ix, iy)
+  Volume    3-D float32 array (nx, ny, nz)
+  GridData  list of Volume
+  Curve     1-D complex64 array
+  CurveList list of Curve
+  TableList list of Grid
+"""
+
+from __future__ import annotations
+
+import sys
+
+import numpy as np
+
+F32 = np.float32
+C64 = np.complex64
+
+
+def empty_vec():
+    return np.zeros(0, F32)
+
+
+def empty_grid():
+    return np.zeros((0, 0), F32)
+
+
+def empty_volume():
+    return np.zeros((0, 0, 0), F32)
+
+
+def empty_curve():
+    return np.zeros(0, C64)
+
+
+def resize(a: np.ndarray, shape) -> np.ndarray:
+    """Resized copy: keep the elements that fit, new elements are 0"""
+    shape = tuple(int(s) for s in shape)
+    if a.shape == shape:
+        return a
+    out = np.zeros(shape, a.dtype)
+    if a.ndim == len(shape) and a.size and out.size:
+        sl = tuple(slice(0, min(s, t)) for s, t in zip(a.shape, shape))
+        out[sl] = a[sl]
+    return out
+
+
+def set_size(a: np.ndarray, shape) -> np.ndarray:
+    """New size: the same number of elements keeps the memory (the
+    values in column-major order), otherwise new (here: zero) values"""
+    shape = tuple(int(s) for s in shape)
+    if a.shape == shape:
+        return a
+    if a.size == int(np.prod(shape)):
+        return a.reshape(-1, order='F').reshape(shape, order='F').copy()
+    return np.zeros(shape, a.dtype)
+
+
+def rank_used_data(mod):
+    """(rank, nx, ny, nz, nw) of a GridData"""
+    nw = len(mod)
+    nx = ny = nz = 0
+    if nw > 0:
+        nx, ny, nz = mod[0].shape
+    if nx * ny * nz * nw <= 0:
+        return 0, nx, ny, nz, nw
+    if nw > 1:
+        r = 4
+    elif nz > 1:
+        r = 3
+    elif ny > 1:
+        r = 2
+    elif nx > 1:
+        r = 1
+    else:
+        r = 0
+    return r, nx, ny, nz, nw
+
+
+def convert_value(mod):
+    if not mod:
+        return None
+    if rank_used_data(mod)[0] > 0:
+        return None
+    return F32(mod[0][0, 0, 0])
+
+
+def convert_vec(mod):
+    if not mod:
+        return None
+    r, nx, ny, nz, nw = rank_used_data(mod)
+    if r <= 1:
+        return mod[0][:, 0, 0].copy()
+    return None
+
+
+def convert_grid(mod):
+    if not mod:
+        return None
+    r, nx, ny, nz, nw = rank_used_data(mod)
+    if r <= 2:
+        return mod[0][:, :, 0].copy()
+    if nz == 1 and ny == 1:
+        lay = np.zeros((nx, nw), F32)
+        for i in range(nw):
+            lay[:, i] = mod[i][:, 0, 0]
+        return lay
+    return None
+
+
+def convert_volume(mod):
+    if not mod:
+        return None
+    r, nx, ny, nz, nw = rank_used_data(mod)
+    if r <= 3:
+        return mod[0].copy()
+    if nz == 1:
+        vol = np.zeros((nx, ny, nw), F32)
+        for i in range(nw):
+            vol[:, :, i] = mod[i][:, :, 0]
+        return vol
+    return None
+
+
+def convert_curve(mod):
+    if not mod:
+        return None
+    r, nx, ny, nz, nw = rank_used_data(mod)
+    if r > 2 or nx != 2:
+        return None
+    s = mod[0][:, :, 0]
+    cur = np.zeros(ny, C64)
+    cur.real = s[0, :]
+    cur.imag = s[1, :]
+    return cur
+
+
+def convert_curve_list(mod):
+    if not mod:
+        return None
+    r, nx, ny, nz, nw = rank_used_data(mod)
+    if r != 2 or nx != 2:
+        return None
+    out = []
+    for _ in range(nz):
+        s = mod[0][:, :, 0]
+        cur = np.zeros(ny, C64)
+        cur.real = s[0, :]
+        cur.imag = s[1, :]
+        out.append(cur)
+    return out
+
+
+def convert_table_list(mod):
+    if not mod:
+        return None
+    r, nx, ny, nz, nw = rank_used_data(mod)
+    if r > 3:
+        return None
+    if nx < 3:
+        return None  # Tables must have 3 or more columns
+    return [mod[0][:, :, iz].copy() for iz in range(nz)]
+
+
+def append_data(mod, modtoapp) -> bool:
+    if not modtoapp:
+        return True
+    if not mod:
+        mod.extend(modtoapp)
+        return True
+    if mod[0].size != modtoapp[0].size:
+        print('ERROR: Attempting to append unequal models', file=sys.stderr)
+        print('       Probably repeated parameter with different dimensions',
+              file=sys.stderr)
+        return False
+    mod.extend(modtoapp)
+    return True

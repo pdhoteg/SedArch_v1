@@ -1,0 +1,44 @@
+title = "Turbidites"
+output = "output/turbidites_out.grid"
+
+[grid]
+cellside = 100
+
+[bathymetry]
+# INCLUDE = "input/maps/top_slope_4p_60x40.grid"
+file = "input/maps/top_slope_break_5p_1p_60x40.grid"
+
+[sediments]
+diameters = [1.0, 0.1, 0.01, 0.001]
+base_fractions = [0.25, 0.25, 0.25, 0.25]
+
+[time]
+start = 0
+sealevel = 150
+sealevel_curve = [
+  [0, 150],
+]
+# INCLUDE = "input/curves/sealevel_simple.grid"
+
+step_duration = 3
+step_count = 50
+
+[[dispersion]]
+# GROWTH_FACTOR = 0.5
+# GROWTH_SED_ID = 1
+# GROWTH_FACTOR = 0.5
+# GROWTH_SED_ID = 2
+
+factor = 0.1
+level_curve = { include = "input/curves/dispersion_curve.toml" }
+
+[[channel]]
+factor = 1
+rework_factor = 0.1
+event_period = 1  # kiloyears
+event_duration = 1  # seconds
+# CHANNEL_SOURCES =
+# 500 2000 10000000 0 0
+sources = [
+  [500, 2000, 10000000, 0.25, 0.25, 0.25, 0.25],
+]

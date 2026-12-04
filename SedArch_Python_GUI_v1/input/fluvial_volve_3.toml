@@ -1,0 +1,30 @@
+title = "Fluvial Volve stage 3"
+output = "output/fluvial_volve_3_out.grid"
+continue_from = "output/fluvial_volve_2_out.grid"
+
+[time]
+sealevel_curve = { include = "input/curves/sealevel_rise.toml" }
+step_duration = 125
+step_count = 16
+
+[[growth]]
+# INCLUDE = "input/curves/sealevel_simple.grid"
+
+factor = 0.001
+sed_id = 1
+
+[[growth]]
+factor = 0.001
+sed_id = 2
+
+[[growth]]
+factor = 0.001
+sed_id = 3
+
+[[growth]]
+factor = 0.001
+sed_id = 4
+
+[[dispersion]]
+factor = 0.02
+level_curve = { include = "input/curves/dispersion_curve.toml" }

@@ -7,6 +7,7 @@ the results.
 
 | Folder | What it is |
 |--------|------------|
+| [`SedArch_Python_GUI_v1/`](SedArch_Python_GUI_v1) | the SedArch simulation engine (Python) and its desktop GUI (PySide6): run files, runner, viewer, run comparison |
 | [`SAView_v1/`](SAView_v1) | SAView, a GPU-accelerated 4D viewer of stratigraphic models (PyQt6, OpenGL) |
 
 ---

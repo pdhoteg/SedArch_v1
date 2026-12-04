@@ -1,0 +1,34 @@
+title = "Turbidites with high erosion near the head"
+output = "output/turb_erosive_out.grid"
+
+[grid]
+cellside = 100  # Cell side in m
+
+[bathymetry]
+file = "input/maps/top_slope_break_5p_1p_60x40.grid"
+
+[sediments]
+diameters = [1.0, 0.1, 0.01, 0.001]  # Sediment diameters in mm
+base_fractions = [0.25, 0.25, 0.25, 0.25]  # Base sediment proportion
+
+[time]
+start = 0  # Initial time in ka
+sealevel = 150  # Initial sea level in m
+sealevel_curve = [  # Sea-level curve (if single entry: constant)
+  [0, 150],
+]
+step_duration = 3  # Step duration in ka
+step_count = 50  # Initial sea level in m
+
+[[dispersion]]
+factor = 0.1  # Base dispersion factor (m^2/ka)
+level_curve = { include = "input/curves/dispersion_curve.toml" }  # Dispersion factor multiplier as function of depth
+
+[[channel]]
+factor = 1  # Channel flow and sediment input multiplier
+rework_factor = 0.1  # Inensity of channel reworking (transverse transport)
+event_period = 1  # Every how often a flow event occurs (ka)
+event_duration = 1  # Duration of initial flow (in seconds)
+sources = [  # Channel sources (X(m), Y(m), Water(m^3/s), SED1 (m^3/s) ...
+  [500, 2000, 10000000, 0.25, 0.25, 0.25, 0.25],
+]

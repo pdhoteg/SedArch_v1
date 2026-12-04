@@ -1,0 +1,44 @@
+title = "Fluvial Volve stage 1"
+output = "output/fluvial_volve_1_out.grid"
+
+[grid]
+cellside = 100
+
+[bathymetry]
+file = "input/maps/top_slope_01p_160x100_bumps.grid"
+
+[sediments]
+diameters = [5.0, 2.0, 0.5, 0.05]
+base_fractions = [0.25, 0.25, 0.25, 0.25]
+
+[time]
+start = -56000
+sealevel_curve = { include = "input/curves/sealevel_rise.toml" }
+step_duration = 500
+step_count = 16
+
+[[growth]]
+# INCLUDE = "input/curves/sealevel_simple.grid"
+
+factor = 0.001
+sed_id = 1
+time_curve = { include = "input/curves/growth_curve2.toml" }
+
+[[growth]]
+factor = 0.001
+sed_id = 2
+time_curve = { include = "input/curves/growth_curve2.toml" }
+
+[[growth]]
+factor = 0.001
+sed_id = 3
+time_curve = { include = "input/curves/growth_curve2.toml" }
+
+[[growth]]
+factor = 0.003
+sed_id = 4
+time_curve = { include = "input/curves/growth_curve1.toml" }
+
+[[dispersion]]
+factor = 0.02
+level_curve = { include = "input/curves/dispersion_curve.toml" }

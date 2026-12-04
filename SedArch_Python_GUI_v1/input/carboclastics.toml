@@ -1,0 +1,27 @@
+title = "Carboclastics: carbonate growth and dispersion"
+output = "output/carboclastics_out.grid"  # Output file
+
+[grid]
+cellside = 100  # cell side in m
+
+[bathymetry]
+file = "input/maps/top_slope_4p_60x40.grid"  # Initial topographic surface
+
+[sediments]
+diameters = [1, 0.01, 2]  # Sediment diameters in mm
+base_fractions = [0.5, 0.5, 0.0]  # Basement sediment proportions
+
+[time]
+sealevel = -50  # Initial sea level in m
+step_duration = 20  # Step duration in ka
+step_count = 100  # Number of steps
+sealevel_curve = { include = "input/curves/sealevel_cycles_rise_15ma.toml" }  # Sea-level curve
+
+[[dispersion]]
+factor = 0.1  # Base dispersion coefficient in m^2/ka
+level_curve = { include = "input/curves/dispersion_curve.toml" }  # Dispersion multiplier as function of depth
+
+[[growth]]
+factor = 0.1  # Base growth factor in m/ka
+sed_id = 3  # ID of sediment that grows
+level_curve = { include = "input/curves/carb_level_growth.toml" }  # Growth multiplier as function of depth

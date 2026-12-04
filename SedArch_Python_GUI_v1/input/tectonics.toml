@@ -1,0 +1,26 @@
+title = "Tectonics example"
+output = "output/tectonics_out.grid"  # Output file
+
+[grid]
+cellside = 100  # Cell side in m
+
+[bathymetry]
+file = "input/maps/top_slope_4p_60x40.grid"  # Initial topography
+
+[sediments]
+diameters = [10, 1, 20]  # Sediment diameters in mm
+base_fractions = [0.5, 0.4, 0.1]  # Base sediment proportions
+
+[time]
+start = 0  # Initial time in ka
+step_duration = 20  # Step duration in ka
+step_count = 100  # Number of steps
+sealevel_curve = { include = "input/curves/sealevel_cycles_rise_15ma.toml" }  # Sea-level curve (if single entry: constant
+
+[[dispersion]]
+factor = 0.2  # Base dispersion factor (m^2/ka)
+level_curve = { include = "input/curves/dispersion_curve.toml" }  # Dispersion factor multiplier as function of depth
+
+[[tectonics]]
+factor = 0.01  # Base uplift rate (m/ka)
+map = "input/maps/tectonics_fault_60x40.grid"  # Uplift multiplier map

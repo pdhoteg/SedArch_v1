@@ -1,0 +1,29 @@
+title = "Very simple waves example"
+output = "output/waves_out.grid"  # Output file
+
+[grid]
+cellside = 100  # Cell side in m
+
+[bathymetry]
+file = "input/maps/top_slope_4p_60x40.grid"  # Initial topography
+
+[sediments]
+diameters = [1.0, 0.1]  # Sediment diameters in mm
+base_fractions = [0.5, 0.5]  # Base sediment proportions
+
+[time]
+start = 0  # Initial time in ka
+sealevel = 0  # Initial sea level in m
+step_duration = 3  # Step duration in ka
+step_count = 3  # Number of steps
+sealevel_curve = [  # Sea-level curve (time in ka, level in m)
+  [0, 0],
+  [60, 30],
+]
+
+[[wave]]
+factor = 1.0  # Wave intensity multiplier
+sed_factor = 8.0  # Wave action on sediment transport multiplier
+sources = [  # Azimuth [deg], amplitude [m], period [s]
+  [50, 1, 10],
+]

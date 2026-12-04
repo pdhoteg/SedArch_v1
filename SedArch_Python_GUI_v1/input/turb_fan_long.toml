@@ -1,0 +1,51 @@
+title = "A slightly larger example of turbidite channels and fan"
+output = "output/turb_fan_long_out.grid"  # Output file
+
+[grid]
+cellside = 100  # Cell side in m
+
+[bathymetry]
+file = "input/maps/top_slope_break_5p_1p_60x40.grid"  # Initial topography
+
+[sediments]
+diameters = [2.0, 1.0, 0.1, 0.05]  # Sediment diameters in mm
+base_fractions = [0.25, 0.25, 0.25, 0.25]  # Base sediment proportions
+
+[time]
+start = 0  # Initial time in ka
+sealevel = 150  # Initial sea level in m
+step_duration = 3  # Step duration in ka
+step_count = 40  # Number of steps
+sealevel_curve = [  # Sea-level curve (if single entry: constant)
+  [0, 150],
+  [120, 300],
+]
+
+[[growth]]
+# Accumulation rates (m/ka) and IDs of 4 different sediment types
+factor = 0.03
+sed_id = 1
+
+[[growth]]
+factor = 0.03
+sed_id = 2
+
+[[growth]]
+factor = 0.03
+sed_id = 3
+
+[[growth]]
+factor = 0.03
+sed_id = 4
+
+[[dispersion]]
+factor = 0.1
+
+[[channel]]
+factor = 2  # Channel flow and sediment input multiplier
+rework_factor = 0.01  # Inensity of channel reworking (transverse transport)
+event_period = 1  # Every how often a flow event occurs (ka)
+event_duration = 1  # Duration of initial flow (in seconds)! seconds
+sources = [  # Channel sources (X(m), Y(m), Water(m^3/s), SED1 (m^3/s) ...
+  [500, 2400, 2000000, 1, 1, 1, 1],
+]

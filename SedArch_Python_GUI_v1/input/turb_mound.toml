@@ -1,0 +1,37 @@
+title = "Turbidites diverted by a mound"
+output = "output/turb_mound_out.grid"  # Output file
+
+[grid]
+cellside = 100  # Cell side in m
+
+[bathymetry]
+file = "input/maps/top_mound_60x40.grid"  # Initial topography
+
+[sediments]
+diameters = [2.0, 1.0, 0.1, 0.05]  # Sediment diameters in mm
+base_fractions = [0.25, 0.25, 0.25, 0.25]  # Base sediment proportions
+
+[time]
+start = 0  # Initial time in ka
+step_duration = 3  # Step duration in ka
+step_count = 9  # Number of steps
+sealevel = 150  # Initial sea level in m
+sealevel_curve = [  # Sea-level curve (if single entry: constant)
+  [0, 150],
+]
+
+[[dispersion]]
+# INCLUDE = "input/curves/sealevel_simple.grid"
+
+factor = 0.1  # Base dispersion factor (m^2/ka
+
+[[channel]]
+# INCLUDE = "input/curves/dispersion_curve.grid"
+
+factor = 1  # Channel flow and sediment input multiplier
+rework_factor = 0.02  # Inensity of channel reworking (transverse transport)
+event_period = 1  # Every how often a flow event occurs (ka)
+event_duration = 1  # Duration of initial flow (in seconds
+sources = [  # Channel sources (X(m), Y(m), Water(m^3/s), SED1 (m^3/s) ...
+  [500, 2400, 1000000, 1, 1, 1, 1],
+]

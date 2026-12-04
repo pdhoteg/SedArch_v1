@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.nbi
+*.nbc
+.DS_Store
+.venv/
+output/
+validation/
+input/regularize_paramfile.txt
+input/imported/large.irap
+input/imported/PlatformReworked.hdf5
