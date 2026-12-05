@@ -1,14 +1,16 @@
 """Model state and the initial state of a run.
 
-The state is the sediment columns, the surface (`top`), the tectonic uplift
-and the maps the processes share (wave energy). The initial state is built
-from the run settings: from the bathymetry and basement fractions of a new
-run, or from the layers of an earlier result (`continue_from`). The output
-file starts with a header and the layers of the initial state.
+The state is the sediment columns, the surface (`top`), the tectonics and
+the maps the processes share (wave energy, wave currents, sheet flow,
+turbidity). The initial state is built from the run settings: from the
+bathymetry and basement fractions of a new run, or from the layers of an
+earlier result (`continue_from`), whose last maps are carried on. The
+output file starts with a header and the layers of the initial state.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 from dataclasses import dataclass, field
@@ -19,14 +21,19 @@ from ..config import RunConfig
 from ..core.column_grid import ColumnGrid
 from ..core.sediment_column import SedColumn
 from ..errors import InputError
+from ..io import grid_data as gd
 from ..io import grid_writer as gw
 from ..io.numbers import format_g
-from ..io.result_file import ResultLayer, read_result
+from ..io.result_file import Result, ResultLayer, read_result
 from ..io.surface_import import GridGeometry, import_surface
 from ..io.surface_names import layer_surface_name
 from ..numerics import REAL
+from ..processes.isostasy import flexure_on, thermal_on
 
-WAVE_MAPS = ('WAVE_ERG_MAP', 'WAVE_ERGVX_MAP', 'WAVE_ERGVY_MAP')
+KEPT_MAPS = ('FAULT_THROW', 'FLEX_DEFLECTION', 'THERMAL_SUBS')
+OTHER_MAPS = ('WAVE_ERG_MAP', 'WAVE_ERGVX_MAP', 'WAVE_ERGVY_MAP',
+              'WAVE_CUR_VX_MAP', 'WAVE_CUR_VY_MAP', 'SFLOW_DISCHARGE_MAP',
+              'SFLOW_DEPTH_MAP', 'TURBIDITY_MAP')
 
 
 def _empty_grid():
@@ -38,7 +45,7 @@ class ModelState:
     columns: ColumnGrid
     top: np.ndarray                 # surface (m), (nx, ny)
     cellside: REAL
-    time: REAL                       # ka
+    time: REAL                      # ka
     sealevel_curve: np.ndarray
     output: str                     # result file ("" = standard output)
     numlayers: int                  # layers of the initial state
@@ -47,10 +54,18 @@ class ModelState:
     wave_energy: np.ndarray = field(default_factory=_empty_grid)
     wave_energy_x: np.ndarray = field(default_factory=_empty_grid)
     wave_energy_y: np.ndarray = field(default_factory=_empty_grid)
-    # fault throw of the last step (None if the run has no active faults)
-    fault_throw: np.ndarray | None = None
-    # wave maps the initial state holds (WAVE_MAPS names)
-    initial_wave_maps: frozenset = frozenset()
+    current_x: np.ndarray = field(default_factory=_empty_grid)
+    current_y: np.ndarray = field(default_factory=_empty_grid)
+    sheet_discharge: np.ndarray = field(default_factory=_empty_grid)
+    sheet_depth: np.ndarray = field(default_factory=_empty_grid)
+    turbidity: np.ndarray = field(default_factory=_empty_grid)
+    # names of the maps of the last step of the result continued from
+    carried: frozenset = frozenset()
+    carried_fault_throw: np.ndarray | None = None
+    carried_flexure: np.ndarray | None = None
+    carried_thermal: np.ndarray | None = None
+    # the surfaces of the initial state, as written
+    surfaces_written: list = field(default_factory=list)
 
     @property
     def continued(self) -> bool:
@@ -68,33 +83,13 @@ class _Header:
     rotation: REAL
 
 
-def _dims(shape):
-    return f'{shape[0]}x{shape[1]}'
-
-
-def _fresh_layer(cfg: RunConfig, top) -> ResultLayer:
-    """The one layer of the initial state of a new run"""
-    t = cfg.time
-    time = t.start if t.start is not None else REAL(0)
-    if t.sealevel is not None:
-        sealevel = t.sealevel
-    elif len(t.sealevel_curve):
-        sealevel = REAL(t.sealevel_curve[0].imag)
-    else:
-        sealevel = REAL(0)
-    lay = ResultLayer(time=time, timeprev=time, sealevel=sealevel, top=top)
-    if cfg.initial_tectonics is not None:
-        lay.tectonics = cfg.initial_tectonics
-    return lay
-
-
 def _import_bathymetry(cfg: RunConfig, hdr: _Header, log) -> np.ndarray:
     g = cfg.grid
     geom = GridGeometry()
-    geom.xorigin = float(g.xorigin)
-    geom.yorigin = float(g.yorigin)
-    geom.cellside = float(g.cellside)
-    geom.rotation = float(g.rotation)
+    geom.xorigin = float(hdr.xorigin)
+    geom.yorigin = float(hdr.yorigin)
+    geom.cellside = float(hdr.cellside)
+    geom.rotation = float(hdr.rotation)
     geom.nx = g.nx
     geom.ny = g.ny
     top = import_surface(cfg.resolve(cfg.bathymetry_file),
@@ -108,62 +103,15 @@ def _import_bathymetry(cfg: RunConfig, hdr: _Header, log) -> np.ndarray:
     return top
 
 
-def _create_basement(columns: ColumnGrid, top, sed, hdr: _Header, log):
-    """Basement fractions: one map for each sediment, one number for each
-    sediment, or equal fractions of the sediments of the diameters (of 3
-    sediments if there are none)"""
-    nx, ny = top.shape
-    maps = sed is not None and sed.ndim == 3
-    if sed is not None and len(sed):
-        numsed = sed.shape[-1]
-        fracs = sed
-    else:
-        if hdr.diameters is not None and len(hdr.diameters):
-            numsed = len(hdr.diameters)
-        else:
-            print('WARNING: Basement sediment fractions not found\n'
-                  '    Assuming 3 sediment types of equal proportions',
-                  file=log)
-            numsed = 3
-        fracs = np.full(numsed, REAL(1.0) / REAL(numsed), REAL)
-    print(f'Number of sediment types used = {numsed}', file=log)
-    SedColumn.set_num_sediments(numsed)
-    if maps:
-        if sed.shape[:2] != (nx, ny):
-            raise InputError('the basement fraction maps are '
-                             f'{_dims(sed.shape)}, the bathymetry is '
-                             f'{_dims(top.shape)}')
-        columns.create_basement_map(nx, ny, sed)
-    else:
-        columns.create_basement(nx, ny, fracs)
-
-    if hdr.diameters is not None and len(hdr.diameters):
-        if len(hdr.diameters) < numsed:
-            raise InputError(f'{len(hdr.diameters)} sediment diameters for '
-                             f'{numsed} sediments')
-    else:
-        # 10^(n/2 - 1) mm for the first, each next one 10 times finer
-        diam = REAL(10.0 ** (numsed // 2 - 1))
-        d = np.zeros(numsed, REAL)
-        for i in range(numsed):
-            d[i] = diam
-            diam = REAL(diam / REAL(10.0))
-        print('WARNING: Sediment diameters not found, using (in mm): ' +
-              ' '.join(format_g(x) for x in d), file=log)
-        hdr.diameters = d
-    SedColumn.set_sed_trans_from_diam(hdr.diameters)
-    return numsed
-
-
 def _start_output(path: str, hdr: _Header, log):
     if path:
-        print(f"OUTPUT file: '{path}'", file=log)
+        print(f"Result file: '{path}'", file=log)
         parent = os.path.dirname(path)
         if parent and not os.path.isdir(parent):
             try:
                 os.makedirs(parent, exist_ok=True)
             except OSError:
-                raise InputError('unable to create the output folder '
+                raise InputError('cannot create the folder of the result: '
                                  f'"{parent}"')
         gw.clear_file(path)
     gw.write_string(path, 'TITLE', hdr.title)
@@ -174,32 +122,54 @@ def _start_output(path: str, hdr: _Header, log):
     gw.write_float(path, 'ROTATION', hdr.rotation)
 
 
-def _write_layer(path, lay: ResultLayer, prevtop, columns, first: bool,
-                 faults: bool):
-    """Write one layer of the initial state. The first one is the basement
-    (fractions of the columns), the others the fractions they were read
-    with. faults: whether the run has active faults."""
+def _write_layer(cfg, path, ilayer, time, sealevel, top, columns, sed,
+                 maps, kept):
+    """Write one initial layer: the basement (ilayer 0) with the
+    composition of the columns, later layers with the composition sed"""
     gw.write_string(path, '', '')
-    gw.write_float(path, 'TIME', lay.timeprev)
-    gw.write_float(path, 'SEALEVEL', lay.sealevel)
-    gw.write_grid(path, layer_surface_name(0 if first else 1, lay.timeprev),
-                  prevtop)
-    if first:
+    gw.write_float(path, 'TIME', time)
+    gw.write_float(path, 'SEALEVEL', sealevel)
+    gw.write_grid(path, layer_surface_name(0 if ilayer == 0 else 1, time),
+                  top)
+    if ilayer == 0:
         columns.write_sed(path, 'SED')
     else:
         for i in range(SedColumn.num_sediments()):
-            gw.write_grid(path, f'SED{i + 1}', lay.sed[:, :, i])
-    if lay.tectonics.size:
-        gw.write_grid(path, 'TECTONICS', lay.tectonics)
-        if lay.fault_throw.shape == lay.tectonics.shape:
-            gw.write_grid(path, 'FAULT_THROW', lay.fault_throw)
-        elif faults:
-            gw.write_grid(path, 'FAULT_THROW',
-                          np.zeros(lay.tectonics.shape, REAL))
-    for name, m in zip(WAVE_MAPS, (lay.wave_erg, lay.wave_ergvx,
-                                   lay.wave_ergvy)):
-        if m.size:
-            gw.write_grid(path, name, m)
+            gw.write_grid(path, f'SED{i + 1}', sed[:, :, i])
+    tect = maps.get('TECTONICS')
+    if tect is not None and tect.size:
+        gw.write_grid(path, 'TECTONICS', tect)
+        # FAULT_THROW, FLEX_DEFLECTION, THERMAL_SUBS: as carried on, or zero
+        # when this run has the process, so that every layer has them
+        on = (any(f.factor != 0 for f in cfg.faults), flexure_on(cfg.flexure),
+              thermal_on(cfg.thermal))
+        for key, o in zip(KEPT_MAPS, on):
+            g = kept.get(key)
+            same = g is not None and g.shape == tect.shape
+            if same or o:
+                gw.write_grid(path, key, g if same else
+                              np.zeros(tect.shape, REAL))
+    for key in OTHER_MAPS:
+        g = maps.get(key)
+        if g is not None and g.size:
+            gw.write_grid(path, key, g)
+
+
+def _check_map_sizes(cfg, top, tectonics):
+    def bad(what, shape):
+        raise InputError(f'{what} has {shape[0]} x {shape[1]} nodes, the '
+                         f'surface {top.shape[0]} x {top.shape[1]}')
+
+    if tectonics.size and tectonics.shape != top.shape:
+        bad('initial_tectonics', tectonics.shape)
+    for what, groups in (('growth map', cfg.growth),
+                         ('dispersion map', cfg.dispersion),
+                         ('sheet_flow map', cfg.sheet_flow),
+                         ('tectonics map', cfg.tectonics)):
+        for g in groups:
+            m = g.map
+            if m is not None and m.size and m.shape[:2] != top.shape:
+                bad(what, m.shape)
 
 
 def initial_state(cfg: RunConfig, log=sys.stderr) -> ModelState:
@@ -207,88 +177,177 @@ def initial_state(cfg: RunConfig, log=sys.stderr) -> ModelState:
     Raises InputError."""
     SedColumn.reset_sediments()
     columns = ColumnGrid()
+    g = cfg.grid
+    hdr = _Header(cfg.title or '', cfg.diameters, g.cellside, g.xorigin,
+                  g.yorigin, g.rotation)
     if cfg.continue_from:
         path = cfg.resolve(cfg.continue_from)
-        if not os.path.isfile(path):
-            raise InputError(f"continue_from file '{cfg.continue_from}' not "
-                             f"found ('{path}')")
-        res = read_result(path)
-        geo = res.geometry
-        hdr = _Header(res.title or '', res.diameters,
-                      geo.get('CELLSIDE', REAL(100)), geo.get('XORIGIN', REAL(0)),
-                      geo.get('YORIGIN', REAL(0)), geo.get('ROTATION', REAL(0)))
-        layers = res.layers
-        last = layers[-1]
+        prev = read_result(path)
+        layers = prev.layers
+        print(f"Continuing from '{cfg.continue_from}': {len(layers)} steps",
+              file=log)
+        if not hdr.title:
+            hdr.title = prev.title
+        hdr.diameters = prev.diameters
+        geo = prev.geometry
+        hdr.cellside = geo.get('CELLSIDE', hdr.cellside)
+        hdr.xorigin = geo.get('XORIGIN', hdr.xorigin)
+        hdr.yorigin = geo.get('YORIGIN', hdr.yorigin)
+        hdr.rotation = geo.get('ROTATION', hdr.rotation)
+        # The sea level of the run, if given, holds from the last step on
         if cfg.time.sealevel is not None:
-            last.sealevel = cfg.time.sealevel
-        elif not res.sealevel_given and len(cfg.time.sealevel_curve):
-            last.sealevel = REAL(cfg.time.sealevel_curve[0].imag)
-        basement = layers[0].sed
-        if not basement.size:
-            basement = None
+            layers[-1].sealevel = REAL(cfg.time.sealevel)
     else:
-        g = cfg.grid
-        hdr = _Header('', cfg.diameters, g.cellside, g.xorigin, g.yorigin,
-                      g.rotation)
+        prev = Result()
         if cfg.bathymetry_file:
             top = _import_bathymetry(cfg, hdr, log)
         elif cfg.bathymetry is not None:
-            top = cfg.bathymetry
+            top = np.array(cfg.bathymetry, REAL)
         else:
-            raise InputError('no [bathymetry] in the run file')
-        layers = [_fresh_layer(cfg, top)]
-        basement = cfg.base_fractions
-    if cfg.title is not None:
-        hdr.title = cfg.title
+            top = _empty_grid()
+        if not top.size:
+            raise InputError('the run needs [bathymetry] (or continue_from)')
+        t = cfg.time
+        base = ResultLayer(time=REAL(t.start if t.start is not None else 0))
+        if t.sealevel is not None or not len(t.sealevel_curve):
+            base.sealevel = REAL(t.sealevel if t.sealevel is not None else 0)
+        else:
+            base.sealevel = REAL(t.sealevel_curve[0].imag)
+        base.surface = top
+        bf = cfg.base_fractions
+        if bf is not None and bf.size:
+            if bf.ndim == 1:
+                base.sed = [np.full((1, 1), x, REAL) for x in bf]
+            else:
+                base.sed = [np.array(bf[:, :, i], REAL)
+                            for i in range(bf.shape[2])]
+        if cfg.initial_tectonics is not None and cfg.initial_tectonics.size:
+            base.maps['TECTONICS'] = np.array(cfg.initial_tectonics, REAL)
+        layers = [base]
+    diameters = hdr.diameters
+    if diameters is not None and not len(diameters):
+        diameters = None
 
-    top0 = layers[0].top
-    if not top0.size:
-        raise InputError('the initial state has no surface')
-    numsed = _create_basement(columns, top0, basement, hdr, log)
     output = cfg.resolve(cfg.output)
-    _start_output(output, hdr, log)
+    sed = np.zeros((0, 0, 0), REAL)  # fractions, one slice per sediment
+    kept = {}
+    prevtop = None
+    surfaces_written = []
+    cs = float(hdr.cellside)
+    for il, layer in enumerate(layers):
+        top = np.array(layer.surface, REAL)
+        # Fractions given with this layer
+        if layer.sed:
+            nx = ny = 1
+            for s in layer.sed:
+                if s is not None and s.size > 1:
+                    nx, ny = s.shape
+            if sed.shape[0] != nx or sed.shape[1] != ny or \
+                    sed.shape[2] < len(layer.sed):
+                sed = gd.resize(sed, (nx, ny, max(sed.shape[2],
+                                                  len(layer.sed))))
+            for i, s in enumerate(layer.sed):
+                if s is None or not s.size:
+                    continue
+                if s.size == 1:
+                    sed[:, :, i] = s.flat[0]
+                elif s.shape == (nx, ny):
+                    sed[:, :, i] = s
+                else:
+                    raise InputError('the maps of base_fractions differ in '
+                                     'size')
+        # Surfaces lowered by the compaction since they were written, and
+        # the composition taken from where the faults have moved it
+        sh = prev.shift
+        if il < sh.shape[2] and sh.shape[:2] == top.shape:
+            top = (top - sh[:, :, il]).astype(REAL)
+        ox, oy = prev.dx, prev.dy
+        if il < ox.shape[2] and il < oy.shape[2] and \
+                ox.shape[:2] == sed.shape[:2] and \
+                oy.shape[:2] == sed.shape[:2] and cs > 0:
+            old = sed.copy()
+            nr, nc = old.shape[:2]
+            for iy in range(nc):
+                for ix in range(nr):
+                    sx = ix - int(math.floor(float(ox[ix, iy, il]) / cs +
+                                             0.5))
+                    sy = iy - int(math.floor(float(oy[ix, iy, il]) / cs +
+                                             0.5))
+                    sx = min(max(sx, 0), nr - 1)
+                    sy = min(max(sy, 0), nc - 1)
+                    sed[ix, iy, :] = old[sx, sy, :]
+        if il == 0:
+            numsed = sed.shape[2]
+            if numsed == 0:
+                numsed = len(diameters) if diameters is not None else 0
+            if numsed == 0:
+                print('WARNING: no base sediment fractions or diameters '
+                      'given; using 3 sediments in equal parts', file=log)
+                numsed = 3
+            print(f'Sediments: {numsed}', file=log)
+            SedColumn.set_num_sediments(numsed)
+            nx, ny = top.shape
+            if sed.shape[0] <= 1 and sed.shape[1] <= 1:
+                fracs = np.zeros(numsed, REAL)
+                for i in range(numsed):
+                    fracs[i] = sed[0, 0, i] if sed.size else \
+                        REAL(1.0) / REAL(numsed)
+                columns.create_basement(nx, ny, fracs)
+            else:
+                if sed.shape[:2] != top.shape:
+                    raise InputError(
+                        f'the maps of base_fractions have {sed.shape[0]} x '
+                        f'{sed.shape[1]} nodes, the surface {nx} x {ny}')
+                columns.create_basement_map(nx, ny, sed)
+            if diameters is not None:
+                if len(diameters) < numsed:
+                    raise InputError(f'{len(diameters)} sediment diameters '
+                                     f'for {numsed} sediments')
+            else:
+                diam = REAL(10.0 ** (numsed // 2 - 1))
+                d = np.zeros(numsed, REAL)
+                for i in range(numsed):
+                    d[i] = diam
+                    diam = REAL(diam / REAL(10.0))
+                print('WARNING: no sediment diameters given; using (mm): ' +
+                      ' '.join(format_g(x) for x in d), file=log)
+                diameters = d
+            hdr.diameters = diameters
+            SedColumn.set_sed_trans_from_diam(diameters)
+            _start_output(output, hdr, log)
+        else:
+            if sed.shape[2] < SedColumn.num_sediments() or \
+                    sed.shape[:2] != top.shape:
+                raise InputError(f"step {il} of '{cfg.continue_from}' lacks "
+                                 'sediment fractions')
+            columns.add_layer_from_tops(prevtop, top, sed)
+        if il + 1 < len(layers) and layers[il + 1].time < layer.time:
+            print(f'WARNING: the time goes back from {format_g(layer.time)} '
+                  f'to {format_g(layers[il + 1].time)}', file=log)
+        for key in KEPT_MAPS:
+            if key in layer.maps:
+                kept[key] = layer.maps[key]
+        prevtop = top
+        surfaces_written.append(top.copy())
+        _write_layer(cfg, output, il, layer.time, layer.sealevel, top,
+                     columns, sed, layer.maps, kept)
+    nlayers = len(layers)
+    print(f'Initial layers, the basement included: {nlayers}', file=log)
 
-    faults = any(f.factor != 0 for f in cfg.faults)
-    prevtop = _empty_grid()
-    for i, lay in enumerate(layers):
-        print(f'Initial layer {i}', file=log)
-        if i > 0:
-            if lay.sed.ndim != 3 or lay.sed.shape[2] < numsed:
-                raise InputError(f'layer {i} of the result has fractions of '
-                                 f'fewer than {numsed} sediments')
-            columns.add_layer_from_tops(prevtop, lay.top, lay.sed)
-        prevtop = lay.top.copy()
-        if lay.time < lay.timeprev:
-            print('\nWARNING: Reversed time step in the initial state: '
-                  f'{format_g(lay.timeprev)} to {format_g(lay.time)}',
-                  file=log)
-        last = i == len(layers) - 1
-        _write_layer(output, lay, prevtop, columns, i == 0, faults and last)
-    print(f'Number of initial layers including base = {len(layers)}',
-          file=log)
-
-    lay = layers[-1]
-    top = lay.top.copy()
-    if lay.tectonics.size and lay.tectonics.shape != top.shape:
-        raise InputError('the initial tectonics map is '
-                         f'{_dims(lay.tectonics.shape)}, the surface is '
-                         f'{_dims(top.shape)}')
-    for name, groups in (('growth', cfg.growth), ('dispersion',
-                                                  cfg.dispersion),
-                         ('tectonics', cfg.tectonics)):
-        for ig, gr in enumerate(groups):
-            if gr.map is not None and gr.map.shape != top.shape:
-                raise InputError(f'the map of {name} group {ig + 1} is '
-                                 f'{_dims(gr.map.shape)}, the surface is '
-                                 f'{_dims(top.shape)}')
+    last = layers[-1]
+    top = prevtop.copy()
+    tectonics = last.maps.get('TECTONICS', _empty_grid()).copy()
+    _check_map_sizes(cfg, top, tectonics)
     state = ModelState(
-        columns=columns, top=top, cellside=hdr.cellside, time=lay.time,
-        sealevel_curve=cfg.time.sealevel_curve, output=output,
-        numlayers=len(layers), diameters=hdr.diameters,
-        tectonics=lay.tectonics.copy(),
-        initial_wave_maps=frozenset(
-            n for n, m in zip(WAVE_MAPS, (lay.wave_erg, lay.wave_ergvx,
-                                          lay.wave_ergvy)) if m.size))
+        columns=columns, top=top, cellside=REAL(hdr.cellside),
+        time=REAL(last.time), sealevel_curve=cfg.time.sealevel_curve,
+        output=output, numlayers=nlayers, diameters=hdr.diameters,
+        tectonics=tectonics,
+        carried=frozenset(k for k, v in last.maps.items() if v.size),
+        carried_fault_throw=kept.get('FAULT_THROW'),
+        carried_flexure=kept.get('FLEX_DEFLECTION'),
+        carried_thermal=kept.get('THERMAL_SUBS'),
+        surfaces_written=surfaces_written)
     if state.tectonics.size:
         state.top += state.tectonics
     return state

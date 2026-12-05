@@ -44,8 +44,10 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `errors.py` | `InputError` |
 | **model/** | |
 | `model/simulation.py` | `Simulation`: settings, initial state, step loop, output of the steps, postprocess |
-| `model/state.py` | `ModelState` (surface, columns, tectonics, wave maps); initial state of a new or continued run; output header |
-| `model/processes.py` | the processes (`Waves`, `Dispersion`, `Channels`, `Growth`, `Tectonics`) |
+| `model/state.py` | `ModelState` (surface, columns, tectonics, process maps); initial state of a new or continued run (carried maps, horizon shifts and offsets); output header |
+| `model/processes.py` | the transport processes in their order (`ChannelRefill`, `Waves`, `WaveCurrents`, `Dispersion`, `ChannelFlow`, `SheetFlow`, `StreamPower`, `Growth`), `make_transport` |
+| `model/structure.py` | `Structure`: tectonics, faults (lateral motion), thermal subsidence, flexure; `[structure]` order and sub-steps |
+| `model/horizons.py` | `Horizons`: written surfaces lowered by compaction and moved with the columns; `HORIZON_SHIFT`, `HORIZON_DX`, `HORIZON_DY` |
 | **io/** | |
 | `io/toml.py` | small TOML reader |
 | `io/grid_file.py` | `.grid` / `.gridb` map files |
@@ -64,15 +66,19 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `core/geometry.py` | points (complex numbers) in grid units |
 | `core/triangulation.py` | Delaunay triangulation (exact integer geometry) |
 | **processes/** | |
-| `processes/base.py` | `Process` interface, `Step` (times and sea levels of a step) |
+| `processes/base.py` | `Process` interface, `StepTime` (times of a step or sub-step) |
 | `processes/waves.py` | wave energy: refraction, dissipation, vectors |
 | `processes/dispersion.py` | slope and wave dispersion (diffusion) |
 | `processes/channels.py` | channel erosion, deposition, rework, refill |
 | `processes/channel_paths.py` | down-slope paths, shifting, avulsion, resampling, profiles |
 | `processes/basins.py` | sub-basin detection and filling |
-| `processes/growth.py` | in-situ growth (carbonates, aggradation) |
+| `processes/growth.py` | in-situ growth (carbonates, aggradation), water clarity (turbidity) |
+| `processes/wave_currents.py` | wave-induced (longshore) currents |
+| `processes/sheet_flow.py` | sheet flow and stream-power erosion (overland flow routing) |
+| `processes/compaction.py` | mechanical compaction of the columns and horizons |
 | `processes/tectonics.py` | vertical tectonics |
-| `processes/faults.py` | kinematic faults |
+| `processes/faults.py` | kinematic faults: profiles, linkage, tip propagation, lateral motion |
+| `processes/isostasy.py` | flexural isostasy and thermal subsidence |
 | `processes/_dispersion_nb.py`, `_channels_nb.py` | dispersion increments and channel profiles compiled with numba (used when numba is installed) |
 
 ## The step loop
@@ -80,30 +86,44 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 `Simulation.run()` reads the run file into a `RunConfig`, builds the
 initial state (writing the output header and the initial layers:
 `BATHYMETRY` and the basement `SED1..n`, or the layers of the
-`continue_from` result), builds the processes, lets each check its groups
-against the state (`prepare`) and report them, and runs `step_count`
-steps. A process runs when one of its groups has a factor that is not zero
-(waves: when it has groups). Each step:
+`continue_from` result), builds the transport processes (checking their
+settings), the structure and the horizons, and runs `step_count` steps. A
+process runs when one of its groups has a factor that is not zero (waves:
+when it has groups). Each step:
 
 1. adds an empty layer to every column;
-2. `begin_step` of every process (channels: refill the channels reworked in
-   the previous step);
-3. waves: energy map and vectors (`WAVE_ERG_MAP`, `WAVE_ERGVX_MAP`,
-   `WAVE_ERGVY_MAP`), then dispersion by waves;
-4. dispersion;
-5. channels (and sub-basin filling where a path ends in a basin), rework;
-6. growth;
-7. tectonics and faults;
-8. writes `TIME`, `SEALEVEL`, `SURFACE_<time>`, then `end_step` of every
-   process (tectonics: raise the surface by the uplift), then `SED1..n` and
-   the maps of the step.
+2. runs the transport processes over the step, or over each sub-step: every
+   process is prepared (growth: the sediment not grown, for the turbidity),
+   then they run in turn:
+   1. channel refill (the load reworked in the previous step is put back);
+   2. waves: energy map and vectors (`WAVE_ERG_MAP`, `WAVE_ERGVX_MAP`,
+      `WAVE_ERGVY_MAP`), then dispersion by waves;
+   3. wave currents (`WAVE_CUR_VX_MAP`, `WAVE_CUR_VY_MAP`);
+   4. dispersion;
+   5. channel flow (and sub-basin filling where a path ends in a basin),
+      rework;
+   6. sheet flow (`SFLOW_DISCHARGE_MAP`, `SFLOW_DEPTH_MAP`);
+   7. stream power;
+   8. growth (`TURBIDITY_MAP` with a clarity curve);
+3. with `[structure]` order `"start"` or several sub-steps, the structure
+   moves before (start) or after (end) the transport of each sub-step, and
+   the surface is raised at once; faults with lateral motion move the
+   columns and the horizons by whole cells;
+4. compaction, lowering the surfaces written earlier;
+5. by default, the structure moves once: tectonics, faults, thermal
+   subsidence, flexure;
+6. writes `TIME`, `SEALEVEL`, `SURFACE_<time>` (without the tectonics),
+   `SED1..n` and the maps of the step, `TECTONICS`, `FAULT_THROW`,
+   `FLEX_DEFLECTION`, `THERMAL_SUBS`.
 
-A new process is a `Process` subclass in `model/processes.py` (groups,
-`report`, `prepare`, `run`) with its numerical work in `processes/`, a
+After the last step the horizon volumes are written (with compaction or
+lateral motion), the log shows the volume by which each process raised
+and lowered the surface, and the `postprocess` command, if any, is run.
+
+A new transport process is a `Process` subclass in `model/processes.py`
+(`describe`, `prepare`, `run`) with its numerical work in `processes/`, a
 settings class and table in `config.py`, and an entry in
-`build_processes`.
-
-Then the `postprocess` command, if any, is run.
+`make_transport`.
 
 ## Data
 
@@ -143,3 +163,6 @@ Then the `postprocess` command, if any, is run.
 - The numba code keeps the order of operations of the Python code (every
   operand of the engine's float type), so results are the same with and
   without numba.
+- In numba code a value is taken to double with `np.float64(x)`, not
+  `float(x)`: numba keeps `float()` of a float32 as float32, so
+  `float(a) * float(b)` would be computed in single precision.

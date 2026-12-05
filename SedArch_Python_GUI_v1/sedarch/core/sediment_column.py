@@ -41,6 +41,11 @@ class SedColumn:
                 base = (fr / total * totalthick).astype(REAL)
         self.layers = [base]
 
+    def copy(self):
+        c = SedColumn.__new__(SedColumn)
+        c.layers = [x.copy() for x in self.layers]
+        return c
+
     # Sediment types
 
     @classmethod

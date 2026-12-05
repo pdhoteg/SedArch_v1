@@ -659,6 +659,638 @@ def incised_valley_fill():
         maps={'bathymetry': ('BATHYMETRY', z)}, curves=curves, toml=toml)
 
 
+def _wave_currents(factor, sed, max_depth=10):
+    return (f'[wave_currents]\nfactor = {factor:g}  # current (m/s) per unit '
+            f'of alongshore wave energy\nsed_factor = {sed:g}  # sediment flux '
+            f'(m2/ka) per m/s of current\nmax_depth = {max_depth:g}  # m, '
+            f'depth of the surf zone\n')
+
+
+@example
+def longshore_spit():
+    # Straight coast in the south; north of y = 6 km the coast steps back
+    # west into a bay, so the drift runs on past the corner into deeper water
+    # Steep shoreface and deep water offshore, so that the swell reaches
+    # the coast; the bay floor is a 15 m deep platform, below the surf zone
+    bay = 1 / (1 + np.exp(-(YK - 6.2) / 0.4))              # 0 south, 1 bay
+    xs = 5.0 - 3.5 * bay                                   # shoreline x (km)
+    z = np.interp(XK - xs, [-6, 0, 0.3, 0.8, 1.5, 2.5, 4, 20],
+                  [30, 0, -2, -6, -15, -60, -100, -100])
+    floor = np.interp(XK, [0, 1.5, 3, 7, 9, 16], [0, -10, -15, -15, -100, -100])
+    z = z + bay * (np.maximum(z, floor) - z)
+    z = smooth(z, 2) + noise(0.2, 22, 6)
+    src = [_river(1000, 300, 0.0, 0.012, 0.004)]
+    return dict(
+        title='Longshore spit: drift-built spit at a coastal corner',
+        process='river in the south, oblique swell from the east-south-east '
+                'driving a longshore current to the north; the coast steps '
+                'back west into a 15 m deep bay north of y = 6 km; sandy '
+                'coastal plain',
+        analog='Sandy Hook spit, New Jersey',
+        check='Longshore current of 0.5-1.5 m/s along the shoreface carrying '
+              'sand north (drift from beyond the south edge feeds it, listed '
+              'as brought in by the run); the shoreline in the south holding its '
+              'place, with sand shoals and small islets built by the drift '
+              'near the south edge; at '
+              'the corner the drift runs on into the bay as a spit growing '
+              'about 4 km north across the bay mouth, sandy on its seaward '
+              'side, with mud behind it and the deeper bay beyond. The spit '
+              'stays a few metres under water, as the current is strongest '
+              'in the shallowest water (a model effect).',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.0, 0.8, 0.2]) + _time(2, 50, 0) +
+        _disp(0.02) + _channel(src, rework=0.05, comment='feeder river') +
+        _wave(120, 1.5, 9, 1.0, 0.1) + _wave_currents(0.1, 10000))
+
+
+def _sheet_flow(factor, sed, plume, smap, comment=''):
+    return (f'[[sheet_flow]]{"  # " + comment if comment else ""}\n'
+            f'factor = {factor:g}  # water (m3/s) per unit of the source map\n'
+            f'sed_factor = {sed:g}  # sediment (m3) per m3/s of water, '
+            f'unit slope and ka\n'
+            f'plume_length = {plume:g}  # m, plume length of the finest '
+            f'sediment\n'
+            f'map = "{{D}}/maps/{smap}.grid"\n')
+
+
+@example
+def sheetflood_fan_delta():
+    # Steep range in the west, a gravelly piedmont and a narrow coastal plain,
+    # then a steep coast into deep water; rain over a catchment in the range
+    # runs off as sheet flow, which builds a fan delta into the sea
+    z = np.interp(XK, [0, 2.0, 4.3, 4.5, 5.0, 7.0, 16],
+                  [500, 150, 3, 0, -20, -300, -500])
+    z = smooth(z, 2) + noise(1.0, 23, 6)
+    catch = np.exp(-((YK - 5.0) / 1.2) ** 2) * (XK < 1.8)
+    return dict(
+        title='Sheetflood fan delta: unconfined floods building a fan into '
+              'the sea',
+        process='a steep range in the west with a 3 km wide catchment, a '
+                'gravelly piedmont and a narrow coastal plain, then a steep '
+                'coast into deep water; rain over the catchment runs off as '
+                'sheet flow (30 m3/s on average), eroding the range and '
+                'spreading over the piedmont to the sea, where its load '
+                'settles: coarse grains next to the coast, mud in a plume',
+        analog='Dahab and Nuweiba fan deltas, Gulf of Aqaba',
+        check='The catchment lowered by sheet flow (about 60 m in 100 ka); '
+              'a gravel fan up to about 25 m thick spreading from the range '
+              'front, sandier down the fan; at the coast a sandy fan delta '
+              'building about 0.4 km out into the sea opposite the '
+              'catchment, while the coast on either side, without supply, '
+              'retreats a little; mud carried offshore in the plume, about '
+              '2 m thick next to the delta and a few cm thick 6 km out. '
+              'The flow is spread thin over the fan (a few cm deep for the '
+              'long-term mean discharge, listed as SFLOW_DEPTH_MAP).',
+        maps={'bathymetry': ('BATHYMETRY', z),
+              'catchment': ('SOURCES', catch)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.3, 0.5, 0.2]) + _time(2, 50, 0) +
+        _disp(0.02) + _sheet_flow(0.07, 2e6, 2000, 'catchment',
+                                  'rain over the catchment'))
+
+
+# Carbonate growth multiplier vs turbidity (rate, m/ka, at which sediment
+# that is not grown builds up nearby): reefs need clear water
+CARB_CLARITY = [[0, 1.0], [0.003, 1.0], [0.01, 0.3], [0.02, 0.0]]
+
+
+@example
+def reef_gap_fans():
+    # Arid coast as in sheetflood_fan_delta, with a shallow reef platform
+    # along the shore; two catchments in the range feed two fan deltas
+    z = np.interp(XK, [0, 2.0, 4.3, 4.5, 5.2, 5.5, 7.0, 16],
+                  [500, 150, 3, 0, -8, -40, -300, -500])
+    z = smooth(z, 2) + noise(1.0, 24, 6)
+    catch = (np.exp(-((YK - 2.5) / 0.8) ** 2) +
+             np.exp(-((YK - 7.5) / 0.8) ** 2)) * (XK < 1.8)
+    return dict(
+        title='Reef gap fans: fringing reef cut by fan deltas',
+        process='arid coast with a steep range, a gravelly piedmont and a '
+                'shallow reef platform along the shore; two catchments in '
+                'the range shed sheet floods that build fan deltas at y = 2.5 '
+                'and 7.5 km; carbonate grows on the platform where the water '
+                'is clear, less where the fans bring in sediment',
+        analog='Fringing reefs of the Gulf of Aqaba between Eilat and '
+               'Nuweiba, with gaps at the wadi fan deltas',
+        check='Fan deltas building out at y = 2.5 and 7.5 km, with turbid '
+              'water off them (TURBIDITY_MAP about 0.01-0.02 m/ka, against '
+              'less than 0.001 m/ka off the rest of the coast); a fringing '
+              'reef 30-40 m thick growing to sea level on the platform '
+              'between and beyond the fans, and a reef gap about 2 km wide '
+              'opposite each fan, filled by fan-delta sand and gravel. In '
+              'the first step the reworking of the initial shore makes the '
+              'water turbid all along the coast, so the reef starts in the '
+              'second step.',
+        maps={'bathymetry': ('BATHYMETRY', z),
+              'catchments': ('SOURCES', catch)},
+        curves={**_curves('disp_level', 'carb_level'),
+                'carb_clarity': (CARB_CLARITY, 'carbonate growth multiplier '
+                                 'vs turbidity (m/ka)')},
+        toml=_sed(MIXED, [0.3, 0.5, 0.2, 0.0]) + _time(2, 50, 0) +
+        _disp(0.02) + _sheet_flow(0.07, 2e6, 2000, 'catchments',
+                                  'rain over the catchments') +
+        _growth(1.0, 4) +
+        'clarity_curve = { include = "{D}/curves/carb_clarity.toml" }\n')
+
+
+# Porosity of young sediment falling with burial (Athy's law); muds start
+# loose and compact fastest
+def _compaction(porosity, decay):
+    return ('[compaction]\n'
+            f'porosity = [{", ".join(f"{v:g}" for v in porosity)}]'
+            '  # at the surface, per sediment\n'
+            f'decay_length = [{", ".join(f"{v:g}" for v in decay)}]'
+            '  # m, depth where the porosity falls to 1/e\n')
+
+
+@example
+def compacting_mud_delta():
+    z = _shelf(25)
+    sub = np.clip((XK - 3.0) / 5.0, 0, 1)               # basinward ramp
+    src = [_river(5000, 400, 0.1, 0.8, 3.0)]  # high supply: thick muds
+    return dict(
+        title='Compacting mud delta: a muddy delta sinking under its own '
+              'weight',
+        process='mud-rich river delta on a slowly subsiding shelf, its '
+                'muds compacting as they are buried',
+        analog='Mississippi River delta plain, Louisiana (subsidence by '
+               'compaction of Holocene muds)',
+        check='Mud-rich delta (about 75 % mud) about 10 m thick across '
+              'the subsiding shelf and up to about 40 m in the valley fill '
+              'at the river entry; shoreline about 0.2 km farther out. '
+              'Horizons sink after they form where mud thickens over them, '
+              'by up to about 3.6 m under the valley fill (summary: horizon '
+              'lowering by compaction); the surface budget of the run shows '
+              'compaction taking about 3 % of the net deposit (0.020 of '
+              '0.60 km3). The rates are far below the mm/a of the Holocene '
+              'Mississippi delta plain, whose muds were laid down much '
+              'faster.',
+        maps={'bathymetry': ('BATHYMETRY', z), 'subsidence': ('TECTONICS',
+                                                              sub)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.0, 0.3, 0.7]) + _time(2, 50, 0) +
+        _disp(0.03) + _channel(src, rework=0.05, comment='muddy trunk river')
+        + '[[tectonics]]\nfactor = -0.3  # m/ka x map: basinward '
+        'subsidence\nmap = "{D}/maps/subsidence.grid"\n' +
+        _compaction([0.35, 0.45, 0.75], [2000, 1500, 300]))
+
+
+def _fault(factor, trace, comment='', **kw):
+    s = f'[[fault]]{"  # " + comment if comment else ""}\n'
+    s += f'factor = {factor:g}  # m/ka\n'
+    for k, v in kw.items():
+        s += f'{k} = {v}\n'
+    return s + 'trace = [\n' + fmt_rows(trace) + '\n]\n'
+
+
+@example
+def relay_ramp_rift():
+    z = profile([0, 4, 16], [60, 8, -25]) + noise(0.5, 26, 6)
+    f1 = [[5000, 500], [5000, 6500]]     # western fault, south
+    f2 = [[7000, 4000], [7000, 9500]]    # eastern fault, north
+    src = [_river(5250, 300, 0.01, 0.03, 0.03),  # through the relay ramp
+           _river(2000, 100, 0.004, 0.006, 0.002)]  # over the footwall
+    common = dict(type='"normal"', dip=60, hw_side='1  # hanging wall east',
+                  hw_decay=3000, fw_decay=1500, fw_ratio=0.2,
+                  taper='"elliptical"')
+    return dict(
+        title='Relay ramp rift: two overlapping normal faults that link',
+        process='two en-echelon normal faults overlapping across a relay '
+                'ramp; a river enters the rift through the ramp; the faults '
+                'hard-link through the ramp half way through the run; the '
+                'faults move at the start of each step, in two sub-steps',
+        analog='relay ramps of the Gulf of Suez rift, Egypt, and of the '
+               'Gulf of Corinth rift, Greece',
+        check='Before linkage (40 ka) two hanging-wall depocentres, about '
+              '28 m of subsidence each, are separated by the relay ramp '
+              '(about 13 m at x = 6.2, y = 5.2 km), which carries the '
+              'river into the rift; the log reports the link. After it a '
+              'diagonal breaching fault cuts the ramp and the joined fault '
+              'subsides along its whole length: at the ramp from 0.33 to '
+              'about 0.97 m/ka, and its fill thickens from about 7 m before '
+              'the link to about 42 m after it. The summary shows the '
+              'faulted area growing (fault subsidence first step: max 0.89 '
+              'm/ka over 53 km2; last step: max 1.05 m/ka over 60 km2), '
+              'wedges thickening into the faults (max about 71 m), '
+              'footwalls eroded (about 0.4 km3) and the shoreline about '
+              '1.3 km farther west. Changing order to "end" or substeps '
+              'changes the fill a little (0.84 to 0.95 km3 for end/1 to '
+              'start/4), never the fault motion.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 50, 0) +
+        '[structure]\norder = "start"  # faults move before transport\n'
+        'substeps = 2\n' +
+        _disp(0.03) +
+        _channel(src, rework=0.1, comment='relay river and footwall stream')
+        + _fault(1.0, f1, 'western fault: links to the eastern one',
+                 **common, link_to=2,
+                 link_threshold='40  # m of slip: links at 40 ka',
+                 time_curve='[[0, 1], [40, 1], [40.5, 1.6], [100, 1.6]]'
+                 '  # faster once linked: 1.6 x longer')
+        + _fault(1.0, f2, 'eastern fault', **common))
+
+
+# Regional subsidence: the plate bends under the deposit and the water
+# (flexure), and the lithosphere stretched by an older rift cools and sinks
+# (thermal subsidence)
+@example
+def flexural_sag_delta():
+    z = profile([0, 2, 9, 12, 16], [60, 0, -20, -70, -90]) + \
+        noise(0.3, 27, 6)                               # shelf edge 10 km
+    beta = 1.2 + 0.8 * np.clip((XK - 2.0) / 12.0, 0, 1) + \
+        0.3 * gauss(12.0, 5.0, 3.0)                     # stretched eastward
+    src = [_river(5000, 400, 0.01, 0.04, 0.06)]
+    return dict(
+        title='Flexural sag delta: a shelf-edge delta loading a cooling '
+              'rift margin',
+        process='river delta building over a passive margin 2 Myr after '
+                'rifting: the stretched lithosphere cools and sinks '
+                '(stretching factor 1.2 in the west to 2.2 in the east), '
+                'and a thin elastic plate (Te 1 km) bends under the '
+                'deposit and the water filling the space',
+        analog='post-rift deltas of the Nile and Niger margins, whose '
+               'thick deltaic wedges are carried by flexural and thermal '
+               'subsidence',
+        check='Thermal subsidence grows eastward with the stretching, '
+              'from about 1.3 m in the west to about 4.7 m over the most '
+              'stretched area (x = 12 km) in 200 ka (summary: thermal '
+              'subsidence at the end). The plate bends down under the '
+              'shelf-edge wedge (up to about 23 m thick) by up to about '
+              '1.9 m, over a band wider than the wedge, and rises by up '
+              'to about 1.3 m under the eroded upland in the west '
+              '(summary: flexural deflection at the end, positive down). '
+              'Together they lower the margin by up to about 6.6 m '
+              '(TECTONICS is minus the sum of FLEX_DEFLECTION and '
+              'THERMAL_SUBS). The river channels cross the sinking shelf '
+              'and build the wedge on the slope (about 0.52 km3); the '
+              'shoreline steps about 0.4 km back.',
+        maps={'bathymetry': ('BATHYMETRY', z), 'beta': ('THERMAL_BETA',
+                                                        beta)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.0, 0.4, 0.6]) + _time(5, 40, 0) +
+        _disp(0.02) + _channel(src, rework=0.08, comment='trunk river') +
+        '[flexure]\nelastic_thickness = 1000  # m: flexural parameter '
+        'about 5 km\nmantle_density = 3300  # kg/m3\n'
+        'sediment_density = 2300  # deposits\nwater_density = 1030\n' +
+        '[thermal]\nbeta = "{D}/maps/beta.grid"  # stretching factor\n'
+        'rift_end = -2000  # ka: stretching ended 2 Myr before the start\n'
+        'time_constant = 62800  # ka\n')
+
+
+# Lateral motion: the sediment columns move with the fault blocks
+@example
+def offset_fan_belt():
+    z = profile([0, 4, 5, 11, 16], [70, 14, 10, 0, -30]) + \
+        noise(0.5, 28, 6)                       # mountain front at 4.5 km
+    trace = [[4500, -1000], [4500, 11000]]               # runs north
+    src = [_river(3500, 200, 0.01, 0.04, 0.03),
+           _river(7000, 200, 0.01, 0.04, 0.03)]
+    return dict(
+        title='Offset fan belt: river fans carried along a strike-slip '
+              'fault',
+        process='two rivers cross a dextral strike-slip fault at the foot '
+                'of an upland; the eastern block, with the fans built on '
+                'it, moves south past the western block (20 m/ka, 2 km in '
+                '100 ka); the sediment columns move with the blocks',
+        analog='alluvial fans offset along the Dead Sea Transform '
+               '(Arava valley) and streams offset by the San Andreas '
+               'fault (Carrizo Plain)',
+        check='No vertical motion on the straight fault (fault subsidence '
+              '0): the blocks only slide, and the log budget shows the '
+              'lateral motion. Each block carries its columns 1 km, the '
+              'eastern one south and the western one north: the base is '
+              'offset by -1 to 1 km in y and none in x, the mid-run layer '
+              'by half that (summary: lateral offset). The rivers leave the '
+              'upland at the fault; their fans are dragged south with the '
+              'eastern block while new fans build at the river exits, so '
+              'the deposit (about 0.31 km3, up to about 13 m thick) forms a '
+              'belt stretched along the fault (south-north section at x = '
+              '5.5 km) rather than two round fans, with a sharp seam at the '
+              'fault where the layers of the two blocks meet. Where a block '
+              'moves in over the grid edge (south-west, north-east) the '
+              'edge columns are copied in.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 50, 0) +
+        _disp(0.03) + _channel(src, rework=0.1, comment='upland rivers') +
+        _fault(20.0, trace, 'dextral fault: the columns move', type='"dextral"',
+               dip=80, hw_side='1  # eastern block (right of the trace)',
+               hw_decay=2000, taper='"none"  # continues off the grid',
+               lateral='true',
+               lateral_decay='0  # rigid blocks'))
+
+
+@example
+def listric_rollover_delta():
+    z = profile([0, 3, 6, 16], [15, 2, -20, -60]) + noise(0.5, 29, 6)
+    trace = [[6000, -1000], [6000, 11000]]               # runs north
+    src = [_river(3000, 300, 0.002, 0.008, 0.012),
+           _river(7000, 300, 0.002, 0.008, 0.012)]
+    return dict(
+        title='Listric rollover delta: growth fault with inclined shear',
+        process='a listric normal fault (dip 60 at the surface, flattening '
+                'into a detachment at 3 km) cuts a delta shelf; the hanging '
+                'wall collapses by antithetic inclined shear (60 degrees), '
+                'so it subsides most at the fault and rolls over toward it; '
+                'two rivers feed the delta across the fault',
+        analog='syn-depositional growth faults of the Niger Delta and the '
+               'Texas Gulf Coast (Frio Formation)',
+        check='Fault subsidence per step is the same at the start and the '
+              'end (constant slip, about 1.15 m/ka at the fault). After '
+              '150 m of slip the hanging wall has sunk about 100 m next to '
+              'the fault, half of that 2 km away and a tenth 6 km away '
+              '(detachment depth / tan(dip), widened by the shear angle): '
+              'a rollover basin dipping back toward the fault. It fills '
+              'with a growth wedge up to about 80 m thick against the fault '
+              '(west-east section at y = 5 km), sand and gravel at its foot, '
+              'thinning basinward; the rivers cannot keep up, so the '
+              'shoreline steps back about 2 km and the footwall coastal '
+              'plain keeps only channel belts.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 50, 0) +
+        _disp(0.04) + _channel(src, rework=0.1, comment='delta rivers') +
+        _fault(1.5, trace, 'listric growth fault', type='"normal"', dip=60,
+               hw_side='1  # hanging wall east of the trace',
+               fw_ratio=0.1, taper='"none"  # continues off the grid',
+               profile='"inclined_shear"', detachment_depth=3000,
+               shear_angle='60  # antithetic shear, from horizontal'))
+
+
+@example
+def blind_thrust_fold():
+    z = profile([0, 4, 16], [60, 25, -5]) + noise(0.5, 30, 6)
+    trace = [[9000, 10500], [9000, -500]]       # runs south: hanging wall west
+    src = [_river(2500, 300, 0.004, 0.006, 0.006),
+           _river(7500, 300, 0.004, 0.006, 0.006)]
+    return dict(
+        title='Blind thrust fold: fault-propagation fold with growth strata',
+        process='a blind thrust (dip 30, tip 1.2 km deep) folds the plain '
+                'above it by trishear (apex 60 degrees); the tip propagates '
+                'upward twice as fast as the slip (P/S 2); two rivers from '
+                'the upland cross the growing fold',
+        analog='Wheeler Ridge fault-propagation fold (San Joaquin Valley, '
+               'California) and the growth strata of Sant Llorenc de '
+               'Morunys (south Pyrenees)',
+        check='No surface break: the log gives at most 0.35 m of uplift per '
+              'm of slip. After 200 m of slip the fold crest at x = 7.5 km '
+              'stands about 70 m higher, the backlimb falls off westward and '
+              'a forelimb about 2.5 km wide drops to the foreland (west-east '
+              'section at y = 5 km); the tip rises from 1.2 to 1.0 km, '
+              'which steepens the forelimb. The fold plunges to the north '
+              'and south (elliptical taper, south-north section at x = '
+              '8 km). The rivers are ponded behind the fold: a backlimb '
+              'basin with up to about 9 m of gravel, sand and mud at x = '
+              '3-6 km; the crest is bare or eroded, a thin coarse strip '
+              'lies on the upper forelimb and little sediment reaches the '
+              'foreland.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 50, 0) +
+        _disp(0.04) + _channel(src, rework=0.2, comment='upland rivers') +
+        _fault(2.0, trace, 'blind thrust', type='"reverse"', dip=30,
+               hw_side='1  # hanging wall west of the trace (trace runs '
+                       'south)',
+               fw_ratio='-1  # foreland not uplifted',
+               taper='"elliptical"  # fold plunges at both ends',
+               profile='"trishear"',
+               tip_depth='1200  # m below the surface',
+               trishear_angle=60, propagation=2))
+
+
+@example
+def footwall_uplift_gulf():
+    z = profile([0, 5, 6.5, 9, 16], [120, 30, 0, -80, -200]) + \
+        noise(0.5, 31, 6)
+    trace = [[6500, 0], [6700, 5000], [6500, 10000]]     # runs north
+    src = [_river(3000, 300, 0.006, 0.006, 0.004),
+           _river(7000, 300, 0.006, 0.006, 0.004)]
+    return dict(
+        title='Footwall uplift gulf: elastic dislocation on a rift margin',
+        process='a normal fault (dip 50, from the surface to 10 km depth) '
+                'moves an elastic crust: the hanging wall subsides and the '
+                'footwall rises, both fading over several km (Okada '
+                'solution, slip tapered toward the fault tips); rivers '
+                'cross the rising footwall into the deepening gulf',
+        analog='southern margin of the Gulf of Corinth (Greece): uplifted '
+               'footwall terraces and Gilbert-type fan deltas',
+        check='The log gives the response: at most 0.65 m of hanging-wall '
+              'subsidence and 0.14 m of footwall uplift per m of slip, at '
+              'the fault centre (step about sin(50) = 0.77 of the slip), '
+              'less toward the tips. After 150 m of slip the footwall next '
+              'to the fault has risen about 17 m, still about 9 m 2.5 km '
+              'away, and the hanging wall has sunk about 85 m, still 20 m '
+              '8 km away: broad, smooth flanks, unlike the decay profile. '
+              'The rivers cut into the rising upland; the coast stays at '
+              'the fault scarp, worn back about 0.5 km; the eroded sediment '
+              'builds a coarse wedge up to about 75 m thick against the '
+              'fault and fan deltas spreading into the gulf, mud farther '
+              'out (west-east section at y = 5 km).',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 50, 0) +
+        _disp(0.04) + _channel(src, rework=0.2, comment='footwall rivers') +
+        _fault(1.5, trace, 'rift border fault', type='"normal"', dip=50,
+               hw_side='1  # hanging wall east of the trace',
+               taper='"elliptical"', profile='"elastic"',
+               bottom_depth='10000  # m: lower edge of the fault'))
+
+
+@example
+def fault_bend_piggyback():
+    z = profile([0, 5, 8, 16], [80, 30, 2, -25]) + noise(0.5, 32, 6)
+    trace = [[6000, 10500], [6000, -500]]       # runs south: hanging wall west
+    src = [_river(3000, 300, 0.006, 0.008, 0.008),
+           _river(7000, 300, 0.006, 0.008, 0.008)]
+    return dict(
+        title='Fault-bend piggy-back basin: a thrust sheet over a ramp',
+        process='a thrust sheet slides east (8 m/ka) from a lower flat at '
+                '2 km depth up a 25 degree ramp onto an upper flat at '
+                '400 m depth that runs on under the foreland; the ground '
+                'passing over the ramp rises (fault-bend fold) and the sheet '
+                'carries it, with the basin on its back, toward the '
+                'foreland; two rivers from the hinterland cross the fold',
+        analog='piggy-back (thrust-top) basins of the south-central '
+               'Pyrenees (Ager and Tremp basins on the Montsec sheet) and '
+               'the Pine Mountain thrust sheet, Appalachians',
+        check='The log gives 0.42 m of uplift per m of slip (sin 25) '
+              'between the surface ends of the two axial surfaces, 0.9 to '
+              '4.7 km west of the trace (x = 1.3 to 5.1 km), none '
+              'elsewhere. The sheet moves 800 m east in 100 ka (lateral '
+              'offset of the base 0.8 km, up to 1 km where a column is '
+              'stretched at the front of the ramp): the ground lifted over '
+              'the ramp is carried off it, so a flat-crested anticline '
+              'about 340 m high forms between a back limb at x = 1.3-2 km '
+              'and a forelimb pushed east to x = 5-6 km (west-east section '
+              'at y = 5 km). The rivers cross the rising fold and build '
+              'deltas on the sheet in front of it (the piggy-back basin, '
+              'carried east with the sheet); the eroded forelimb sheds an '
+              'apron up to about 65 m thick at its foot, and thin strips '
+              'of deposit cling to the back limb.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 50, 0) +
+        _disp(0.04) + _channel(src, rework=0.2, comment='hinterland rivers') +
+        _fault(8.0, trace, 'flat-ramp-flat thrust', type='"reverse"', dip=25,
+               hw_side='1  # hanging wall west of the trace (trace runs '
+                       'south)',
+               taper='"none"  # continues off the grid',
+               profile='"fault_bend"',
+               detachment_depth='2000  # m: lower flat',
+               flat_depth='400  # m: upper flat under the foreland',
+               lateral='true  # the sheet carries its columns',
+               lateral_decay=0))
+
+
+@example
+def detachment_fold_growth():
+    z = profile([0, 3, 16], [10, -30, -60]) + noise(0.5, 33, 6)
+    trace = [[9000, 10500], [9000, -500]]                # fold axis
+    src = [_river(3000, 300, 0.002, 0.008, 0.012),
+           _river(7000, 300, 0.002, 0.008, 0.012)]
+    return dict(
+        title='Detachment fold growth strata: a fold rising in a delta '
+              'front',
+        process='shortening of 1 m/ka over a detachment at 1.5 km depth '
+                'folds the shelf into an anticline 6 km wide that plunges '
+                'to the north and south; two deltas build out from the '
+                'west toward and over the growing fold',
+        analog='growth strata over detachment folds of the Niger Delta '
+               'toe and of the Zagros (Dezful embayment)',
+        check='The log gives 0.5 m of crest uplift per m of shortening '
+              '(1.5 km depth / 3 km half-width) at the fold centre, less '
+              'toward its ends. The crest rises about 50 m in 100 ka at the '
+              'centre and emerges as an island (final surface); the deltas '
+              'are held back behind the fold: up to about 8 m of layers '
+              'thicken into the syncline west of it (x = 3-7 km) and thin '
+              'and onlap onto the rising limb (growth strata, west-east '
+              'section at y = 5 km); the crest gets no deposit and its '
+              'flanks are reworked into strips of sand and gravel; mud '
+              'reaches the deeper water east of the fold around its '
+              'plunging ends (south-north section at x = 9 km: the fold '
+              'dies out to the north and south).',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 50, 0) +
+        _disp(0.04) + _channel(src, rework=0.1, comment='delta rivers') +
+        _fault(1.0, trace, 'shortening taken up by the fold',
+               type='"reverse"', hw_side=1, taper='"elliptical"',
+               profile='"detachment_fold"',
+               detachment_depth='1500  # m',
+               fold_width='3000  # m: half-width'))
+
+
+def _stream_power(k, runoff, transport, plume=2000, comment=''):
+    return (f'[stream_power]{"  # " + comment if comment else ""}\n'
+            f'erodibility = {k:g}  # m/ka per (m3/s)^m at unit slope\n'
+            f'm = 0.5  # discharge exponent\nn = 1  # slope exponent\n'
+            f'runoff = {runoff:g}  # m/a of rain running off the land\n'
+            f'transport = {transport:g}  # m3 per m3/s, unit slope and ka\n'
+            f'sediment_erodibility = 2  # deposits erode twice as fast\n'
+            f'plume_length = {plume:g}  # m\n')
+
+
+@example
+def thrust_range_foreland():
+    z = profile([0, 6, 9, 16], [120, 20, 0, -40]) + noise(3.0, 34, 4)
+    trace = [[6500, 8500], [6500, 1500]]        # runs south: hanging wall west
+    return dict(
+        title='Thrust range and foreland: a rising range cut by rivers',
+        process='a thrust ramp (dip 30, 1 m/ka of slip) under a coastal '
+                'plain lifts a block 4 km wide and 7 km long, plunging at '
+                'its ends, at 0.5 m/ka into a range over 500 ka; rain '
+                '(1 m/a of runoff) drains down the land along the steepest '
+                'paths, through hollows and lakes, to the sea and cuts the '
+                'range by stream power (detachment-limited incision); the '
+                'debris builds fans at the foot of the range, fills the '
+                'trough behind it and pushes the coast out',
+        analog='young ranges at thrust fronts with transverse rivers, '
+               'such as the Siwalik front of the Himalaya and the '
+               'foothills of western Taiwan',
+        check='The log gives 0.5 m of uplift per m of slip (sin 30) over '
+              'the range (x = 2.5-6.5 km, y = 1.5-8.5 km, less toward its '
+              'ends): 250 m in 500 ka at the centre. Stream power lowers '
+              'it by about 1.7 km3 (a third of the 5.6 km3 of uplift): the '
+              'crest only by about 20 m, the steep front and back by 80 to '
+              '100 m, cut into valleys about 20-30 m deep that reach back '
+              'into the range (south-north profile at x = 6 km). The '
+              'debris builds gravelly fans up to about 100 m thick at the '
+              'foot of the front (x = 6.6-7.5 km) and up to about 85 m '
+              'thick in the trough behind the range (x = 1-2.4 km), sand '
+              'over the coastal plain, and moves the coast about 1.7 km '
+              'out (mean shoreline x = 8.8 to 10.5 km), with mud spread '
+              'offshore. About 0.43 km3 reaches the sea and 0.17 km3 is '
+              'carried off the grid, mostly mud in the plume.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves={'disp_level': ([[-200, 0.5], [-60, 1], [-30, 2], [-15, 4],
+                                [-5, 8], [0, 10], [5, 0.2], [400, 0.2]],
+                               'dispersion multiplier vs elevation above '
+                               'sea level (m): weak on land, where the '
+                               'rivers shape the range')},
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(10, 50, 0) +
+        _disp(0.04) +
+        _fault(1.0, trace, 'thrust ramp under the range', type='"reverse"',
+               dip=30, hw_side='1  # hanging wall west of the trace',
+               taper='"elliptical"  # the range plunges at its ends',
+               profile='"fault_bend"', detachment_depth='2000  # m') +
+        _stream_power(100, 1.0, 1e8, comment='rivers cutting the range'))
+
+
+@example
+def thrust_load_foredeep():
+    z = profile([0, 5, 9, 16], [100, 30, 0, -30]) + noise(3.0, 35, 4)
+    trace = [[5000, 10500], [5000, -500]]       # runs south: hanging wall west
+    return dict(
+        title='Thrust-load foredeep: a flexural foreland basin',
+        process='a thrust ramp (dip 30, 2 m/ka of slip) lifts a sheet 4 km '
+                'wide at 1 m/ka into a range over 500 ka; the thickened '
+                'crust is a load (2600 kg/m3) on a thin elastic plate '
+                '(Te 500 m), which bends down under and in front of the '
+                'range; rivers cut the range by stream power and fill the '
+                'foredeep, and the sea floods it',
+        analog='flexural foreland basins in front of growing thrust '
+               'belts: the Ebro basin (Pyrenees), the Swiss Molasse '
+               '(Alps) and the Ganges foredeep (Himalaya), at a small '
+               'scale',
+        check='The log gives 0.5 m of uplift per m of slip over the sheet '
+              '(x = 1-5 km) and lists the structural uplift density '
+              '2600 kg/m3 for the flexure. The plate bends down by up to '
+              'about 200 m under the range (x = 3 km, y = 5 km), about '
+              '135 m at the thrust front, fading eastward to nothing at '
+              'x = 13 km with a slight bulge (about 3 m up) beyond '
+              '(summary: flexural deflection at the end, positive down; '
+              'less toward the north and south ends of the grid, where '
+              'the load stops). The range still rises to about 390 m. '
+              'The foredeep in front of it sinks below sea level, the '
+              'shoreline steps back about 3.4 km to the thrust front '
+              '(mean x = 8.9 to 5.5 km), and the debris of the range '
+              '(about 3.8 km3 eroded) fills it with a wedge that thickens '
+              'toward the front: about 200 m of gravel and sand at its '
+              'foot, thinning to about 10 m of mud 4 km out (west-east '
+              'section at y = 5 km); a river keeps a gap through the '
+              'range near y = 4 km, and the hinterland trough behind the '
+              'range fills with up to about 75 m.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves={'disp_level': ([[-200, 0.5], [-60, 1], [-30, 2], [-15, 4],
+                                [-5, 8], [0, 10], [5, 0.2], [400, 0.2]],
+                               'dispersion multiplier vs elevation above '
+                               'sea level (m): weak on land, where the '
+                               'rivers shape the range')},
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(10, 50, 0) +
+        _disp(0.04) +
+        _fault(2.0, trace, 'thrust ramp under the range', type='"reverse"',
+               dip=30, hw_side='1  # hanging wall west of the trace',
+               taper='"none"  # continues off the grid',
+               profile='"fault_bend"', detachment_depth='2000  # m') +
+        _stream_power(100, 1.0, 1e8, comment='rivers cutting the range') +
+        '[flexure]\nelastic_thickness = 500  # m: flexural parameter about 3 km\n'
+        'mantle_density = 3300  # kg/m3\n'
+        'sediment_density = 2300  # deposits\nwater_density = 1030\n'
+        'tectonic_density = 2600  # the thrust sheet loads the plate\n')
+
+
 # ---------------------------------------------------------------- writing
 
 ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
@@ -667,7 +1299,14 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'reef_versus_river', 'pinnacle_field', 'basin_floor_lobes',
          'gullied_slope', 'halfgraben_lake', 'thrustfront_wedge',
          'releasing_bend_trough', 'falling_stage_wedge',
-         'drowning_shoreline', 'cyclothem_stack', 'incised_valley_fill']
+         'drowning_shoreline', 'cyclothem_stack', 'incised_valley_fill',
+         'longshore_spit', 'sheetflood_fan_delta',
+         'reef_gap_fans', 'compacting_mud_delta',
+         'relay_ramp_rift', 'flexural_sag_delta', 'offset_fan_belt',
+         'listric_rollover_delta', 'blind_thrust_fold',
+         'footwall_uplift_gulf', 'fault_bend_piggyback',
+         'detachment_fold_growth', 'thrust_range_foreland',
+         'thrust_load_foredeep']
 
 
 def folder(i, name):
@@ -712,6 +1351,8 @@ def build(i, name):
 def main(argv):
     names = argv or ORDER
     for n in names:
+        if n[:2].isdigit() and n[2:3] == '_':  # a folder name: 05_cuspate_...
+            n = n[3:]
         if n not in EX:
             sys.exit(f'unknown example {n}; choose from {", ".join(ORDER)}')
         print(build(ORDER.index(n), n))

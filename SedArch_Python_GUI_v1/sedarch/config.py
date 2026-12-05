@@ -107,6 +107,76 @@ class FaultGroup:
     taper: int = 0
     trace: np.ndarray = field(default_factory=_empty_curve)
     time_curve: np.ndarray = field(default_factory=_empty_curve)
+    link_to: REAL = REAL(0)  # fault number (1-based) to link to, 0 none
+    link_threshold: REAL = REAL(0)  # accumulated slip to link (m)
+    lateral: bool = False  # the columns move horizontally
+    lateral_decay: REAL = REAL(0)  # m, 0 rigid blocks
+    profile: int = 0  # 1 decay, 2 inclined shear, 3 trishear, 4 elastic,
+    # 5 fault bend, 6 detachment fold (0: decay)
+    detachment_depth: REAL = REAL(0)
+    shear_angle: REAL = REAL(0)
+    tip_depth: REAL = REAL(0)
+    trishear_angle: REAL = REAL(0)
+    propagation: REAL = REAL(0)
+    bottom_depth: REAL = REAL(0)
+    flat_depth: REAL = REAL(0)
+    fold_width: REAL = REAL(0)
+
+
+@dataclass
+class SheetFlowGroup:
+    factor: REAL = REAL(0)  # discharge (m3/s) per unit of the source map
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+    map: np.ndarray | None = None  # source map
+
+
+@dataclass
+class StructureSettings:
+    order: int = 0  # 0 faults and tectonics at the end of a step, 1 start
+    substeps: REAL = REAL(1)
+
+
+@dataclass
+class FlexureSettings:
+    te: REAL = REAL(-1)  # elastic thickness (m); < 0: off; 0: local
+    mantle_density: REAL = REAL(3300)
+    sed_density: REAL = REAL(2300)
+    water_density: REAL = REAL(1030)
+    tect_density: REAL = REAL(0)
+    young: REAL = REAL(7e10)
+    poisson: REAL = REAL(0.25)
+
+
+@dataclass
+class ThermalSettings:
+    beta: np.ndarray | None = None  # stretching factor map (None: off)
+    rift_end: REAL = REAL(0)  # ka
+    tau: REAL = REAL(62800)  # ka
+    e0: REAL = REAL(-1)  # m; < 0: default
+
+
+@dataclass
+class StreamPowerSettings:
+    k: REAL = REAL(0)  # erodibility; 0: off
+    m: REAL = REAL(0.5)
+    n: REAL = REAL(1)
+    runoff: REAL = REAL(0.5)  # m/a
+    transport: REAL = REAL(1e6)
+    sed_k: REAL = REAL(1)
+    plume_length: REAL = REAL(2000)
+
+
+@dataclass
+class WaveCurrentSettings:
+    factor: REAL = REAL(0)  # 0: off
+    sed_factor: REAL = REAL(0)
+    max_depth: REAL = REAL(10)
+
+
+@dataclass
+class CompactionSettings:
+    porosity: np.ndarray = field(default_factory=lambda: np.zeros(0, REAL))
+    decay: np.ndarray = field(default_factory=lambda: np.zeros(0, REAL))
 
 
 @dataclass
@@ -122,6 +192,8 @@ class RunConfig:
     title: str | None = None
     output: str = ''
     postprocess: str = ''
+    exports: list[str] = field(default_factory=list)  # read, not written
+    export_every: REAL = REAL(1)
     continue_from: str = ''
     grid: GridSettings = field(default_factory=GridSettings)
     bathymetry: np.ndarray | None = None
@@ -139,10 +211,19 @@ class RunConfig:
     wave_sed_factor: REAL = REAL(0)
     tectonics: list[TectonicsGroup] = field(default_factory=list)
     faults: list[FaultGroup] = field(default_factory=list)
-    sheet_flow: list[FactorGroup] = field(default_factory=list)
+    sheet_flow: list[SheetFlowGroup] = field(default_factory=list)
+    sheet_flow_sed_factor: REAL = REAL(0)
+    sheet_flow_plume_length: REAL = REAL(2000)
     tides: list[FactorGroup] = field(default_factory=list)
-    wave_current_factor: np.ndarray = field(
-        default_factory=lambda: np.zeros(0, REAL))
+    structure: StructureSettings = field(default_factory=StructureSettings)
+    flexure: FlexureSettings = field(default_factory=FlexureSettings)
+    thermal: ThermalSettings = field(default_factory=ThermalSettings)
+    stream_power: StreamPowerSettings = field(
+        default_factory=StreamPowerSettings)
+    wave_currents: WaveCurrentSettings = field(
+        default_factory=WaveCurrentSettings)
+    compaction: CompactionSettings = field(
+        default_factory=CompactionSettings)
 
     def resolve(self, p: str) -> str:
         """A path of the run file, from the folder relative paths start at"""
@@ -163,6 +244,9 @@ def resolve_path(p: str, folder: str) -> str:
 FAULT_TYPES = {'normal': 1, 'reverse': 2, 'dextral': 3, 'sinistral': 4,
                'rake': 5}
 FAULT_TAPERS = {'elliptical': 1, 'bell': 2, 'none': 3}
+FAULT_PROFILES = {'decay': 1, 'inclined_shear': 2, 'trishear': 3,
+                  'elastic': 4, 'fault_bend': 5, 'detachment_fold': 6}
+STRUCT_ORDERS = {'end': 0, 'start': 1}
 
 # Grid geometry keys and their defaults
 _GEOM_DEFAULTS = {'cellside': '100', 'xorigin': '0', 'yorigin': '0',
@@ -279,6 +363,17 @@ class _Reader:
         if v.is_string():
             self.fail(v, f'{what} must be one of: ' + ', '.join(names))
         self.fail(v, f'{what} must be a name or a number')
+
+    def flag(self, v, what) -> bool:
+        if not v.is_bool():
+            self.fail(v, f'{what} must be true or false')
+        return v.text == 'true'
+
+    def single(self, v, name, keys):
+        """One table [name], includes merged, keys checked"""
+        if not v.is_table() or v.table_array:
+            self.fail(v, f'{name} must be one table [{name}]')
+        return self.table(v, name, keys)
 
     def rows(self, v, what) -> list[list[str]]:
         """Rows of number texts of [[...], ...] (or a single row [...])"""
@@ -416,8 +511,15 @@ def _group_keys(r: _Reader, gname, t, g):
     for k, v in t.fields:
         if k in ('factor', 'sed_id', 'rework_factor', 'event_period',
                  'event_duration', 'rake', 'dip', 'hw_side', 'strike',
-                 'hw_decay', 'fw_decay', 'fw_ratio'):
+                 'hw_decay', 'fw_decay', 'fw_ratio', 'link_to',
+                 'link_threshold', 'lateral_decay', 'detachment_depth',
+                 'shear_angle', 'tip_depth', 'trishear_angle', 'propagation',
+                 'bottom_depth', 'flat_depth', 'fold_width'):
             setattr(g, k, num(v, k))
+        elif k == 'lateral':
+            g.lateral = r.flag(v, k)
+        elif k == 'profile':
+            g.profile = r.choice(v, k, FAULT_PROFILES)
         elif k.endswith('_curve'):
             setattr(g, k, r.curve(v, k))
         elif k == 'map':
@@ -448,10 +550,14 @@ _GROUPS = [
      ['factor', 'map', 'time_curve']),
     ('fault', 'faults', FaultGroup,
      ['factor', 'type', 'rake', 'dip', 'hw_side', 'strike', 'hw_decay',
-      'fw_decay', 'fw_ratio', 'taper', 'trace', 'time_curve']),
-    # Read, but the processes are not implemented yet
-    ('sheet_flow', 'sheet_flow', FactorGroup,
-     ['factor', 'sed_factor', 'time_curve', 'map']),
+      'fw_decay', 'fw_ratio', 'link_to', 'link_threshold',
+      'lateral_decay', 'detachment_depth', 'shear_angle', 'tip_depth',
+      'trishear_angle', 'propagation', 'bottom_depth', 'flat_depth',
+      'fold_width', 'taper', 'profile', 'lateral', 'trace',
+      'time_curve']),
+    ('sheet_flow', 'sheet_flow', SheetFlowGroup,
+     ['factor', 'sed_factor', 'plume_length', 'time_curve', 'map']),
+    # Read, but the process is not implemented yet
     ('tide', 'tides', FactorGroup, ['factor', 'time_curve']),
 ]
 
@@ -468,18 +574,27 @@ def _read_groups(r: _Reader, root: Value, cfg: RunConfig):
         else:
             r.fail(v, f'{gname} must be a table [{gname}] or tables '
                    f'[[{gname}]]')
-        once = None
+        once = {}
         groups = getattr(cfg, attr)
+        tabs = [r.table(t, gname, set(keys)) for t in tabs]
         for t in tabs:
-            if gname == 'sheet_flow' and t.find('sed_factor') is not None:
-                if once is not None:
-                    r.fail(t.find('sed_factor'), 'sed_factor of '
-                           '[[sheet_flow]] is one value for all groups; it '
-                           f'is already given at {once.where()}')
-                once = t.find('sed_factor')
-            t = r.table(t, gname, set(keys))
             if t.find(keys[0]) is None:
                 r.fail(t, f'[{gname}] needs {keys[0]}')
+        for t in tabs:
+            if gname == 'sheet_flow':
+                # sed_factor and plume_length: one value for all groups
+                for k in ('sed_factor', 'plume_length'):
+                    y = t.find(k)
+                    if y is None:
+                        continue
+                    if k in once:
+                        r.fail(y, f'{k} of [[sheet_flow]] is one value for '
+                               'all groups; it is already given at '
+                               f'{once[k].where()}')
+                    once[k] = y
+                    setattr(cfg, 'sheet_flow_' + k, r.number(y, k))
+                if t.find('map') is None:
+                    r.fail(t, '[sheet_flow] needs map (the sources)')
             g = cls()
             if cls is FactorGroup:
                 g.factor = r.number(t.find('factor'), 'factor')
@@ -496,7 +611,9 @@ def _read_groups(r: _Reader, root: Value, cfg: RunConfig):
             else:
                 ordered = Value(TABLE)
                 ordered.fields = [(k, t.find(k)) for k in keys
-                                  if t.find(k) is not None]
+                                  if t.find(k) is not None and
+                                  (gname != 'sheet_flow' or
+                                   k in ('factor', 'map', 'time_curve'))]
                 _group_keys(r, gname, ordered, g)
                 if gname == 'wave' and t.find('sed_factor') is not None:
                     cfg.wave_sed_factor = r.number(t.find('sed_factor'),
@@ -575,9 +692,10 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
     r = _Reader(folder)
     cfg = RunConfig(path=path, folder=folder)
     r.merge_includes(root)
-    known = {'title', 'output', 'postprocess', 'continue_from', 'grid',
-             'bathymetry', 'sediments', 'time', 'initial_tectonics',
-             'wave_currents'}
+    known = {'title', 'output', 'postprocess', 'export', 'export_every',
+             'continue_from', 'grid', 'bathymetry', 'sediments', 'time',
+             'initial_tectonics', 'structure', 'flexure', 'thermal',
+             'stream_power', 'wave_currents', 'compaction'}
     known.update(g[0] for g in _GROUPS)
     r.check_keys(root, '', known)
 
@@ -585,6 +703,29 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
         v = root.find(key)
         if v is not None:
             setattr(cfg, key, r.string(v, key))
+
+    # Export of the result (.pvd, .vts, .nc): checked; not written by the
+    # Python engine
+    v = root.find('export')
+    if v is not None:
+        if v.is_string():
+            names = [v]
+        elif v.is_array() and v.items:
+            names = list(v.items)
+        else:
+            r.fail(v, 'export must be a file name or an array of file names '
+                   '(.pvd, .vts or .nc)')
+        for x in names:
+            if not x.is_string():
+                r.fail(x, 'export must hold file names (strings)')
+            if os.path.splitext(x.text)[1].lower() not in ('.pvd', '.vts',
+                                                           '.nc'):
+                r.fail(x, f"export file '{x.text}' must end in .pvd, .vts "
+                       'or .nc')
+            cfg.exports.append(x.text)
+    v = root.find('export_every')
+    if v is not None:
+        cfg.export_every = r.number(v, 'export_every')
 
     cont = root.find('continue_from')
     if cont is not None:
@@ -666,20 +807,102 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
             r.fail(t.find('start'), 'the start time is taken from the '
                    'continue_from file; remove it')
 
+    _read_structure(r, root, cfg)
     _read_groups(r, root, cfg)
 
-    # Wave-induced currents (read, not implemented yet)
+    # Wave-induced currents
     v = root.find('wave_currents')
     if v is not None:
-        if not v.is_table() or v.table_array:
-            r.fail(v, 'wave_currents must be one table [wave_currents]')
-        t = r.table(v, 'wave_currents', {'factor', 'sed_factor'})
-        f = t.find('factor')
-        if f is None:
+        t = r.single(v, 'wave_currents', {'factor', 'sed_factor',
+                                          'max_depth'})
+        w = cfg.wave_currents
+        if t.find('factor') is None:
             r.fail(t, '[wave_currents] needs factor')
-        cfg.wave_current_factor = (np.array([r.number(f, 'factor')], REAL)
-                                   if f.is_number() else
-                                   r.vector(f, 'factor'))
+        w.factor = r.number(t.find('factor'), '[wave_currents] factor')
         if t.find('sed_factor') is not None:
-            r.number(t.find('sed_factor'), 'sed_factor')
+            w.sed_factor = r.number(t.find('sed_factor'), 'sed_factor')
+        if t.find('max_depth') is not None:
+            w.max_depth = r.number(t.find('max_depth'), 'max_depth')
+
+    # Compaction
+    v = root.find('compaction')
+    if v is not None:
+        t = r.single(v, 'compaction', {'porosity', 'decay_length'})
+        for k in ('porosity', 'decay_length'):
+            if t.find(k) is None:
+                r.fail(t, f'[compaction] needs {k} (one value per sediment)')
+        cfg.compaction.porosity = r.vector(t.find('porosity'), 'porosity')
+        cfg.compaction.decay = r.vector(t.find('decay_length'),
+                                        'decay_length')
     return cfg
+
+
+def _read_structure(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('structure')
+    if v is not None:
+        t = r.single(v, 'structure', {'order', 'substeps'})
+        if t.find('order') is not None:
+            cfg.structure.order = r.choice(t.find('order'), 'order',
+                                           STRUCT_ORDERS)
+        if t.find('substeps') is not None:
+            cfg.structure.substeps = r.number(t.find('substeps'), 'substeps')
+
+    v = root.find('flexure')
+    if v is not None:
+        if not v.is_table() or v.table_array:
+            r.fail(v, 'flexure must be one table [flexure]')
+        t = _copy(v)
+        r.merge_includes(t)
+        te = t.find('elastic_thickness')
+        if te is None:
+            r.fail(t, '[flexure] needs elastic_thickness (m; 0: local '
+                   'isostasy)')
+        if te.is_number() and parse_prefix(te.text)[0] < 0:
+            r.fail(te, 'elastic_thickness must be 0 (local isostasy) or '
+                   'more')
+        keys = {'elastic_thickness': 'te', 'mantle_density': 'mantle_density',
+                'sediment_density': 'sed_density',
+                'water_density': 'water_density',
+                'tectonic_density': 'tect_density',
+                'youngs_modulus': 'young', 'poisson_ratio': 'poisson'}
+        r.check_keys(t, 'flexure', set(keys))
+        for k, a in keys.items():
+            if t.find(k) is not None:
+                setattr(cfg.flexure, a, r.number(t.find(k), k))
+
+    v = root.find('stream_power')
+    if v is not None:
+        if not v.is_table() or v.table_array:
+            r.fail(v, 'stream_power must be one table [stream_power]')
+        t = _copy(v)
+        r.merge_includes(t)
+        k = t.find('erodibility')
+        if k is None or not k.is_number() or \
+                not parse_prefix(k.text)[0] > 0:
+            r.fail(t, '[stream_power] needs erodibility above 0')
+        keys = {'erodibility': 'k', 'm': 'm', 'n': 'n', 'runoff': 'runoff',
+                'transport': 'transport', 'sediment_erodibility': 'sed_k',
+                'plume_length': 'plume_length'}
+        r.check_keys(t, 'stream_power', set(keys))
+        for k, a in keys.items():
+            if t.find(k) is not None:
+                setattr(cfg.stream_power, a, r.number(t.find(k), k))
+
+    v = root.find('thermal')
+    if v is not None:
+        if not v.is_table() or v.table_array:
+            r.fail(v, 'thermal must be one table [thermal]')
+        t = _copy(v)
+        r.merge_includes(t)
+        for k in ('beta', 'rift_end'):
+            if t.find(k) is None:
+                r.fail(t, f'[thermal] needs {k}')
+        r.check_keys(t, 'thermal', {'beta', 'rift_end', 'time_constant',
+                                    'e0'})
+        th = cfg.thermal
+        th.beta = r.map(t.find('beta'), 'beta')
+        th.rift_end = r.number(t.find('rift_end'), 'rift_end')
+        if t.find('time_constant') is not None:
+            th.tau = r.number(t.find('time_constant'), 'time_constant')
+        if t.find('e0') is not None:
+            th.e0 = r.number(t.find('e0'), 'e0')

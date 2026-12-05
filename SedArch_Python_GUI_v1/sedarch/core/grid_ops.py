@@ -377,3 +377,18 @@ def unrotate_angle_grid(grid, angdeg, rotgrid) -> bool:
                                             cosang):
         grid[ix, iy] = interpolate_grid(rotgrid, x, y, 0.0, True) + angdeg
     return True
+
+
+def smooth5(a):
+    """Five-point smoothing, (w + e + s + n + 4 c) / 8, edge values
+    repeated beyond the edges"""
+    a = np.asarray(a)
+    nx, ny = a.shape
+    ix = np.arange(nx)
+    iy = np.arange(ny)
+    w = a[np.maximum(ix - 1, 0), :]
+    e = a[np.minimum(ix + 1, nx - 1), :]
+    s = a[:, np.maximum(iy - 1, 0)]
+    n = a[:, np.minimum(iy + 1, ny - 1)]
+    return ((w + e + s + n + a.dtype.type(4.0) * a) /
+            a.dtype.type(8.0)).astype(a.dtype)

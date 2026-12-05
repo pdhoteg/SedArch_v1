@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import numpy as np
 
+from .._jit import njit
 from ..core.grid_ops import (interpolate_value, interpolate_values,
-                             max_curve_rate)
+                             max_curve_rate, smooth5)
+from ..core.packed import Packed
 from ..core.sediment_column import SedColumn
 from ..numerics import REAL
 
+TURBIDITY_PASSES = 25  # smoothing of the turbidity: about 3.5 cells around
 
 
 def grow_sediment(top, columns, timebeg, timeend, sealevel_curve, groups,
-                  erg_map) -> bool:
+                  erg_map, turbidity_map=None) -> bool:
     """Grow or accumulate sediments in situ (top and columns in place) for
     the growth groups (config.GrowthGroup); erg_map is the wave energy
-    (used by the energy curves) or an empty grid. The nodes are processed
+    (used by the energy curves) or an empty grid, turbidity_map the
+    turbidity (used by the clarity curves) or None. The nodes are processed
     together; every node gets the same operations in the same
     order."""
     timebeg = REAL(timebeg)
@@ -37,6 +41,7 @@ def grow_sediment(top, columns, timebeg, timeend, sealevel_curve, groups,
     numinct = min(max(numinct, 1), 1000)
 
     useerg = erg_map is not None and erg_map.shape == (nx, ny)
+    useturb = turbidity_map is not None and turbidity_map.shape == (nx, ny)
     maps = [g.map if g.map is not None and g.map.shape == (nx, ny) else None
             for g in groups]
     ids = [int(REAL(g.sed_id) + REAL(0.5)) - 1 for g in groups]
@@ -49,6 +54,8 @@ def grow_sediment(top, columns, timebeg, timeend, sealevel_curve, groups,
 
     ergfac = [interpolate_values(g.energy_curve, erg_map, 1.0)
               if useerg else None for g in groups]
+    turbfac = [interpolate_values(g.clarity_curve, turbidity_map, 1.0)
+               if useturb else None for g in groups]
     fnum = REAL(numinct)
     for inct in range(numinct):
         time = timebeg + timeinc / fnum * (REAL(inct) + REAL(0.5))
@@ -62,6 +69,8 @@ def grow_sediment(top, columns, timebeg, timeend, sealevel_curve, groups,
                 load_group *= maps[ig]
             if useerg:
                 load_group *= ergfac[ig]
+            if useturb:
+                load_group *= turbfac[ig]
             load[ids[ig]] += load_group
         totalload = np.zeros((nx, ny), REAL)
         for is_ in range(nsed):
@@ -75,3 +84,53 @@ def grow_sediment(top, columns, timebeg, timeend, sealevel_curve, groups,
         for ix in range(nx):
             columns(ix, iy).layers[-1][:] = tops[ix, iy]
     return True
+
+
+def growth_uses_clarity(groups) -> bool:
+    """Whether any active group has a clarity curve"""
+    return any(g.factor != 0 and g.clarity_curve is not None and
+               len(g.clarity_curve) for g in groups)
+
+
+@njit
+def _clastic(sed, nlay, nsed, grown, nx, ny, thick):
+    for iy in range(ny):
+        for ix in range(nx):
+            c = iy * nx + ix
+            total = 0.0
+            for layer in range(1, nlay[c]):
+                for i in range(nsed):
+                    if not grown[i]:
+                        total += np.float64(sed[c, layer, i])
+            thick[ix, iy] = total
+
+
+def clastic_thickness(columns, groups, nx, ny):
+    """Thickness (m) of the sediment that is not grown (no group's sed_id),
+    above the basement, at each node"""
+    nsed = SedColumn.nsed
+    grown = np.zeros(nsed, np.bool_)
+    for g in groups:
+        id1 = int(REAL(g.sed_id) + REAL(0.5)) - 1
+        if 0 <= id1 < nsed:
+            grown[id1] = True
+    p = Packed(columns)
+    thick = np.zeros((nx, ny), REAL)
+    _clastic(p.sed, p.nlay, nsed, grown, nx, ny, thick)
+    return thick
+
+
+def turbidity_map(columns, groups, top, sealevel, before, duration):
+    """Turbidity (m/ka): the rate at which sediment that is not grown built
+    up under water in the step, spread out by smoothing"""
+    nx, ny = top.shape
+    turb = clastic_thickness(columns, groups, nx, ny)
+    duration = REAL(duration)
+    if duration <= 0 or before is None or before.size != turb.size:
+        return np.zeros((nx, ny), REAL)
+    rate = ((turb - before) / duration).astype(REAL)
+    turb = np.where((top < REAL(sealevel)) & (rate > 0), rate,
+                    REAL(0.0)).astype(REAL)
+    for _ in range(TURBIDITY_PASSES):
+        turb = smooth5(turb)
+    return turb

@@ -3,12 +3,15 @@
 A result (.grid text or .gridb binary) holds a header (TITLE,
 SED_DIAMETERS, CELLSIDE, XORIGIN, YORIGIN, ROTATION) and then one layer per
 time: TIME, SEALEVEL, the surface, SED1..SEDn (top-layer fractions) and
-optionally TECTONICS, FAULT_THROW and the wave energy maps. Values are
-returned in the engine's precision (numerics.REAL).
+the maps carried on (TECTONICS, FAULT_THROW, FLEX_DEFLECTION, THERMAL_SUBS,
+the wave, wave current, sheet flow and turbidity maps). After the layers
+it may hold the volumes HORIZON_SHIFT, HORIZON_DX and HORIZON_DY. Values
+are returned in the engine's precision (numerics.REAL).
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, field
 
@@ -20,6 +23,12 @@ from . import grid_data as gd
 from .grid_reader import GridReader
 from .surface_names import SURFACE_KEYWORD
 
+# Maps of a result step that are carried on
+CARRIED_MAPS = ('TECTONICS', 'FAULT_THROW', 'FLEX_DEFLECTION',
+                'THERMAL_SUBS', 'WAVE_ERG_MAP', 'WAVE_ERGVX_MAP',
+                'WAVE_ERGVY_MAP', 'WAVE_CUR_VX_MAP', 'WAVE_CUR_VY_MAP',
+                'SFLOW_DISCHARGE_MAP', 'SFLOW_DEPTH_MAP', 'TURBIDITY_MAP')
+
 
 def _empty(ndim):
     return np.zeros((0,) * ndim, REAL)
@@ -27,126 +36,103 @@ def _empty(ndim):
 
 @dataclass
 class ResultLayer:
-    """One layer of a result. time is the time of the next layer (of this
-    layer for the last one); timeprev the time of this layer."""
+    """One step of a result, or the bathymetry of a new run"""
     time: REAL = REAL(0)
-    timeprev: REAL = REAL(0)
     sealevel: REAL = REAL(0)
-    top: np.ndarray = field(default_factory=lambda: _empty(2))
-    sed: np.ndarray = field(default_factory=lambda: _empty(3))
-    tectonics: np.ndarray = field(default_factory=lambda: _empty(2))
-    fault_throw: np.ndarray = field(default_factory=lambda: _empty(2))
-    wave_erg: np.ndarray = field(default_factory=lambda: _empty(2))
-    wave_ergvx: np.ndarray = field(default_factory=lambda: _empty(2))
-    wave_ergvy: np.ndarray = field(default_factory=lambda: _empty(2))
+    surface: np.ndarray = field(default_factory=lambda: _empty(2))
+    sed: list = field(default_factory=list)  # SED1, SED2, ... (None: none)
+    maps: dict = field(default_factory=dict)  # TECTONICS, FAULT_THROW, ...
 
 
 @dataclass
 class Result:
-    title: str | None = None
-    diameters: np.ndarray | None = None
+    title: str = ''
+    diameters: np.ndarray = field(default_factory=lambda: _empty(1))
     geometry: dict = field(default_factory=dict)  # CELLSIDE, ... -> REAL
     layers: list[ResultLayer] = field(default_factory=list)
-    sealevel_given: bool = False
+    shift: np.ndarray = field(default_factory=lambda: _empty(3))
+    dx: np.ndarray = field(default_factory=lambda: _empty(3))
+    dy: np.ndarray = field(default_factory=lambda: _empty(3))
 
 
 _GEOMETRY = ('CELLSIDE', 'XORIGIN', 'YORIGIN', 'ROTATION')
-_LAYER_GRIDS = {SURFACE_KEYWORD: 'top', 'TECTONICS': 'tectonics',
-                'WAVE_ERG_MAP': 'wave_erg', 'WAVE_ERGVX_MAP': 'wave_ergvx',
-                'WAVE_ERGVY_MAP': 'wave_ergvy'}
 
 
 def _sed_index(key: str) -> int:
     """n of SEDn (0 if key is not SEDn)"""
-    if key.startswith('SED') and key[3:].isdigit():
+    if len(key) >= 4 and key.startswith('SED') and key[3:].isdigit():
         return int(key[3:])
     return 0
 
 
-def _blocks(reader: GridReader):
-    """(keyword, numbers or strings) of each keyword of a result"""
+def read_result(path: str, err=sys.stderr) -> Result:
+    """The header and layers of a result file. Raises InputError."""
+    if not os.path.exists(path):
+        raise InputError(f"continue_from file '{path}' not found")
+    reader = GridReader(path)
+    if not reader.ok:
+        raise InputError(f"cannot read continue_from file '{path}'")
+    res = Result()
     while True:
         key = reader.advance_to_equal()
         if key is None:
-            return
+            break
         if reader.next_is_number():
-            yield key, reader.read_raw_data() or []
+            mod = reader.read_raw_data() or []
+            svals = []
         else:
-            yield key, reader.read_raw_strings() or []
-
-
-def _value(key, data):
-    v = gd.convert_value(data)
-    if v is None:
-        raise InputError(f'{key} must be one number')
-    return REAL(v)
-
-
-def _grid(key, data):
-    g = gd.convert_grid(data)
-    if g is None:
-        raise InputError(f'{key} must be a grid')
-    return g.astype(REAL)
-
-
-def read_result(path: str, err=sys.stderr) -> Result:
-    """The header and layers of a result file. Raises InputError."""
-    reader = GridReader(path)
-    if not reader.ok:
-        raise InputError(f"unable to read result file '{path}'")
-    res = Result()
-    cur = ResultLayer()
-    sed = _empty(3)
-    fault_throw = _empty(2)
-    time = timeprev = REAL(0)
-    ntime = 0
-    nsedkeys = 0
-
-    def close_layer(next_time):
-        res.layers.append(ResultLayer(
-            next_time, timeprev, cur.sealevel, cur.top, sed.copy(),
-            cur.tectonics, fault_throw, cur.wave_erg, cur.wave_ergvx,
-            cur.wave_ergvy))
-
-    for key, data in _blocks(reader):
-        if key == 'TITLE':
-            if res.title is None and data and isinstance(data[0], str):
-                res.title = data[0]
-        elif key == 'SED_DIAMETERS':
-            v = gd.convert_vec(data)
+            svals = reader.read_raw_strings() or []
+            mod = []
+        if key == 'TIME':
+            v = gd.convert_value(mod)
             if v is None:
-                raise InputError('SED_DIAMETERS must be numbers')
-            res.diameters = v.astype(REAL)
-        elif key in _GEOMETRY:
-            res.geometry[key] = _value(key, data)
-        elif key == 'TIME':
-            ntime += 1
-            if ntime > 1:
-                time = _value(key, data)
-                close_layer(time)
-                cur = ResultLayer()
-                continue
-            time = _value(key, data)
-        elif key == 'SEALEVEL':
-            cur.sealevel = _value(key, data)
-            res.sealevel_given = True
-        elif key in _LAYER_GRIDS:
-            setattr(cur, _LAYER_GRIDS[key], _grid(key, data))
-        elif key == 'FAULT_THROW':
-            fault_throw = _grid(key, data)
+                raise InputError(f"bad TIME in '{path}'")
+            res.layers.append(ResultLayer(time=REAL(v)))
+            continue
+        if key in ('HORIZON_SHIFT', 'HORIZON_DX', 'HORIZON_DY'):
+            v = gd.convert_volume(mod)
+            v = _empty(3) if v is None else v.astype(REAL)
+            setattr(res, {'HORIZON_SHIFT': 'shift', 'HORIZON_DX': 'dx',
+                          'HORIZON_DY': 'dy'}[key], v)
+            continue
+        if not res.layers:  # header
+            if key == 'TITLE':
+                for s in svals:
+                    if isinstance(s, str):
+                        res.title += (' ' if res.title else '') + s
+            elif key == 'SED_DIAMETERS':
+                v = gd.convert_vec(mod)
+                if v is not None:
+                    res.diameters = v.astype(REAL)
+            elif key in _GEOMETRY:
+                v = gd.convert_value(mod)
+                if v is not None:
+                    res.geometry[key] = REAL(v)
+            continue
+        layer = res.layers[-1]
+        if key == 'SEALEVEL':
+            v = gd.convert_value(mod)
+            if v is not None:
+                layer.sealevel = REAL(v)
+        elif key == SURFACE_KEYWORD:
+            g = gd.convert_grid(mod)
+            if g is not None:
+                layer.surface = g.astype(REAL)
         elif _sed_index(key):
-            timeprev = time
-            lay = _grid(key, data)
-            nsedkeys += 1
-            if nsedkeys == 1:
-                sed = np.zeros((lay.shape[0], lay.shape[1], 1), REAL)
-            i = _sed_index(key) - 1
-            if i >= sed.shape[2]:
-                sed = gd.resize(sed, (sed.shape[0], sed.shape[1], i + 1))
-            if lay.shape != sed.shape[:2]:
-                raise InputError(f'{key}: the grid size differs from SED1')
-            sed[:, :, i] = lay
-    if ntime <= 1:
-        timeprev = time
-    close_layer(time)
+            g = gd.convert_grid(mod)
+            if g is not None:
+                i = _sed_index(key)
+                while len(layer.sed) < i:
+                    layer.sed.append(None)
+                layer.sed[i - 1] = g.astype(REAL)
+        elif key in CARRIED_MAPS:
+            g = gd.convert_grid(mod)
+            if g is not None:
+                layer.maps[key] = g.astype(REAL)
+    if not res.layers:
+        raise InputError(f"'{path}' is not a SedArch result (no TIME)")
+    for layer in res.layers:
+        if not layer.surface.size:
+            raise InputError(f"'{path}': no surface at TIME = "
+                             f'{float(layer.time):f}')
     return res

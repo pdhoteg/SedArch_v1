@@ -63,7 +63,7 @@ and `nan` are not supported. A key given twice is an error.
 | `title` | run title, written to the result |
 | `output` | result file, `.grid` (text) or `.gridb` (binary); the folder is created |
 | `postprocess` | shell command run after the model |
-| `continue_from` | an earlier result (`.grid` or `.gridb`): the run continues from its last state. `[grid]`, `[bathymetry]` and `[sediments]` are then not allowed |
+| `continue_from` | an earlier result (`.grid` or `.gridb`): the run continues from its last state (with compaction or lateral motion of faults, its surfaces are first moved by its `HORIZON_SHIFT`, and each layer takes its composition from where it was written, by `HORIZON_DX` and `HORIZON_DY`). `[grid]`, `[bathymetry]` and `[sediments]` are then not allowed |
 | `include` | a file name or a list of TOML files merged into this one (keys already present win); also allowed inside a table |
 | `initial_tectonics` | map: uplift of the initial state (m); not with `continue_from` |
 | `[grid]` `cellside`, `xorigin`, `yorigin`, `rotation` | cell size (m), world position of node (0, 0) (m), rotation (degrees clockwise) |
@@ -74,15 +74,22 @@ and `nan` are not supported. A key given twice is an error.
 | `[bathymetry]` `plane` | `{ z0 = , slope_x = , slope_y = }`: z = z0 + slope_x·x + slope_y·y (slopes in m/m) |
 | `[sediments]` `diameters` | grain diameter of each sediment type (mm) |
 | `[sediments]` `base_fractions` | basement fraction of each type: a number or a `.grid` map each |
-| `[time]` `start` | start time (ka, default 0) |
+| `[time]` `start` | start time (ka, default 0); not with `continue_from` (the run starts at the end of that result) |
 | `[time]` `step_duration`, `step_count` | step length (ka) and number of steps |
 | `[time]` `sealevel`, `sealevel_curve` | initial sea level (m) and sea level through time (time ka, level m) |
+| `[structure]` `order`, `substeps` | when tectonics and faults move the surface in a step, one table: `order = "end"` (default) after the other processes, `"start"` before them, so that sediment answers the new relief in the same step; `substeps` (default 1) splits each step into that many equal parts, each with its own move and transport (for fast faults). The step still writes one layer. Results depend on these as on `step_duration`; the total tectonic motion does not |
 | `[[dispersion]]` `factor`, `level_curve`, `time_curve`, `map` | diffusion coefficient (m²/ka) and its multipliers by elevation, time and position |
-| `[[growth]]` `factor`, `sed_id`, `level_curve`, `time_curve`, `energy_curve`, `clarity_curve`, `map` | in-situ growth rate (m/ka) of sediment `sed_id` and its multipliers (multiplied together) |
+| `[[growth]]` `factor`, `sed_id`, `level_curve`, `time_curve`, `energy_curve`, `clarity_curve`, `map` | in-situ growth rate (m/ka) of sediment `sed_id` and its multipliers (multiplied together): `level_curve` vs elevation relative to sea level (m), `energy_curve` vs wave energy, `clarity_curve` vs turbidity: the rate (m/ka) at which sediment that is not grown builds up under water in the step, smoothed over about 350 m (written as `TURBIDITY_MAP`; 0 is clear water) |
 | `[[channel]]` `factor`, `rework_factor`, `event_period`, `event_duration`, `sources`, `time_curve` | channel flow from point sources (one row per source) |
 | `[[wave]]` `factor`, `sed_factor`, `sources`, `time_curve` | wave energy; `sources` rows: azimuth (degrees), amplitude (m), period (s) |
+| `[wave_currents]` `factor`, `sed_factor`, `max_depth` | wave-induced (longshore) currents, one table; needs `[[wave]]`. `factor`: current speed per unit of wave energy along the shore; `sed_factor`: sediment carried per unit of speed; `max_depth`: depth (m, default 10) at which the current fades to zero (it is strongest at the shoreline) |
+| `[[sheet_flow]]` `factor`, `map`, `time_curve`, `sed_factor`, `plume_length` | unconfined flow from sources over the land: `map` (required) gives the sources, `factor` the water (m³/s) per unit of the map; the water runs downhill, split among the lower neighbours by slope, and carries `sed_factor` × discharge × slope × time (m³ per m³/s, unit slope and ka) of sediment, eroding below and depositing (coarsest first) above that; at the sea coarse grains fill the water next to the entry up to sea level and fine ones spread as a plume, `plume_length` (m, default 2000) being the decay length of the finest sediment (others settle faster). `sed_factor` and `plume_length` are one value for all groups |
+| `[compaction]` `porosity`, `decay_length` | mechanical compaction by burial, one table, one value per sediment each: porosity at the surface (0 to below 1) and the depth (m) at which it falls to 1/e of that (φ = φ0·e^(−z/c)); a layer takes the thickness-weighted mean of its sediments. A layer keeps its solid and thins as it goes deeper, after the other processes of the step; it does not swell when erosion unloads it. Typical values for deep burial: sand 0.49 and 3700 m, shale 0.63 and 1960 m, chalk 0.70 and 1400 m; young muds near the surface are looser and compact faster (example 25: 0.75 and 300 m) |
 | `[[tectonics]]` `factor`, `map`, `time_curve` | vertical uplift / subsidence |
 | `[[fault]]` | a kinematic fault (section 4) |
+| `[flexure]` `elastic_thickness`, `mantle_density`, `sediment_density`, `water_density`, `tectonic_density`, `youngs_modulus`, `poisson_ratio` | flexural isostasy, one table (section 4b); `elastic_thickness` Te (m) is required, 0 for local (Airy) isostasy. Defaults: 3300, 2300 and 1030 kg/m³, 0 (structural uplift is no load), 7·10¹⁰ Pa, 0.25 |
+| `[stream_power]` `erodibility`, `m`, `n`, `runoff`, `transport`, `sediment_erodibility`, `plume_length` | stream-power erosion of the land, one table (section 4c); `erodibility` (above 0) is required. Defaults: m 0.5, n 1, runoff 0.5 m/a, transport 10⁶, sediment_erodibility 1, plume_length 2000 m |
+| `[thermal]` `beta`, `rift_end`, `time_constant`, `e0` | thermal subsidence after rifting, one table (section 4b): `beta` (required) a map of the stretching factor (1 or more), `rift_end` (required) the time stretching ended (ka; before or during the run), `time_constant` (ka, default 62800), `e0` (m; default 3200, or 3200·(ρm − ρw)/ρm with `[flexure]`) |
 
 - **Process groups.** Each `[[name]]` table is one group (one channel group,
   one fault, ...); `factor` is required in each. A single group may be written
@@ -141,7 +148,7 @@ end of each step is `SURFACE_<time>`, time in ka:
 **Forecasting.** Time runs forward: a run from `start` ends at
 `start + step_count·step_duration`, and future (positive) times are allowed.
 Time curves are not extrapolated, so a forecast needs curve points for the
-future (sample `bathymetry_import.toml`).
+future.
 
 **Import.** Instead of a `.grid` map, `[bathymetry] file` can name a file in
 world (e.g. UTM) coordinates:
@@ -179,6 +186,19 @@ tectonic uplift every step, so faults combine with `[[tectonics]]` groups.
 | `fw_ratio` | footwall / hanging-wall motion (dip-slip part); negative = no footwall motion | 0.25 |
 | `taper` | along-strike taper: `"elliptical"`, `"bell"`, `"none"` | elliptical |
 | `time_curve` | slip-rate multiplier through time | 1 |
+| `link_to` | number of another fault (1, 2, ... in file order) this one hard-links to | none |
+| `link_threshold` | accumulated slip (m) of this fault at which it links | 0 |
+| `lateral` | `true`: the sediment columns also move horizontally with the fault blocks | false |
+| `lateral_decay` | e-folding distance (m) of the lateral motion away from the trace; 0: rigid blocks | 0 |
+| `profile` | cross-fault profile: `"decay"`, `"inclined_shear"`, `"trishear"`, `"elastic"`, `"fault_bend"`, `"detachment_fold"` | decay |
+| `detachment_depth` | inclined shear: depth (m) of the detachment the listric fault flattens into; fault bend: depth of the lower flat; detachment fold: depth of the detachment | 6000 |
+| `flat_depth` | fault bend: depth (m) of the upper flat the ramp climbs onto; 0: the ramp reaches the surface | 0 |
+| `fold_width` | detachment fold: half-width (m) of the fold | 2 × `detachment_depth` |
+| `shear_angle` | inclined shear: angle of the antithetic shear from horizontal (degrees, up to 90 = vertical) | 60 |
+| `tip_depth` | trishear, elastic: depth (m) of the upper tip; 0: the fault reaches the surface | 0 |
+| `trishear_angle` | trishear: apex angle of the shear zone in front of the tip (degrees) | 60 |
+| `propagation` | trishear, elastic: tip propagation / slip (P/S); the tip rises as the fault slips | 0 |
+| `bottom_depth` | elastic: depth (m) of the lower edge of the fault | 10000 |
 
 - The rake gives the horizontal motion of the hanging wall relative to the
   reference strike. On each trace segment the part of it normal to the segment
@@ -187,10 +207,170 @@ tectonic uplift every step, so faults combine with `[[tectonics]]` groups.
   subsidence at releasing bends (pull-apart) and uplift at restraining bends.
 - Motion is interpolated along the trace, decays as exp(−distance/decay) away
   from it and tapers to zero at the tips.
+- Overlapping faults add up, so two en-echelon faults make a relay ramp
+  between them by themselves (soft linkage).
+- Hard linkage: once a fault with `link_to` has slipped `link_threshold` m,
+  its trace is joined to that of the other fault: where the two overlap along
+  strike, a breaching segment runs across the relay ramp from the tip of one
+  to the tip of the other. The joined fault keeps the keys of the linking
+  fault (slip rate, time curve, taper over the joined length, ...) and the
+  other fault stops. The hanging walls must be on the same side, and neither
+  trace may lie wholly inside the other along strike. The log gives the time
+  of the link. A longer fault usually slips faster: raise `time_curve` after
+  the link (example 26). The accumulated slip is not carried over by
+  `continue_from`.
 - A run that continues an earlier result needs `TECTONICS` in that result.
+- Lateral motion (`lateral = true`): the horizontal motion of the rake
+  (heave, opening·slip, and the strike-slip part) moves the sediment
+  columns, half of it with the hanging wall and half the other way with the
+  footwall, tapered like the vertical motion and decaying with
+  `lateral_decay`. Each column carries the motion it has not made yet and
+  moves by whole cells once that reaches them, keeping its elevation (the
+  vertical motion is then added where it arrives). Where columns converge
+  (thrusts, motion decaying away from the fault) a node keeps the column
+  arriving closest to it and the others are lost (the hanging wall is not
+  stacked over the footwall); a node no column reaches keeps a copy of its
+  own (the gap opened by heave at the fault is filled by the stretched
+  column there; columns are copied in over the grid edge where a block
+  moves in). A column never crosses a lateral fault. Motion below half a
+  cell over the run moves nothing: with 100 m cells, a normal fault at 1
+  m/ka and 60° dip opens only 50 m in 100 ka. The log budget shows the
+  volume moved; the result gets `HORIZON_SHIFT`, `HORIZON_DX` and
+  `HORIZON_DY` (section 5). The motion not yet made is not carried over by
+  `continue_from`.
+- Profiles (`profile`) shape the vertical motion across the fault; all use
+  the throw, taper and slip of the decay profile:
+  - `"decay"`: hanging wall and footwall motion decay as
+    exp(−distance/decay).
+  - `"inclined_shear"`: a listric fault, dip `dip` at the surface,
+    flattening exponentially into a detachment at `detachment_depth`
+    (depth(x) = D (1 − exp(−x tan(dip)/D))); the hanging wall collapses by
+    simple shear along lines at `shear_angle`, so its subsidence at a
+    point is the throw times the fault slope (relative to the surface dip)
+    where the shear line through it meets the fault: largest at the fault,
+    fading over about D/tan(dip) (a rollover). With `shear_angle` 90 it is
+    the decay profile with `hw_decay` = D/tan(dip). The footwall keeps the
+    decay profile.
+  - `"trishear"`: a fault whose upper tip lies at `tip_depth`, with a
+    triangular zone of distributed shear (apex `trishear_angle`, centred on
+    the fault) above the tip (linear velocity field); the ground over the
+    zone folds (fault-propagation fold) instead of breaking. Outside the
+    zone the hanging wall moves rigidly (with the hanging-wall decay) and
+    the footwall keeps the decay profile. The trace is where the fault
+    would reach the surface; the tip lies `tip_depth`/tan(dip) from it on
+    the hanging-wall side.
+  - `"elastic"`: the surface displacement of a rectangular dislocation in
+    an elastic half-space (Okada 1985, Poisson's ratio 0.25), the fault
+    running from `tip_depth` to `bottom_depth` along the trace; with a
+    taper the trace is cut into 40 patches, each with the slip of its
+    middle. Gives footwall uplift and hanging-wall subsidence from one
+    formula; `hw_decay`, `fw_decay` and `fw_ratio` are not used, and the
+    lateral motion (with `lateral`) is the elastic one too.
+  - `"fault_bend"`: a flat–ramp–flat thrust: the sheet slides along a
+    lower flat at `detachment_depth`, up a ramp of dip `dip` and onto an
+    upper flat at `flat_depth` (0: the ramp reaches the surface). Ground
+    over the ramp rises by sin(dip) per m of slip: on the hanging-wall side
+    between the surface ends of the two axial surfaces, at
+    `flat_depth`·k and `detachment_depth`·k from the trace, with
+    k = cot(dip) + tan(dip/2); elsewhere it does not move vertically. With
+    `lateral` the sheet moves 1 m per m of slip on the flats and cos(dip)
+    over the ramp, so the uplifted ground is carried off the ramp toward
+    the foreland (a flat-crested anticline with a back limb and a forelimb
+    that moves forward); with `flat_depth` > 0 the footwall side of the
+    trace is part of the moving sheet too.
+  - `"detachment_fold"`: a fold over a detachment at `detachment_depth`
+    with no fault reaching it: the crest (the trace) rises by
+    detachment_depth / `fold_width` per m of shortening (conservation of
+    area), falling off as a cosine to nothing at `fold_width` on either
+    side. With `lateral` the limbs move toward the crest by half the
+    shortening each.
+  - `propagation` (trishear, elastic; blind faults): the tip rises by
+    P/S × slip × sin(dip) as the fault slips, until it reaches the
+    surface. The tip depth is not carried over by `continue_from`.
+  - The vertical motion is the same for all layers of a column: a fold
+    shows in the growth strata deposited over it, the older layers are
+    not folded within the column.
 
-Samples: `fault_normal.toml` (half-graben), `fault_thrust.toml` (thrust with
-carbonate growth), `fault_pullapart.toml` (dextral fault with a releasing bend).
+Examples: `15_halfgraben_lake` (normal fault), `16_thrustfront_wedge` (thrust
+with tectonics), `17_releasing_bend_trough` (dextral fault with a releasing
+bend), `26_relay_ramp_rift` (two overlapping faults that link, structure at
+the start of each step in two sub-steps), `28_offset_fan_belt` (dextral
+fault moving the columns as rigid blocks), `29_listric_rollover_delta`
+(inclined shear), `30_blind_thrust_fold` (trishear with tip propagation),
+`31_footwall_uplift_gulf` (elastic dislocation), `32_fault_bend_piggyback`
+(fault bend with the sheet moving), `33_detachment_fold_growth` (detachment
+fold), `34_thrust_range_foreland` (fault bend eroded by stream power),
+`35_thrust_load_foredeep` (fault bend loading a flexed plate).
+
+## 4b. Flexure and thermal subsidence
+
+Both lower (or raise) the surface through `TECTONICS`, like `[[tectonics]]`,
+at the end of each step after the faults; they are regional subsidence, the
+sediment does not see them until the next step.
+
+- **Flexure.** A thin elastic plate over a fluid mantle carries the change of
+  load since the start of the run, q = g (ρs Δh + ρw ΔD + ρt ΔT): Δh is the
+  net deposit (the surface less the initial one, so erosion unloads), ΔD the
+  change of water depth below the sea level of the step and ΔT the
+  structural uplift (tectonics and faults, without the flexure and thermal
+  subsidence) with ρt = `tectonic_density` (default 0: no load). With
+  `tectonic_density` (about 2600 kg/m³) thrust sheets and folds load the
+  plate, which bends down under and in front of them (a flexural foreland
+  basin, with a small bulge beyond), and the subsidence of normal faults
+  unloads it. Its deflection w
+  (positive down) solves D ∇⁴w + ρm g w = q with D = E Te³ / (12 (1 − ν²)).
+  The flexural parameter α = (4D / (ρm g))^¼ (Te 1 km: about 5 km; 5 km:
+  about 18 km; 20 km: about 50 km) sets how far a load is spread; Te = 0
+  gives local (Airy) isostasy, w = q / (ρm g). The load beyond the grid does
+  not change. The plate is solved on its own grid: the model grid with a
+  margin of 4α on each side, cells of at least α/16 and at most 160 nodes a
+  side (coarser for a stiff plate under a large model), factorised once.
+  The water load uses the depth at the end of the step before, so a basin
+  that deepens fills with water over a few steps (each step adds ρw/ρm of
+  the one before). The log gives D, α and the plate.
+- **Thermal subsidence** (uniform stretching): after rifting with stretching
+  factor β ended at t0, S(t) = E0 r(β) (1 − exp(−(t − t0) / τ)), with
+  r(β) = (β/π) sin(π/β). E0 = 3200 m is the subsidence of a water-filled
+  basin; with `[flexure]` the default is that of the bare plate,
+  3200 (ρm − ρw)/ρm, since the plate then adds the water and sediment loads
+  (with the flexure densities). The rate is at most E0/τ, about 0.035 m/ka
+  with flexure: over a run of 100 ka it gives metres, not tens of metres.
+- A run with either needs no `[[tectonics]]`; the results write `TECTONICS`
+  (minus the sum of the two, plus any other tectonics) and the cumulative
+  `FLEX_DEFLECTION` and `THERMAL_SUBS` (m, positive down) of each step.
+  `continue_from` carries both on: the flexure of the new run is that of
+  the load change since its start, added to the deflection of the result
+  (the plate is linear); `rift_end` is an absolute time.
+
+Examples: `27_flexural_sag_delta` (Te 1 km, β 1.2 to 2.2, 2 Myr after
+rifting), `35_thrust_load_foredeep` (Te 500 m, a thrust sheet as the load).
+
+## 4c. Stream power
+
+`[stream_power]` erodes the land by rivers that every land node feeds:
+rain (`runoff`, m/a) runs off each node above sea level, so the discharge Q
+(m³/s) of a node grows with its drainage area. The water runs along the
+steepest path; depressions are filled to their spill level for the routing
+(the water runs on through lakes, where the load settles), and it drains to
+the sea (over the grid edges only if the grid has no sea). Each node is
+lowered by the detachment-limited incision E = `erodibility` · Q^m · S^n
+(m/ka; S slope), times `sediment_erodibility` where deposits lie on the
+basement, solved implicitly down the flow paths (stable for long steps: a
+node is not cut below its receiver), and at most to the transport capacity
+`transport` · Q · S · time (m³, time in ka) of its load. The eroded basement
+gives the basement fractions. Above its capacity the flow deposits,
+coarsest first; at the sea the coarse grains fill the water next to the
+entry and the fines spread as a plume (`plume_length`), as in sheet flow.
+The step is cut into increments of at most 1 m of erosion or deposition.
+
+Dispersion smooths the valleys away if it is strong on land: the examples
+give it a small multiplier above sea level. Run after sheet flow in each
+step; the log lists the parameters and the budget the volume brought to the
+sea and carried over the grid edges (including the plume).
+
+Examples: `34_thrust_range_foreland` (a range rising over a thrust ramp,
+cut into valleys, its debris building fans and the coast),
+`35_thrust_load_foredeep`.
 
 ## 5. Results (`.grid`)
 
@@ -211,22 +391,52 @@ SED1 =
 SED2 = ...
 [TECTONICS = ...]
 [FAULT_THROW = ...]             ! models with faults
+[FLEX_DEFLECTION, THERMAL_SUBS] ! with flexure, thermal subsidence (0)
 
 TIME = 20                       ! then once per step
 SEALEVEL = ...
 SURFACE_P20 = ...
 SED1 = ... SEDn = ...
-[WAVE_ERG_MAP, WAVE_ERGVX_MAP, WAVE_ERGVY_MAP, TECTONICS]   ! when present
+[WAVE_ERG_MAP, WAVE_ERGVX_MAP, WAVE_ERGVY_MAP]               ! with waves
+[WAVE_CUR_VX_MAP, WAVE_CUR_VY_MAP]                          ! with wave currents (m/s)
+[SFLOW_DISCHARGE_MAP, SFLOW_DEPTH_MAP]                      ! with sheet flow (m3/s, m)
+[TURBIDITY_MAP]                                             ! with a clarity_curve (m/ka)
+[TECTONICS]                                                 ! when present
 [FAULT_THROW = ...]
+[FLEX_DEFLECTION = ...]         ! with flexure (m, + down, since the first run)
+[THERMAL_SUBS = ...]            ! with thermal subsidence (m, + down)
+[HORIZON_SHIFT = ...]           ! with compaction or lateral motion, last step only
+[HORIZON_DX, HORIZON_DY]        ! with lateral motion of faults (m), last step only
 ```
 
 - One block per time step; block k is layer k of the stratigraphy. The surface
   is the surface at the end of the step; `SEDi` is the fraction of sediment
   type i in the deposit of that step.
 - Grids are written as ny rows, south row first.
-- `TECTONICS` of a step is applied after the surface is written.
+- Surfaces are written without the tectonics: a surface lies at its values
+  plus the `TECTONICS` of its step, whatever the `[structure]` order.
 - `FAULT_THROW` is the vertical displacement of all faults in that step (m,
-  + up), already included in `TECTONICS`.
+  + up; summed over its sub-steps), already included in `TECTONICS`.
+- `FLEX_DEFLECTION` and `THERMAL_SUBS` are the cumulative flexural
+  deflection and thermal subsidence (m, positive down) at the end of the
+  step, already included in `TECTONICS` (section 4b).
+- `HORIZON_SHIFT` (with compaction; grids, one per time step, written once
+  after the last step): how far (m) each surface of the result sank, from
+  when it was written to the end of the run, as the sediment below it
+  compacted. A horizon at the end of the run lies at its surface plus the
+  later `TECTONICS` less its `HORIZON_SHIFT`, then cut by the later
+  surfaces. Where erosion cut a surface, its shift stops growing (the later
+  surfaces mark the horizon there).
+  With lateral motion of faults it is also written, as the surface written
+  less the horizon that lies at the node at the end of the run (moved
+  there with the columns; either sign), so the same rule gives the
+  horizons.
+- `HORIZON_DX`, `HORIZON_DY` (with lateral motion of faults; written with
+  `HORIZON_SHIFT`): how far (m, x east, y north) the deposit of each step
+  that lies at a node at the end of the run has moved since it was
+  written. Its composition is the `SED<i>` of its step at the node it was
+  written at, (ix, iy) less the offset in cells. `continue_from`, the
+  example scripts and the GUI Check tab apply it.
 
 ### Binary results (`.gridb`)
 

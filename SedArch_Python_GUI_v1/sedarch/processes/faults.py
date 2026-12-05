@@ -2,30 +2,55 @@
 
 Each fault is a surface trace (polyline, model coordinates in m), a dip, a
 rake (or a type) and a slip rate (m/ka) with an optional time curve
-(multiplier). The vertical displacement per m of slip is computed once at
-every node (double precision) and added to TECTONICS.
+(multiplier). The horizontal motion of the hanging-wall side relative to
+the other side is built from the rake: a dip-slip part (opening or closing
+normal to the reference strike) and a strike-slip part (parallel to it).
+At each trace segment the component of that motion normal to the segment
+gives the vertical motion (throw = opening * tan(dip), shared between the
+hanging wall and the footwall by the footwall ratio; sag at bends of a
+strike-slip fault). The motion tapers to zero at the fault tips.
+
+Profile across the fault: decay (exponential on each side), inclined shear
+(listric fault, antithetic shear in the hanging wall), trishear (blind
+fault with a triangular shear zone ahead of its tip), elastic (Okada 1985
+dislocation in a half-space), fault bend (ramp between two flats) and
+detachment fold (cosine fold over a detachment).
+
+Linkage: a fault with link_to = j hard-links to fault j once its
+accumulated slip reaches link_threshold (the traces are joined across the
+relay). Lateral motion: the sediment columns move horizontally with the
+faults marked lateral, by whole cells.
+
+The displacement per m of slip is computed once at every node (double
+precision, numba kernels) and added to TECTONICS.
 """
 
 from __future__ import annotations
 
+import copy
 import math
 import sys
 
 import numpy as np
 
+from .._jit import njit
 from ..core.grid_ops import interpolate_value
 from ..io.numbers import format_g
-from .. import numerics as nm
 from ..numerics import COMPLEX, REAL
 
 PI = 3.14159265358979323846
 NORMAL, REVERSE, DEXTRAL, SINISTRAL, RAKE = 1, 2, 3, 4, 5
 ELLIPTICAL, BELL, NONE = 1, 2, 3
+DECAY, INCLINED_SHEAR, TRISHEAR, ELASTIC, FAULT_BEND, DETACHMENT_FOLD = \
+    1, 2, 3, 4, 5, 6
 _TYPE_NAMES = {NORMAL: 'normal', REVERSE: 'reverse',
                DEXTRAL: 'dextral strike-slip',
                SINISTRAL: 'sinistral strike-slip'}
 _TAPER_NAMES = {ELLIPTICAL: 'elliptical', BELL: 'bell'}
-
+_PROFILE_NAMES = {INCLINED_SHEAR: 'inclined shear', TRISHEAR: 'trishear',
+                  ELASTIC: 'elastic dislocation',
+                  FAULT_BEND: 'fault-bend fold',
+                  DETACHMENT_FOLD: 'detachment fold'}
 
 
 def _norm(x, y):
@@ -56,176 +81,645 @@ class Fault:
         self.taper = ELLIPTICAL
         self.length = REAL(0)
         self.time_curve = np.zeros(0, COMPLEX)
+        self.link = -1
+        self.link_threshold = REAL(0)
         self.response = np.zeros((0, 0), REAL)
+        self.lateral = False
+        self.latdecay = REAL(0)
+        self.ux = np.zeros((0, 0), REAL)
+        self.uy = np.zeros((0, 0), REAL)
+        self.side = np.zeros((0, 0), np.int8)
+        self.profile = DECAY
+        self.detach = REAL(6000)
+        self.shearangle = REAL(60)
+        self.tip0 = REAL(0)
+        self.tip = REAL(0)
+        self.triangle = REAL(60)
+        self.propagation = REAL(0)
+        self.bottom = REAL(10000)
+        self.flat = REAL(0)
+        self.foldwidth = REAL(0)
+
+
+# ---------------------------------------------------------------------------
+# Profiles
+
+@njit
+def _inclined_shear_shape(x, tand, d, tans):
+    """Hanging-wall subsidence at distance x from the trace, relative to
+    that at the trace (listric fault, antithetic shear)"""
+    if x <= 0:
+        return 1.0
+    k = tand / d
+    lo = 0.0
+    hi = x
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        f = mid + d * (1.0 - math.exp(-k * mid)) * tans - x
+        if f > 0:
+            hi = mid
+        else:
+            lo = mid
+    return math.exp(-k * 0.5 * (lo + hi))
+
+
+@njit
+def _trishear_shape(x, sind, cosd, tip, m):
+    """Vertical surface velocity at signed distance x per unit of reverse
+    slip, relative to the rigid hanging wall (Zehnder and Allmendinger
+    2000)"""
+    tx = tip * cosd / sind
+    px = x - tx
+    pz = tip
+    lx = -px * cosd + pz * sind
+    ly = px * sind + pz * cosd
+    if lx <= 0 or ly >= lx * m:
+        vx = 1.0 if ly > 0 else 0.0
+        vy = 0.0
+    elif ly <= -lx * m:
+        vx = 0.0
+        vy = 0.0
+    else:
+        r = ly / (lx * m)
+        vx = 0.5 * (r + 1.0)
+        vy = 0.25 * m * (r * r - 1.0)
+    return (vx * sind + vy * cosd) / sind
+
+
+@njit
+def _response(nx, ny, cs, px, py, dirx, diry, seglen, cum, mid, thr, sag,
+              total, hwside, taper_kind, hwdecay, fwdecay, profile, hwshare,
+              fwshare, sind, cosd, tandip, tanshear, tanapex, band0, band1,
+              sheet, detach, tip, foldwidth, lateral, latdecay, hmx, hmy,
+              resp, ux, uy, side):
+    nseg = seglen.size
+    for j in range(ny):
+        for i in range(nx):
+            pxi = i * cs
+            pyj = j * cs
+            # Closest point of the trace
+            kbest = 0
+            tbest = 0.0
+            traw = 0.0
+            d2best = -1.0
+            for k in range(nseg):
+                t = ((pxi - px[k]) * dirx[k] + (pyj - py[k]) * diry[k]) / \
+                    seglen[k]
+                tc = 0.0 if t < 0 else (1.0 if t > 1 else t)
+                f = tc * seglen[k]
+                qx = px[k] + f * dirx[k]
+                qy = py[k] + f * diry[k]
+                ex = pxi - qx
+                ey = pyj - qy
+                d2 = ex * ex + ey * ey
+                if d2best < 0 or d2 < d2best:
+                    d2best = d2
+                    kbest = k
+                    tbest = tc
+                    traw = t
+            f = tbest * seglen[kbest]
+            qx = px[kbest] + f * dirx[kbest]
+            qy = py[kbest] + f * diry[kbest]
+            s = cum[kbest] + tbest * seglen[kbest]
+            dist = math.sqrt(d2best)
+            # Side: at an inner vertex the mean direction of both segments
+            rx = dirx[kbest]
+            ry = diry[kbest]
+            inner = False
+            sx = 0.0
+            sy = 0.0
+            if tbest == 0 and kbest > 0:
+                sx = dirx[kbest - 1] + dirx[kbest]
+                sy = diry[kbest - 1] + diry[kbest]
+                inner = True
+            elif tbest == 1 and kbest < nseg - 1:
+                sx = dirx[kbest] + dirx[kbest + 1]
+                sy = diry[kbest] + diry[kbest + 1]
+                inner = True
+            if inner:
+                n = math.sqrt(sx * sx + sy * sy)
+                if n > 0:
+                    rx = 1.0 / n * sx
+                    ry = 1.0 / n * sy
+                else:
+                    rx = sx
+                    ry = sy
+            if math.sqrt(rx * rx + ry * ry) == 0:
+                rx = dirx[kbest]
+                ry = diry[kbest]
+            sd = rx * (pyj - qy) - ry * (pxi - qx)
+            hangingwall = sd < 0 if hwside == 1 else sd > 0
+            # Throw and sag per m of slip at s
+            throwunit = thr[0]
+            sagunit = sag[0]
+            if nseg > 1:
+                if s >= mid[nseg - 1]:
+                    throwunit = thr[nseg - 1]
+                    sagunit = sag[nseg - 1]
+                elif s > mid[0]:
+                    k = 0
+                    while k < nseg - 2 and s > mid[k + 1]:
+                        k += 1
+                    fr = (s - mid[k]) / (mid[k + 1] - mid[k])
+                    throwunit = thr[k] + fr * (thr[k + 1] - thr[k])
+                    sagunit = sag[k] + fr * (sag[k + 1] - sag[k])
+            # Along-strike taper
+            decay = hwdecay if hangingwall else fwdecay
+            taper = 1.0
+            if taper_kind == 3:
+                beyond = 0.0
+                if kbest == 0 and traw < 0:
+                    beyond = -traw * seglen[0]
+                elif kbest == nseg - 1 and traw > 1:
+                    beyond = (traw - 1) * seglen[nseg - 1]
+                if beyond > 0:
+                    taper = math.exp(-beyond / decay)
+            else:
+                u = 2.0 * s / total - 1.0
+                e = 1.0 - u * u
+                if e < 0:
+                    e = 0.0
+                taper = e * e if taper_kind == 2 else math.sqrt(e)
+            # Across the fault
+            expdecay = math.exp(-dist / decay)
+            xs = dist if hangingwall else -dist
+            band = xs >= band0 and xs < band1
+            if profile == 5:
+                dz = -throwunit if band else 0.0
+                dz -= sagunit * expdecay
+                resp[i, j] = dz * taper
+            elif profile == 6:
+                w = foldwidth
+                shape = 0.5 * (1.0 + math.cos(PI * dist / w)) \
+                    if dist < w else 0.0
+                dz = -throwunit / sind * detach / w * shape
+                dz -= sagunit * expdecay
+                resp[i, j] = dz * taper
+            elif profile == 2 or profile == 3:
+                if profile == 2:
+                    if hangingwall:
+                        dz = -throwunit * hwshare * _inclined_shear_shape(
+                            dist, tandip, detach, tanshear)
+                    else:
+                        dz = throwunit * fwshare * expdecay
+                else:
+                    g = _trishear_shape(dist if hangingwall else -dist, sind,
+                                        cosd, tip, tanapex)
+                    dz = -throwunit * hwshare * g * \
+                        (expdecay if hangingwall else 1.0)
+                    if not hangingwall:
+                        dz += throwunit * fwshare * expdecay
+                dz -= sagunit * expdecay
+                resp[i, j] = dz * taper
+            else:
+                dz = -throwunit * hwshare if hangingwall else \
+                    throwunit * fwshare
+                dz -= sagunit
+                resp[i, j] = dz * expdecay * taper
+            # Lateral motion: half of it on each side, the other way
+            if lateral:
+                beyond_tip = (kbest == 0 and traw < 0) or \
+                    (kbest == nseg - 1 and traw > 1)
+                side[i, j] = 0 if beyond_tip else \
+                    (1 if (hangingwall or sheet) else -1)
+                fl = (0.5 if hangingwall else -0.5) * taper
+                if profile == 5:
+                    if hangingwall or sheet:
+                        fl = (1.0 if band else 1.0 / cosd) * taper
+                    else:
+                        fl = 0.0
+                elif profile == 6:
+                    fl /= cosd
+                if latdecay > 0:
+                    fl *= math.exp(-dist / latdecay)
+                ux[i, j] = fl * hmx
+                uy[i, j] = fl * hmy
+
+
+# ---------------------------------------------------------------------------
+# Okada (1985) surface displacement of a rectangular dislocation
+
+@njit
+def _ok_i5(sd, cd, nu, xi, eta, q, r, db):
+    if cd > 1e-12:
+        if xi == 0:
+            return 0.0
+        x = math.sqrt(xi * xi + q * q)
+        return (1 - 2 * nu) * 2.0 / cd * math.atan(
+            (eta * (x + q * cd) + x * (r + x) * sd) / (xi * (r + x) * cd))
+    return -(1 - 2 * nu) * xi * sd / (r + db)
+
+
+@njit
+def _ok_i4(sd, cd, nu, eta, q, r, db):
+    if cd > 1e-12:
+        return (1 - 2 * nu) / cd * (math.log(max(r + db, 1e-12)) -
+                                    sd * math.log(max(r + eta, 1e-12)))
+    return -(1 - 2 * nu) * q / (r + db)
+
+
+@njit
+def _ok_i1(sd, cd, nu, xi, eta, q, r):
+    db = eta * sd - q * cd
+    if cd > 1e-12:
+        return (1 - 2 * nu) * (-xi / (cd * (r + db))) - sd / cd * \
+            _ok_i5(sd, cd, nu, xi, eta, q, r, db)
+    return -(1 - 2 * nu) / 2 * xi * q / ((r + db) * (r + db))
+
+
+@njit
+def _ok_i3(sd, cd, nu, eta, q, r):
+    yb = eta * cd + q * sd
+    db = eta * sd - q * cd
+    le = math.log(max(r + eta, 1e-12))
+    if cd > 1e-12:
+        return (1 - 2 * nu) * (yb / (cd * (r + db)) - le) + sd / cd * \
+            _ok_i4(sd, cd, nu, eta, q, r, db)
+    return (1 - 2 * nu) / 2 * (eta / (r + db) + yb * q / ((r + db) *
+                                                          (r + db)) - le)
+
+
+@njit
+def _ok_i2(sd, cd, nu, eta, q, r):
+    return (1 - 2 * nu) * (-math.log(max(r + eta, 1e-12))) - \
+        _ok_i3(sd, cd, nu, eta, q, r)
+
+
+@njit
+def _ok_corner(sd, cd, nu, xi, eta, q, u1, u2, u):
+    r = math.sqrt(xi * xi + eta * eta + q * q)
+    re = max(r + eta, 1e-12)
+    rx = max(r + xi, 1e-12)
+    db = eta * sd - q * cd
+    at = math.atan(xi * eta / (q * r)) if q != 0 else 0.0
+    i1 = _ok_i1(sd, cd, nu, xi, eta, q, r)
+    # Strike slip
+    xs = xi * q / (r * re) + at + i1 * sd
+    ys = (eta * cd + q * sd) * q / (r * re) + q * cd / re + \
+        _ok_i2(sd, cd, nu, eta, q, r) * sd
+    zs = db * q / (r * re) + q * sd / re + \
+        _ok_i4(sd, cd, nu, eta, q, r, db) * sd
+    # Dip slip
+    xd = q / r - _ok_i3(sd, cd, nu, eta, q, r) * sd * cd
+    yd = (eta * cd + q * sd) * q / (r * rx) + cd * at - i1 * sd * cd
+    zd = db * q / (r * rx) + sd * at - \
+        _ok_i5(sd, cd, nu, xi, eta, q, r, db) * sd * cd
+    c = -1.0 / (2.0 * PI)
+    u[0] = c * (u1 * xs + u2 * xd)
+    u[1] = c * (u1 * ys + u2 * yd)
+    u[2] = c * (u1 * zs + u2 * zd)
+
+
+@njit
+def _ok_surface(sd, cd, nu, x, y, d, ln, w, u1, u2, u, a, b, c, e):
+    p = y * cd + d * sd
+    q = y * sd - d * cd
+    _ok_corner(sd, cd, nu, x, p, q, u1, u2, a)
+    _ok_corner(sd, cd, nu, x, p - w, q, u1, u2, b)
+    _ok_corner(sd, cd, nu, x - ln, p, q, u1, u2, c)
+    _ok_corner(sd, cd, nu, x - ln, p - w, q, u1, u2, e)
+    for i in range(3):
+        u[i] = a[i] - b[i] - c[i] + e[i]
+
+
+@njit
+def _elastic(nx, ny, cs, px, py, dirx, diry, seglen, cum, total, hwside,
+             taper_kind, sd, cd, top, bottom, lateral, hmx, hmy, resp, ux,
+             uy):
+    """Response (and lateral motion) from the Okada solution, the trace cut
+    into patches with the slip tapered"""
+    nu = 0.25
+    cotd = cd / sd
+    width = (bottom - top) / sd
+    plen = total / 40.0
+    u = np.zeros(3)
+    wa = np.zeros(3)
+    wb = np.zeros(3)
+    wc = np.zeros(3)
+    we = np.zeros(3)
+    for k in range(seglen.size):
+        nsub = 1 if taper_kind == 3 else \
+            max(1, int(math.ceil(seglen[k] / plen - 1e-9)))
+        sl = seglen[k] / nsub
+        nkx = hwside * diry[k]  # dip direction
+        nky = -hwside * dirx[k]
+        svx = -nky  # strike: dips to its right
+        svy = nkx
+        awx = -nkx
+        awy = -nky
+        u1 = hmx * svx + hmy * svy
+        u2 = -(hmx * nkx + hmy * nky) / cd
+        for m in range(nsub):
+            s0 = m * sl
+            smid = cum[k] + s0 + sl / 2.0
+            taper = 1.0
+            if taper_kind != 3:
+                uu = 2.0 * smid / total - 1.0
+                e = max(0.0, 1.0 - uu * uu)
+                taper = e * e if taper_kind == 2 else math.sqrt(e)
+            if taper <= 0:
+                continue
+            f = s0 if hwside > 0 else s0 + sl
+            ax = px[k] + f * dirx[k]
+            ay = py[k] + f * diry[k]
+            g = bottom * cotd
+            b0x = ax + g * nkx
+            b0y = ay + g * nky
+            for j in range(ny):
+                for i in range(nx):
+                    rx = i * cs - b0x
+                    ry = j * cs - b0y
+                    _ok_surface(sd, cd, nu, rx * svx + ry * svy,
+                                rx * awx + ry * awy, bottom, sl, width,
+                                u1 * taper, u2 * taper, u, wa, wb, wc, we)
+                    resp[i, j] = resp[i, j] + REAL(u[2])
+                    if lateral:
+                        ux[i, j] = ux[i, j] + REAL(u[0] * svx + u[1] * awx)
+                        uy[i, j] = uy[i, j] + REAL(u[0] * svy + u[1] * awy)
 
 
 def fault_response(fault: Fault, nx, ny, cellside) -> bool:
+    """The vertical displacement per m of slip of one fault (and its
+    lateral motion and sides, if lateral) on the nx x ny grid"""
     npts = len(fault.trace)
     cellside = REAL(cellside)
     if npts < 2 or nx <= 0 or ny <= 0 or cellside <= 0:
         return False
     nseg = npts - 1
-    px = [float(REAL(c.real)) for c in fault.trace]
-    py = [float(REAL(c.imag)) for c in fault.trace]
-    seglen = [0.0] * nseg
-    cum = [0.0] * nseg
-    mid = [0.0] * nseg
-    thr = [0.0] * nseg
-    sag = [0.0] * nseg
-    dirx = [0.0] * nseg
-    diry = [0.0] * nseg
+    px = np.array([float(REAL(c.real)) for c in fault.trace])
+    py = np.array([float(REAL(c.imag)) for c in fault.trace])
+    seglen = np.zeros(nseg)
+    cum = np.zeros(nseg)
+    mid = np.zeros(nseg)
+    thr = np.zeros(nseg)
+    sag = np.zeros(nseg)
+    dirx = np.zeros(nseg)
+    diry = np.zeros(nseg)
     total = 0.0
     for k in range(nseg):
-        dx = px[k + 1] - px[k]
-        dy = py[k + 1] - py[k]
-        seglen[k] = _norm(dx, dy)
-        if seglen[k] <= 0:
+        dx = float(px[k + 1]) - float(px[k])
+        dy = float(py[k + 1]) - float(py[k])
+        ln = _norm(dx, dy)
+        if ln <= 0:
             return False
-        dirx[k] = 1.0 / seglen[k] * dx
-        diry[k] = 1.0 / seglen[k] * dy
+        seglen[k] = ln
+        dirx[k] = 1.0 / ln * dx
+        diry[k] = 1.0 / ln * dy
         cum[k] = total
-        mid[k] = total + seglen[k] / 2.0
-        total += seglen[k]
+        mid[k] = total + ln / 2.0
+        total += ln
     fault.length = REAL(total)
 
-    rx, ry = _unit(px[npts - 1] - px[0], py[npts - 1] - py[0])
+    # Horizontal motion of the hanging wall per m of slip, from the rake,
+    # relative to the reference strike
+    rx, ry = _unit(float(px[-1]) - float(px[0]), float(py[-1]) -
+                   float(py[0]))
     if fault.strike != 0:
         az = float(fault.strike) * PI / 180.0
         rx, ry = math.sin(az), math.cos(az)
     if _norm(rx, ry) == 0:
-        rx, ry = dirx[0], diry[0]
+        rx, ry = float(dirx[0]), float(diry[0])
     nrx, nry = _hw_normal(rx, ry, fault.hwside)
     rake = float(fault.rake) * PI / 180.0
     dip = float(fault.dip) * PI / 180.0
     opening = -math.sin(rake) * math.cos(dip)
     strikeslip = -math.cos(rake)
     dmx, dmy = opening * nrx, opening * nry
-    # rotCW(nref) = (nref.y, -nref.x)
-    smx, smy = strikeslip * nry, strikeslip * -nrx
+    smx, smy = strikeslip * nry, strikeslip * -nrx  # rotCW(nref)
+    hmx, hmy = dmx + smx, dmy + smy
     tandip = math.sin(dip) / math.cos(dip)
     for k in range(nseg):
-        nkx, nky = _hw_normal(dirx[k], diry[k], fault.hwside)
+        nkx, nky = _hw_normal(float(dirx[k]), float(diry[k]), fault.hwside)
         thr[k] = (dmx * nkx + dmy * nky) * tandip
         sag[k] = (smx * nkx + smy * nky) * tandip / 2.0
-
     ratio = float(fault.fwratio) if fault.fwratio > 0 else 0.0
     hwshare = 1.0 / (1.0 + ratio)
     fwshare = ratio / (1.0 + ratio)
-
-    cs = float(cellside)
-    pxg = (np.arange(nx, dtype=np.float64) * cs)[:, None] * \
-        np.ones((1, ny))
-    pyg = np.ones((nx, 1)) * (np.arange(ny, dtype=np.float64) * cs)[None, :]
-
-    # Closest point of the trace (first segment wins ties)
-    kbest = np.zeros((nx, ny), np.int64)
-    tbest = np.zeros((nx, ny))
-    traw = np.zeros((nx, ny))
-    d2best = np.full((nx, ny), -1.0)
-    for k in range(nseg):
-        t = ((pxg - px[k]) * dirx[k] + (pyg - py[k]) * diry[k]) / seglen[k]
-        tc = np.where(t < 0, 0.0, np.where(t > 1, 1.0, t))
-        f = tc * seglen[k]
-        qx = px[k] + f * dirx[k]
-        qy = py[k] + f * diry[k]
-        ex = pxg - qx
-        ey = pyg - qy
-        d2 = ex * ex + ey * ey
-        better = (d2best < 0) | (d2 < d2best)
-        d2best = np.where(better, d2, d2best)
-        kbest = np.where(better, k, kbest)
-        tbest = np.where(better, tc, tbest)
-        traw = np.where(better, t, traw)
-
-    a_len = np.array(seglen)
-    a_cum = np.array(cum)
-    a_dx = np.array(dirx)
-    a_dy = np.array(diry)
-    lb = a_len[kbest]
-    f = tbest * lb
-    qx = np.array(px)[kbest] + f * a_dx[kbest]
-    qy = np.array(py)[kbest] + f * a_dy[kbest]
-    s = a_cum[kbest] + tbest * lb
-    dist = np.sqrt(d2best)
-
-    # Side: at an inner vertex use the mean direction of both segments
-    r_x = a_dx[kbest].copy()
-    r_y = a_dy[kbest].copy()
-    for k in range(nseg):
-        for cond, k2 in ((True, k - 1), (False, k + 1)):
-            if not (0 <= k2 < nseg):
-                continue
-            if cond:
-                m = (kbest == k) & (tbest == 0)
-                sx, sy = dirx[k - 1] + dirx[k], diry[k - 1] + diry[k]
-            else:
-                m = (kbest == k) & (tbest == 1)
-                sx, sy = dirx[k] + dirx[k + 1], diry[k] + diry[k + 1]
-            if not m.any():
-                continue
-            ux, uy = _unit(sx, sy)
-            if _norm(ux, uy) == 0:
-                ux, uy = dirx[k], diry[k]
-            r_x[m] = ux
-            r_y[m] = uy
-    side = r_x * (pyg - qy) - r_y * (pxg - qx)
-    hangingwall = side < 0 if fault.hwside == 1 else side > 0
-
-    # Throw and sag per m of slip at s: linear between segment mid points
-    throwunit = np.full((nx, ny), thr[0])
-    sagunit = np.full((nx, ny), sag[0])
-    if nseg > 1:
-        last = s >= mid[nseg - 1]
-        throwunit[last] = thr[nseg - 1]
-        sagunit[last] = sag[nseg - 1]
-        inner = ~last & (s > mid[0])
-        kk = np.zeros((nx, ny), np.int64)
-        for k in range(nseg - 2):
-            kk = np.where(inner & (kk == k) & (s > mid[k + 1]), k + 1, kk)
-        a_mid = np.array(mid)
-        a_thr = np.array(thr)
-        a_sag = np.array(sag)
-        fr = (s - a_mid[kk]) / (a_mid[np.minimum(kk + 1, nseg - 1)] -
-                                a_mid[kk])
-        k1 = np.minimum(kk + 1, nseg - 1)
-        tu = a_thr[kk] + fr * (a_thr[k1] - a_thr[kk])
-        su = a_sag[kk] + fr * (a_sag[k1] - a_sag[kk])
-        throwunit = np.where(inner, tu, throwunit)
-        sagunit = np.where(inner, su, sagunit)
-
-    decay = np.where(hangingwall, float(fault.hwdecay),
-                     float(fault.fwdecay))
-    if fault.taper == NONE:
-        beyond = np.zeros((nx, ny))
-        if nseg == 1:
-            beyond = np.where((kbest == 0) & (traw < 0), -traw * seglen[0],
-                              np.where((traw > 1), (traw - 1) * seglen[0],
-                                       0.0))
-        else:
-            beyond = np.where((kbest == 0) & (traw < 0), -traw * seglen[0],
-                              beyond)
-            beyond = np.where((kbest == nseg - 1) & (traw > 1),
-                              (traw - 1) * seglen[nseg - 1], beyond)
-        taper = np.ones((nx, ny))
-        pos = beyond > 0
-        if pos.any():
-            taper[pos] = nm.exp(-beyond[pos] / decay[pos])
+    sind, cosd = math.sin(dip), math.cos(dip)
+    shear = float(fault.shearangle) * PI / 180.0
+    tanshear = math.cos(shear) / math.sin(shear)
+    halfapex = float(fault.triangle) * PI / 360.0
+    tanapex = math.sin(halfapex) / math.cos(halfapex)
+    kink = cosd / sind + sind / (1.0 + cosd)
+    band0 = float(fault.flat) * kink
+    band1 = float(fault.detach) * kink
+    sheet = fault.profile == FAULT_BEND and fault.flat > 0
+    resp = np.zeros((nx, ny), REAL)
+    lateral = bool(fault.lateral)
+    if lateral:
+        ux = np.zeros((nx, ny), REAL)
+        uy = np.zeros((nx, ny), REAL)
+        side = np.zeros((nx, ny), np.int8)
     else:
-        u = 2.0 * s / total - 1.0
-        e = 1.0 - u * u
-        e = np.where(e < 0, 0.0, e)
-        taper = e * e if fault.taper == BELL else np.sqrt(e)
-
-    expdecay = nm.exp(-dist / decay)
-    dz = np.where(hangingwall, -throwunit * hwshare, throwunit * fwshare)
-    dz = dz - sagunit
-    fault.response = (dz * expdecay * taper).astype(REAL)
+        ux = np.zeros((1, 1), REAL)
+        uy = np.zeros((1, 1), REAL)
+        side = np.zeros((1, 1), np.int8)
+    cs = float(cellside)
+    _response(nx, ny, cs, px, py, dirx, diry, seglen, cum, mid, thr, sag,
+              total, int(fault.hwside), int(fault.taper),
+              float(fault.hwdecay), float(fault.fwdecay),
+              int(fault.profile), hwshare, fwshare, sind, cosd, tandip,
+              tanshear, tanapex, band0, band1, sheet, float(fault.detach),
+              float(fault.tip), float(fault.foldwidth), lateral,
+              float(fault.latdecay), hmx, hmy, resp, ux, uy, side)
+    if fault.profile == ELASTIC:
+        resp = np.zeros((nx, ny), REAL)
+        if lateral:
+            ux = np.zeros((nx, ny), REAL)
+            uy = np.zeros((nx, ny), REAL)
+        top = max(float(fault.tip), 0.1 * cs)
+        bottom = max(float(fault.bottom), top + cs)
+        _elastic(nx, ny, cs, px, py, dirx, diry, seglen, cum, total,
+                 int(fault.hwside), int(fault.taper), sind, cosd, top,
+                 bottom, lateral, hmx, hmy, resp, ux, uy)
+    fault.response = resp
+    if lateral:
+        fault.ux, fault.uy, fault.side = ux, uy, side
     return True
 
+
+# ---------------------------------------------------------------------------
+# Linkage
+
+def join_traces(a, b):
+    """Join two fault traces into one: b is put after a along the direction
+    of a, reversed if it runs the other way; where they overlap along
+    strike the overlap is cut by a breaching segment from a at the start of
+    b to b at the end of a. Returns (joined, reversed); joined is None if
+    they cannot be joined (one inside the other along strike)"""
+    if len(a) < 2 or len(b) < 2:
+        return None, False
+    pa = [(REAL(c.real), REAL(c.imag)) for c in a]
+    pb = [(REAL(c.real), REAL(c.imag)) for c in b]
+    rx, ry = _unit(float(pa[-1][0]) - float(pa[0][0]),
+                   float(pa[-1][1]) - float(pa[0][1]))
+
+    def u(pt):
+        return float(pt[0]) * rx + float(pt[1]) * ry
+
+    reversed_ = False
+    if u(pb[-1]) < u(pb[0]):
+        pb.reverse()
+        reversed_ = True
+    a_first = u(pa[0]) + u(pa[-1]) <= u(pb[0]) + u(pb[-1])
+    p = pa if a_first else pb  # first
+    q = pb if a_first else pa  # second
+    ua = u(q[0])  # cut of the first trace
+    ub = u(p[-1])  # cut of the second trace
+    joined = []
+
+    def push(pt):
+        if not joined or math.hypot(float(pt[0]) - float(joined[-1][0]),
+                                    float(pt[1]) - float(joined[-1][1])) \
+                > 1e-3:
+            joined.append(pt)
+
+    def lerp(p0, p1, t):
+        return (REAL(float(p0[0]) + t * float(REAL(p1[0] - p0[0]))),
+                REAL(float(p0[1]) + t * float(REAL(p1[1] - p0[1]))))
+
+    def result():
+        if len(joined) < 2:
+            return None, reversed_
+        return np.array([complex(float(x), float(y)) for x, y in joined],
+                        COMPLEX), reversed_
+
+    if ua >= ub:  # no overlap: join the tips
+        for pt in p:
+            push(pt)
+        for pt in q:
+            push(pt)
+        return result()
+    if ua <= u(p[0]) or ub >= u(q[-1]):
+        return None, reversed_
+    k = 1
+    while k < len(p) and u(p[k]) < ua:
+        k += 1
+    if k == len(p):
+        return None, reversed_
+    for m in range(k):
+        push(p[m])
+    t = (ua - u(p[k - 1])) / (u(p[k]) - u(p[k - 1]))
+    push(lerp(p[k - 1], p[k], t))
+    m = len(q) - 1
+    while m > 0 and u(q[m - 1]) > ub:
+        m -= 1
+    if m == 0:
+        return None, reversed_
+    t = (ub - u(q[m - 1])) / (u(q[m]) - u(q[m - 1]))
+    push(lerp(q[m - 1], q[m], t))
+    for n in range(m, len(q)):
+        push(q[n])
+    return result()
+
+
+# ---------------------------------------------------------------------------
+# Lateral motion
+
+@njit
+def _lateral_sources(nx, ny, cs, rx_, ry_, sides, src):
+    n = nx * ny
+    nf = sides.shape[0]
+    # Destination of the column of each node (-1: off the grid)
+    dst = np.full(n, -1, np.int64)
+    for qy in range(ny):
+        for qx in range(nx):
+            q = qy * nx + qx
+            dx = qx + int(math.floor(np.float64(rx_[qx, qy]) / cs + 0.5))
+            dy = qy + int(math.floor(np.float64(ry_[qx, qy]) / cs + 0.5))
+            if dx < 0 or dx >= nx or dy < 0 or dy >= ny:
+                continue
+            # Never to the other side of a lateral fault
+            for i in range(nf):
+                sq = sides[i, qx, qy]
+                sdd = sides[i, dx, dy]
+                if sq == 0 or sdd == 0 or sdd == sq:
+                    continue
+                m = max(abs(qx - dx), abs(qy - dy))
+                ex = dx
+                ey = dy
+                for t in range(1, m + 1):
+                    cx = ex + int(math.floor(
+                        np.float64(qx - ex) * t / m + 0.5))
+                    cy = ey + int(math.floor(
+                        np.float64(qy - ey) * t / m + 0.5))
+                    sc = sides[i, cx, cy]
+                    if sc == 0 or sc == sq:
+                        dx = cx
+                        dy = cy
+                        break
+            dst[q] = dy * nx + dx
+    # Each node takes the column arriving closest to it
+    best = np.zeros(n)
+    for q in range(n):
+        p = dst[q]
+        if p < 0:
+            continue
+        ex = (q % nx - p % nx) * cs + np.float64(rx_[q % nx, q // nx])
+        ey = (q // nx - p // nx) * cs + np.float64(ry_[q % nx, q // nx])
+        e = ex * ex + ey * ey
+        if src[p] < 0 or e < best[p]:
+            src[p] = q
+            best[p] = e
+    # A node no column reaches is filled by stretching the column behind it
+    for p in range(n):
+        if src[p] >= 0:
+            continue
+        px = p % nx
+        py = p // nx
+        if dst[p] >= 0:
+            ddx = dst[p] % nx - px
+            ddy = dst[p] // nx - py
+        else:
+            ddx = int(math.floor(np.float64(rx_[px, py]) / cs + 0.5))
+            ddy = int(math.floor(np.float64(ry_[px, py]) / cs + 0.5))
+        ux = px - (1 if ddx > 0 else 0) + (1 if ddx < 0 else 0)
+        uy = py - (1 if ddy > 0 else 0) + (1 if ddy < 0 else 0)
+        if (ddx == 0 and ddy == 0) or ux < 0 or ux >= nx or uy < 0 or \
+                uy >= ny:
+            continue
+        same = True
+        for i in range(nf):
+            if not same:
+                break
+            a = sides[i, px, py]
+            b = sides[i, ux, uy]
+            same = a == 0 or b == 0 or a == b
+        if same:
+            src[p] = uy * nx + ux
+    # The rest of the motion moves with the column
+    rx = rx_.copy()
+    ry = ry_.copy()
+    moved = False
+    half = cs / 2
+    for p in range(n):
+        q = p if src[p] < 0 else src[p]
+        src[p] = q
+        d = q if dst[q] < 0 else dst[q]
+        ex = (q % nx - d % nx) * cs + np.float64(rx[q % nx, q // nx])
+        ey = (q // nx - d // nx) * cs + np.float64(ry[q % nx, q // nx])
+        vx = -half if ex < -half else ex
+        vx = half if half < vx else vx
+        vy = -half if ey < -half else ey
+        vy = half if half < vy else vy
+        rx_[p % nx, p // nx] = REAL(vx)
+        ry_[p % nx, p // nx] = REAL(vy)
+        if q != p:
+            moved = True
+    return moved
+
+
+# ---------------------------------------------------------------------------
 
 class FaultSet:
     def __init__(self):
         self.faults = []
+        self.slip = []  # accumulated slip of each fault (m)
+        self.linked = []  # has linked to its link_to fault
+        self.absorbed = []  # joined into another fault
+        self.nx = self.ny = 0
+        self.cellside = REAL(0)
+        self.rx = self.ry = None  # lateral motion not yet moved (m)
 
     def size(self):
         return len(self.faults)
@@ -233,40 +727,38 @@ class FaultSet:
     def build(self, groups, nx, ny, cellside, ostr=sys.stderr) -> bool:
         """The faults of the fault groups (config.FaultGroup) and their
         response on an nx x ny grid; False on an invalid group"""
-        self.faults = []
+        self.__init__()
+        self.nx, self.ny = nx, ny
+        self.cellside = REAL(cellside)
+        nf = len(groups)
+        if nf == 0:
+            return True
+
+        def err(fid, text):
+            print(f'ERROR: {fid}{text}', file=ostr)
+            return False
+
         for i, g in enumerate(groups):
             f = Fault()
-            fid = f'Fault {i + 1}: '
+            fid = f'[[fault]] {i + 1}: '
             f.factor = REAL(g.factor)
             f.trace = g.trace
             if len(f.trace) < 2:
-                print(f'ERROR: {fid}the trace needs at least 2 points (x y)',
-                      file=ostr)
-                return False
-            ftype = g.type or NORMAL
+                return err(fid, 'trace needs at least 2 points (x y)')
+            ftype = int(g.type) or NORMAL
             if ftype < NORMAL or ftype > 5:
-                print(f'ERROR: {fid}unknown fault type', file=ostr)
-                return False
+                return err(fid, 'unknown type')
             f.type = ftype
             strikeslip = ftype in (DEXTRAL, SINISTRAL)
-            if ftype == NORMAL:
-                f.rake = REAL(-90)
-            elif ftype == REVERSE:
-                f.rake = REAL(90)
-            elif ftype == DEXTRAL:
-                f.rake = REAL(180)
-            elif ftype == SINISTRAL:
-                f.rake = REAL(0)
-            else:
-                f.rake = REAL(g.rake)
+            f.rake = {NORMAL: REAL(-90), REVERSE: REAL(90),
+                      DEXTRAL: REAL(180), SINISTRAL: REAL(0)}.get(
+                          ftype, REAL(g.rake))
             dip = REAL(g.dip)
             if dip == 0:
                 dip = REAL(70.0 if strikeslip else
-                          (45.0 if ftype == REVERSE else 60.0))
+                           (45.0 if ftype == REVERSE else 60.0))
             if dip <= 0 or dip >= 90:
-                print(f'ERROR: {fid}dip must be between 0 and 90 degrees',
-                      file=ostr)
-                return False
+                return err(fid, 'dip must be between 0 and 90 degrees')
             f.dip = dip
             f.hwside = -1 if g.hw_side < 0 else 1
             f.strike = REAL(g.strike)
@@ -279,58 +771,214 @@ class FaultSet:
             if ratio == 0:
                 ratio = REAL(0.25)
             f.fwratio = REAL(0.0) if ratio < 0 else ratio
-            taper = g.taper or 1
+            taper = int(g.taper) or 1
             if taper < 1 or taper > 3:
-                print(f'ERROR: {fid}unknown taper', file=ostr)
-                return False
+                return err(fid, 'unknown taper')
             f.taper = taper
             f.time_curve = g.time_curve
+            f.lateral = bool(g.lateral)
+            f.latdecay = REAL(g.lateral_decay)
+            if f.latdecay < 0:
+                return err(fid, 'lateral_decay must be 0 (rigid blocks) or '
+                           'more (m)')
+            profile = int(g.profile) or 1
+            if profile < 1 or profile > 6:
+                return err(fid, 'unknown profile')
+            f.profile = profile
+            detach = REAL(g.detachment_depth)
+            f.detach = REAL(6000.0) if detach == 0 else detach
+            shear = REAL(g.shear_angle)
+            f.shearangle = REAL(60.0) if shear == 0 else shear
+            f.tip0 = REAL(g.tip_depth)
+            f.tip = f.tip0
+            apex = REAL(g.trishear_angle)
+            f.triangle = REAL(60.0) if apex == 0 else apex
+            f.propagation = REAL(g.propagation)
+            bottom = REAL(g.bottom_depth)
+            f.bottom = REAL(10000.0) if bottom == 0 else bottom
+            f.flat = REAL(g.flat_depth)
+            width = REAL(g.fold_width)
+            f.foldwidth = REAL(2.0) * f.detach if width == 0 else width
+            if not (f.flat >= 0) or not (f.foldwidth > 0) or \
+                    (f.profile == FAULT_BEND and not (f.flat < f.detach)):
+                return err(fid, 'flat_depth must be 0 or more and above '
+                           'detachment_depth, fold_width above 0')
+            if not (f.detach > 0) or not (f.shearangle > 0) or \
+                    not (f.shearangle <= 90) or not (f.tip0 >= 0) or \
+                    not (f.triangle > 0) or not (f.triangle < 180) or \
+                    not (f.propagation >= 0) or not (f.bottom > f.tip0):
+                return err(fid, 'detachment_depth must be above 0, '
+                           'shear_angle above 0 and up to 90 degrees, '
+                           'tip_depth 0 or more, trishear_angle between 0 '
+                           'and 180 degrees, propagation 0 or more and '
+                           'bottom_depth below the tip')
             if not fault_response(f, nx, ny, cellside):
-                print(f'ERROR: {fid}invalid trace (repeated point?)',
-                      file=ostr)
-                return False
+                return err(fid, 'invalid trace (repeated point?)')
+            link = int(REAL(g.link_to))
+            if link != 0:
+                if link < 1 or link > nf or link == i + 1:
+                    return err(fid, 'link_to must be the number of another '
+                               f'fault (1 to {nf})')
+                f.link = link - 1
+                f.link_threshold = REAL(g.link_threshold)
+                if f.link_threshold < 0:
+                    return err(fid, 'link_threshold must be 0 or more (m of '
+                               'slip)')
             self.faults.append(f)
+        # Linked traces must join, with the hanging wall on the same side
+        for i, f in enumerate(self.faults):
+            if f.link < 0:
+                continue
+            g = self.faults[f.link]
+            fid = f'[[fault]] {i + 1}: '
+            joined, reversed_ = join_traces(f.trace, g.trace)
+            if joined is None:
+                return err(fid, 'trace cannot be joined to that of fault '
+                           f'{f.link + 1} (one lies inside the other along '
+                           'strike)')
+            if (-g.hwside if reversed_ else g.hwside) != f.hwside:
+                return err(fid, f'hanging wall of fault {f.link + 1} is on '
+                           'the other side: they cannot be linked')
+        self.slip = [0.0] * nf
+        self.linked = [False] * nf
+        self.absorbed = [False] * nf
+        if self.lateral():
+            self.rx = np.zeros((nx, ny), REAL)
+            self.ry = np.zeros((nx, ny), REAL)
+        return True
+
+    def _link_fault(self, i) -> bool:
+        """Hard-link fault i to its link_to fault"""
+        f = copy.copy(self.faults[i])
+        g = self.faults[f.link]
+        joined, _ = join_traces(self.faults[i].trace, g.trace)
+        if joined is None:
+            return False
+        f.trace = joined
+        if not fault_response(f, self.nx, self.ny, self.cellside):
+            return False
+        self.faults[i] = f
+        self.faults[f.link].factor = REAL(0)
+        self.linked[i] = True
+        self.absorbed[f.link] = True
         return True
 
     def active(self) -> bool:
         return any(f.factor != 0 for f in self.faults)
 
-    def add_displacement(self, tectonics, timebeg, timeend, throwinc):
-        """Adds to tectonics in place; returns (ok, throw increment)"""
+    def lateral(self) -> bool:
+        return any(f.lateral for f in self.faults)
+
+    def add_displacement(self, tectonics, timebeg, timeend, log=sys.stdout):
+        """Adds the vertical displacement between timebeg and timeend to
+        tectonics in place; returns (ok, throw increment)"""
+        g = format_g
+        for i, f in enumerate(self.faults):
+            if f.link < 0 or self.linked[i] or self.absorbed[i] or \
+                    self.absorbed[f.link] or \
+                    self.slip[i] < float(f.link_threshold):
+                continue
+            j = f.link
+            if not self._link_fault(i):
+                return False, np.zeros(tectonics.shape, REAL)
+            print(f'\n  Fault {i + 1} linked to fault {j + 1} at '
+                  f'{g(timebeg)} ka (accumulated slip = {g(self.slip[i])} '
+                  f'm), joined length = {g(self.faults[i].length)} m',
+                  file=log)
         throwinc = np.zeros(tectonics.shape, REAL)
         timebeg = REAL(timebeg)
         timeend = REAL(timeend)
         time = (timebeg + timeend) / REAL(2.0)
-        timeinc = timeend - timebeg
-        for f in self.faults:
+        duration = timeend - timebeg
+        for i, f in enumerate(self.faults):
             if f.response.shape != tectonics.shape:
                 return False, throwinc
-            slip = f.factor * timeinc * \
+            slip = REAL(f.factor * duration) * \
                 interpolate_value(f.time_curve, time, 1.0)
             if slip == 0:
                 continue
+            # Blind fault: the tip rises by propagation x slip along the dip
+            if f.propagation > 0 and f.tip0 > 0 and \
+                    f.profile in (TRISHEAR, ELASTIC):
+                s = self.slip[i] + 0.5 * abs(float(slip))
+                tip = REAL(max(0.0, float(f.tip0) - float(f.propagation) *
+                               s * math.sin(float(f.dip) * PI / 180.0)))
+                if tip != f.tip:
+                    f.tip = tip
+                    if not fault_response(f, self.nx, self.ny,
+                                          self.cellside):
+                        return False, throwinc
+            self.slip[i] += abs(float(slip))
             throwinc += slip * f.response
+            if f.lateral:
+                self.rx += slip * f.ux
+                self.ry += slip * f.uy
         tectonics += throwinc
         return True, throwinc
+
+    def lateral_sources(self):
+        """(moved, src): the source node (iy * nx + ix) of every node for
+        the lateral motion accumulated so far (the columns move by whole
+        cells; the rest moves with them); moved is False if no column
+        moves"""
+        nx, ny = self.nx, self.ny
+        n = nx * ny
+        if self.rx is None:
+            return False, np.arange(n, dtype=np.int64)
+        sides = [f.side for i, f in enumerate(self.faults)
+                 if f.lateral and f.side.shape == (nx, ny) and
+                 not self.absorbed[i]]
+        sides = np.array(sides, np.int8).reshape(len(sides), nx, ny)
+        src = np.full(n, -1, np.int64)
+        moved = _lateral_sources(nx, ny, float(self.cellside), self.rx,
+                                 self.ry, sides, src)
+        return moved, src
 
     def print(self, ostr=sys.stderr):
         g = format_g
         for i, f in enumerate(self.faults):
-            print(f'  Fault {i + 1}: {_TYPE_NAMES.get(f.type, "oblique (rake)")}'
-                  f', rake = {g(f.rake)}, dip = {g(f.dip)}', file=ostr)
+            print(f'  Fault {i + 1}: '
+                  f'{_TYPE_NAMES.get(f.type, "oblique (rake)")}, rake = '
+                  f'{g(f.rake)}, dip = {g(f.dip)}', file=ostr)
             print(f'    Slip rate = {g(f.factor)} m/ka, trace points = '
                   f'{len(f.trace)}, length = {g(f.length)} m', file=ostr)
             if f.strike != 0:
                 print(f'    Reference strike = {g(f.strike)} degrees',
                       file=ostr)
             side = 'right' if f.hwside == 1 else 'left'
-            print(f'    Hanging wall on the {side} of the trace, decay HW/FW = '
-                  f'{g(f.hwdecay)}/{g(f.fwdecay)} m, footwall ratio = '
-                  f'{g(f.fwratio)}, taper = {_TAPER_NAMES.get(f.taper, "none")}',
-                  file=ostr)
+            print(f'    Hanging wall on the {side} of the trace, decay HW/FW '
+                  f'= {g(f.hwdecay)}/{g(f.fwdecay)} m, footwall ratio = '
+                  f'{g(f.fwratio)}, taper = '
+                  f'{_TAPER_NAMES.get(f.taper, "none")}', file=ostr)
             if len(f.time_curve):
-                print(f'    Time fault curve entries = {len(f.time_curve)}',
+                print(f'    Time curve points = {len(f.time_curve)}',
                       file=ostr)
+            if f.lateral:
+                how = (f'decay length = {int(f.latdecay)} m'
+                       if f.latdecay > 0 else 'rigid blocks')
+                print(f'    Columns move laterally, {how}', file=ostr)
+            if f.profile != DECAY:
+                text = f'    Profile: {_PROFILE_NAMES[f.profile]}'
+                if f.profile == INCLINED_SHEAR:
+                    text += (f', detachment depth = {g(f.detach)} m, shear '
+                             f'angle = {g(f.shearangle)} degrees')
+                if f.profile == TRISHEAR:
+                    text += f', apex angle = {g(f.triangle)} degrees'
+                if f.profile in (TRISHEAR, ELASTIC):
+                    text += (f', tip depth = {g(f.tip0)} m, P/S = '
+                             f'{g(f.propagation)}')
+                if f.profile == ELASTIC:
+                    text += f', lower edge depth = {g(f.bottom)} m'
+                if f.profile == FAULT_BEND:
+                    text += (f', lower flat at {g(f.detach)} m, upper flat '
+                             f'at {g(f.flat)} m')
+                if f.profile == DETACHMENT_FOLD:
+                    text += (f', detachment at {g(f.detach)} m, half-width '
+                             f'= {g(f.foldwidth)} m')
+                print(text, file=ostr)
+            if f.link >= 0:
+                print(f'    Hard-links to fault {f.link + 1} after '
+                      f'{g(f.link_threshold)} m of slip', file=ostr)
             if f.response.size:
                 print(f'    Per m of slip: max subsidence = '
                       f'{g(-f.response.min())} m, max uplift = '

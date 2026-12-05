@@ -79,6 +79,17 @@ class ColumnGrid:
                 self(ix, iy).new_top(oldtop[ix, iy], top[ix, iy],
                                      fracs[ix, iy, :n])
 
+    def gather(self, src):
+        """Column i becomes the column src[i] was"""
+        old = self.cols
+        self.cols = [old[j] for j in src]
+        # a column taken twice must not share its layers
+        seen = set()
+        for i, j in enumerate(src):
+            if j in seen:
+                self.cols[i] = old[j].copy()
+            seen.add(j)
+
     def merge_top_layer(self):
         for col in self.cols:
             if len(col.layers) <= 1:

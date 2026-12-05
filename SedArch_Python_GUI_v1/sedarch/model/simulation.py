@@ -1,16 +1,15 @@
 """One SedArch run: read the run file, build the initial state, run the time
 steps and write the result.
 
-Each time step adds a layer on top of every sediment column, then runs the
-processes (model/processes.py) in this order:
-  1. waves: wave energy, then dispersion of sediment by waves
-  2. dispersion: slope-driven dispersion of sediment
-  3. channels: flow, erosion and deposition, then rework (the reworked
-     load is put back at the start of the next step)
-  4. growth: in-situ sediment growth
-  5. tectonics and faults
-and writes TIME, SEALEVEL, SURFACE_<time>, SED, the wave maps, TECTONICS
-and FAULT_THROW.
+Each time step adds a layer on top of every sediment column and runs the
+transport processes (model/processes.py): channel refill, waves, wave
+currents, dispersion, channel flow, sheet flow, stream power, growth. The
+structure (model/structure.py: tectonics, faults, thermal subsidence,
+flexure) moves once at the end of the step, or, with [structure] order
+"start" or several sub-steps, at the start or the end of each sub-step.
+Compaction follows. Each step writes TIME, SEALEVEL, SURFACE_<time>, SED,
+the maps of the processes, TECTONICS and the structure maps; the run ends
+with the horizon volumes (model/horizons.py).
 """
 
 from __future__ import annotations
@@ -18,6 +17,9 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
+
+import numpy as np
 
 from ..config import RunConfig, read_run
 from ..core.grid_ops import interpolate_value
@@ -26,9 +28,13 @@ from ..io import grid_writer as gw
 from ..io.numbers import format_g
 from ..io.surface_names import surface_name
 from ..numerics import REAL, HUGE
-from ..processes.base import Step
-from .processes import build_processes
+from ..core.sediment_column import SedColumn
+from ..processes.base import StepTime
+from ..processes.compaction import compaction_on
+from .horizons import Horizons, move_with_columns
+from .processes import make_transport
 from .state import ModelState, initial_state
+from .structure import Structure
 
 # Environment variable: when set, relative paths of a run file start from
 # the folder of the run file instead of the current folder
@@ -40,6 +46,14 @@ def run_folder(infile: str) -> str:
     if os.environ.get(RUN_RELATIVE):
         return os.path.realpath(os.path.dirname(infile) or '.')
     return ''
+
+
+@dataclass
+class Budget:
+    name: str
+    raised: float = 0.0   # m3
+    lowered: float = 0.0  # m3
+    used: bool = False
 
 
 class Simulation:
@@ -54,7 +68,15 @@ class Simulation:
         self.ok = True
         self.cfg: RunConfig | None = None
         self.state: ModelState | None = None
-        self.processes = []
+        self.transport = []
+        self.structure = Structure()
+        self.horizons = Horizons()
+        self.compaction = False
+        self.nsteps = 0
+        self.budget: list[Budget] = []
+        self.transport_row = []
+        self.compaction_row = self.structure_row = self.lateral_row = 0
+        self.top_before = None
         self.last_top = None
         self.sealevel_last = REAL(0)
         self.timelast = REAL(-HUGE)
@@ -76,25 +98,21 @@ class Simulation:
             self.say(f'ERROR: {e}')
             self.ok = False
             return False
-        cfg, state = self.cfg, self.state
-        count = int(REAL(cfg.time.step_count) + REAL(0.5))
+        state = self.state
         self.say('\nRunning...')
-        for index in range(count):
-            begin = REAL(state.time)
-            end = REAL(state.time + cfg.time.step_duration)
-            step = Step(index, count, begin, end, cfg.time.step_duration,
-                        interpolate_value(state.sealevel_curve, begin),
-                        interpolate_value(state.sealevel_curve, end))
-            if not self.step(step):
+        for istep in range(self.nsteps):
+            if not self.step(istep):
                 self.ok = False
                 break
             if self.step_callback is not None and self.step_callback(
-                    index + 1, count, float(state.time), self.last_top,
+                    istep + 1, self.nsteps, float(state.time), self.last_top,
                     float(self.sealevel_last)):
                 self.cancelled = True
                 self.say('\nRun cancelled')
                 break
+        self.horizons.write(state.output)
         self.say()
+        self.report_budget()
         self.postprocess()
         return True
 
@@ -111,91 +129,232 @@ class Simulation:
             raise InputError(f"run file '{infile}' is not a .toml file "
                              '(see FILE_FORMATS.md)')
         folder = run_folder(infile)
-        self.say(f"  NOTE: relative paths start from '{folder or os.getcwd()}'")
+        self.say(f"Relative paths are taken from '{folder or os.getcwd()}'")
         self.cfg = cfg = read_run(infile, folder)
         self.state = state = initial_state(cfg, self.err)
         self.timelast = REAL(state.time)
-        self.processes = build_processes(cfg, self.err)
-        for p in self.processes:
-            p.prepare(state, cfg)
-        self.report()
-
-    def report(self):
-        cfg, state = self.cfg, self.state
         g = format_g
-        numcols, numrows = state.top.shape
-        self.say(f'Number of nodes: E_W = {numcols}, S-N = {numrows}, '
-                 f'total nodes = {numrows * numcols}')
-        self.say(f'Cell side: = {g(state.cellside)} m')
-        self.say(f'Total grid size: = {g(REAL(numcols - 1) * state.cellside)} '
-                 f'm (W-E) x {g(REAL(numrows - 1) * state.cellside)} m (S-N)')
-        self.say(f'Sea-level curve entries = {len(state.sealevel_curve)}')
-        for p in self.processes:
-            p.report()
-        count = int(REAL(cfg.time.step_count) + REAL(0.5))
-        total = REAL(count) * REAL(cfg.time.step_duration)
-        self.say(f'Initial time = {g(state.time)} ka')
-        self.say(f'Number of steps to process = {count}')
-        self.say(f'Step duration = {g(cfg.time.step_duration)} ka')
-        self.say(f'Total time to simulate = {g(total)} ka')
-        self.say(f'Ending time = {g(total + REAL(state.time))} ka')
-        self.say('Will run the following modules:')
-        for p in self.processes:
-            if p.active:
-                self.say(f'  {p.name}')
-        for name, groups in (('sheet flow', cfg.sheet_flow),
-                             ('tides', cfg.tides)):
-            if any(gr.factor != 0 for gr in groups):
-                self.say(f'WARNING: {name} is not implemented yet: ignored')
+        nx, ny = state.top.shape
+        t = cfg.time
+        self.nsteps = int(REAL(t.step_count) + REAL(0.5))
+        cs = state.cellside
+        self.say(f'Grid: {nx} x {ny} nodes (west-east x south-north), cell '
+                 f'side {g(cs)} m, {g(REAL(nx - 1) * cs)} m x '
+                 f'{g(REAL(ny - 1) * cs)} m')
+        self.say(f'Time: {self.nsteps} step(s) of {g(t.step_duration)} ka '
+                 f'from {g(state.time)} ka to '
+                 f'{g(REAL(self.nsteps) * REAL(t.step_duration) + state.time)}'
+                 ' ka')
+        self.say(f'Sea level: {len(state.sealevel_curve)} curve point(s)')
+        self.transport = make_transport(cfg, state, self.err)
+        comp = cfg.compaction
+        self.compaction = compaction_on(comp.porosity)
+        if self.compaction:
+            nsed = SedColumn.num_sediments()
+            phi, c = comp.porosity, comp.decay
+            if len(phi) != nsed or len(c) != nsed:
+                raise InputError('[compaction] needs one porosity and one '
+                                 f'decay length per sediment ({nsed})')
+            for i in range(nsed):
+                if phi[i] < 0 or phi[i] >= 1 or c[i] <= 0:
+                    raise InputError(
+                        f'[compaction] of sediment {i + 1}: porosity must be '
+                        '0 or more and below 1, decay length above 0')
+        self.structure.setup(cfg, state, state.numlayers > 1, self.err)
+        self.horizons.start(state.surfaces_written, self.compaction,
+                            self.structure.lateral(), state.top)
+        for p in self.transport:
+            p.describe()
+        if self.compaction:
+            self.say('Compaction: porosity ' +
+                     ' '.join(g(x) for x in comp.porosity) +
+                     ', decay length (m) ' +
+                     ' '.join(g(x) for x in comp.decay))
+        if any(gr.factor != 0 for gr in cfg.tides):
+            self.say('WARNING: [[tide]] is not implemented yet: ignored')
+        names = []
+        for p in self.transport:
+            n = len(self.budget)
+            self.transport_row.append(self.budget_row(p.name))
+            if len(self.budget) > n:
+                names.append(p.name)
+        if self.compaction:
+            self.compaction_row = self.budget_row('compaction')
+            names.append('compaction')
+        names.extend(self.structure.parts())
+        self.structure_row = self.budget_row('tectonics, faults')
+        self.lateral_row = self.budget_row('lateral motion')
+        self.say('Processes:' + (' ' + ', '.join(names) if names else
+                                 ' none'))
+
+    def budget_row(self, name) -> int:
+        for i, b in enumerate(self.budget):
+            if b.name == name:
+                return i
+        self.budget.append(Budget(name))
+        return len(self.budget) - 1
 
     # Time step
 
-    def step(self, step: Step) -> bool:
-        state = self.state
-        print(f'  step = {step.index + 1} of {step.count}, time = '
-              f'{format_g(step.begin)} to {format_g(step.end)} ka', end='\r',
+    def step(self, istep) -> bool:
+        s = self.state
+        dur = REAL(self.cfg.time.step_duration)
+        print(f'  step {istep + 1} of {self.nsteps}, time {format_g(s.time)} '
+              f'to {format_g(REAL(s.time + dur))} ka', end='\r',
               file=self.err)
-        active = [p for p in self.processes if p.active]
-        state.columns.add_empty_layer()
-        for p in active:
-            p.begin_step(state, step)
-        for p in active:
-            if not p.run(state, step):
+        t = StepTime(istep, s.time, dur, REAL(s.time + dur))
+        sealevel_end = interpolate_value(self.cfg.time.sealevel_curve, t.end)
+        s.columns.add_empty_layer()
+        self.top_before = s.top.copy()
+        self.horizons.begin_step(s.top)
+        st = self.structure
+        st.begin_step()
+        tect = st.on()
+        if not st.split():
+            if not self.run_transport(t):
                 return False
-        return self.write_step(step, active)
+        else:
+            n = st.substeps()
+            for k in range(n):
+                tb = REAL(t.begin + REAL(t.duration * REAL(k) / REAL(n)))
+                te = REAL(t.begin + t.duration) if k == n - 1 else \
+                    REAL(t.begin + REAL(t.duration * REAL(k + 1) / REAL(n)))
+                sub = StepTime(istep, tb, REAL(te - tb), te)
+                if st.first() and tect and not self.move_structure(sub):
+                    return False
+                if not self.run_transport(sub):
+                    return False
+                if not st.first() and tect and not self.move_structure(sub):
+                    return False
+        if self.compaction:
+            self.horizons.compact(s.top, s.columns, self.cfg.compaction,
+                                  s.tectonics)
+            if not self.after_process(self.compaction_row, istep):
+                return False
+        if not st.split() and tect:
+            before = s.tectonics.copy()
+            if not st.run(t, s, self.err, self.move_columns):
+                return False
+            dz = s.tectonics if not before.size else s.tectonics - before
+            if not self.after_process(self.structure_row, istep, dz):
+                return False
+        return self.write_step(sealevel_end)
 
-    def write_step(self, step: Step, active) -> bool:
-        state = self.state
-        out = state.output
-        if not gw.write_string(out, '', ''):
-            self.say(f'\nERROR: Unable to write the result file: {out}\n'
-                     '       Either its folder does not exist or it cannot '
-                     'be written')
+    def run_transport(self, t) -> bool:
+        s = self.state
+        for p in self.transport:
+            p.prepare(t, s)
+        for i, p in enumerate(self.transport):
+            if not p.run(t, s):
+                return False
+            if not self.after_process(self.transport_row[i], t.step):
+                return False
+        return True
+
+    def move_structure(self, t) -> bool:
+        s = self.state
+        before = s.tectonics.copy()
+        if not self.structure.run(t, s, self.err, self.move_columns):
             return False
-        state.time = REAL(state.time + step.duration)
-        if state.time <= self.timelast:
-            self.say(f'\nWARNING: Reversed time step: '
-                     f'{format_g(self.timelast)} to {format_g(state.time)}')
-        self.timelast = state.time
-        gw.write_float(out, 'TIME', state.time)
-        gw.write_float(out, 'SEALEVEL', step.sealevel_end)
-        gw.write_grid(out, surface_name(state.time), state.top)
-        self.sealevel_last = step.sealevel_end
+        s.top += s.tectonics
+        dz = s.tectonics.copy() if not before.size else s.tectonics - before
+        self.horizons.raise_(dz)
+        return self.after_process(self.structure_row, t.step, dz)
+
+    def after_process(self, irow, istep, dz=None) -> bool:
+        top = self.state.top
+        b = self.budget[irow]
+        for g in (top, dz):
+            if g is None:
+                continue
+            bad = ~np.isfinite(g.ravel(order='F'))
+            if bad.any():
+                i = int(np.argmax(bad))
+                self.say(f'\nERROR: {b.name} made the surface NaN or '
+                         f'infinite in step {istep + 1} at node (ix, iy) = '
+                         f'({i % top.shape[0]}, {i // top.shape[0]})')
+                return False
+        cellarea = float(self.state.cellside) ** 2
+        d = dz.astype(np.float64) if dz is not None else \
+            top.astype(np.float64) - self.top_before.astype(np.float64)
+        b.raised += float(d[d > 0].sum()) * cellarea
+        b.lowered -= float(d[d < 0].sum()) * cellarea
+        b.used = True
+        self.top_before = top.copy()
+        self.horizons.after_process(top)
+        return True
+
+    def move_columns(self, src, told):
+        s = self.state
+        b = self.budget[self.lateral_row]
+        b.used = True
+        if not len(src):
+            return
+        s.columns.gather([int(j) for j in src])
+        cs = float(s.cellside)
+        oldtop = s.top.copy()
+        move_with_columns(s.top, src, told, True)
+        d = s.top.astype(np.float64) - oldtop.astype(np.float64)
+        b.raised += float(d[d > 0].sum()) * cs * cs
+        b.lowered -= float(d[d < 0].sum()) * cs * cs
+        self.horizons.move(src, told, cs, s.top.shape[0])
+
+    def write_step(self, sealevel_end) -> bool:
+        s = self.state
+        out = s.output
+        if not gw.write_string(out, '', ''):
+            self.say(f"\nERROR: cannot write the result file '{out}': does "
+                     'its folder exist, and may it be written?')
+            return False
+        s.time = REAL(s.time + self.cfg.time.step_duration)
+        if s.time <= self.timelast:
+            self.say(f'\nWARNING: time goes back: {format_g(self.timelast)} '
+                     f'to {format_g(s.time)} ka')
+        gw.write_float(out, 'TIME', s.time)
+        self.timelast = s.time
+        gw.write_float(out, 'SEALEVEL', sealevel_end)
+        st = self.structure
+        tect = st.on()
+        split = st.split() and tect
+        surface = s.top - s.tectonics if split else s.top
+        gw.write_grid(out, surface_name(s.time), surface)
+        self.horizons.add(surface)
+        self.sealevel_last = sealevel_end
         if self.step_callback is not None:
-            self.last_top = state.top.copy()
-        for p in active:
-            p.end_step(state, step)
-        state.columns.write_sed(out, 'SED')
-        for name, m in (('WAVE_ERG_MAP', state.wave_energy),
-                        ('WAVE_ERGVX_MAP', state.wave_energy_x),
-                        ('WAVE_ERGVY_MAP', state.wave_energy_y)):
+            self.last_top = surface.copy()
+        if not st.split() and tect:
+            s.top += s.tectonics
+        s.columns.write_sed(out, 'SED')
+        for name, m in (('WAVE_ERG_MAP', s.wave_energy),
+                        ('WAVE_ERGVX_MAP', s.wave_energy_x),
+                        ('WAVE_ERGVY_MAP', s.wave_energy_y),
+                        ('WAVE_CUR_VX_MAP', s.current_x),
+                        ('WAVE_CUR_VY_MAP', s.current_y),
+                        ('TURBIDITY_MAP', s.turbidity),
+                        ('SFLOW_DISCHARGE_MAP', s.sheet_discharge),
+                        ('SFLOW_DEPTH_MAP', s.sheet_depth),
+                        ('TECTONICS', s.tectonics)):
             if m.size:
                 gw.write_grid(out, name, m)
-        if state.tectonics.size:
-            gw.write_grid(out, 'TECTONICS', state.tectonics)
-        if state.fault_throw is not None:
-            gw.write_grid(out, 'FAULT_THROW', state.fault_throw)
+        st.write_maps(out)
         return True
+
+    def report_budget(self):
+        if not any(b.used for b in self.budget):
+            return
+        self.say('Surface budget of the run (km3; volume by which each '
+                 'process raised and lowered the surface):')
+        self.say(f'  {"process":<20}{"raised":>12}{"lowered":>12}'
+                 f'{"net":>12}')
+        for b in self.budget:
+            if not b.used:
+                continue
+            up, down = b.raised * 1e-9, b.lowered * 1e-9
+            self.say(f'  {b.name:<20}{up:12.4f}{down:12.4f}'
+                     f'{up - down:12.4f}')
+        for i, p in enumerate(self.transport):
+            if self.budget[self.transport_row[i]].used:
+                p.report_totals()
 
     # Postprocessing
 
