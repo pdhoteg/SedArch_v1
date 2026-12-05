@@ -71,12 +71,12 @@ class ColorSpec:
 def available_modes(model: GridModel) -> list[tuple[str, str]]:
     """(mode, label) pairs the model can be coloured by."""
     out = []
-    if model.n_seds:
+    if model.nsed:
         out.append(("lithcolor", "Lithology (sediment mix)"))
     out.append(("z", model.z_name or "Elevation (m)"))
-    if model.nseq > 1:
+    if model.nsteps > 1:
         out.append(("thickness", "Layer thickness (m)"))
-    for i in range(model.n_seds):
+    for i in range(model.nsed):
         d = (f"  {model.sed_diameters[i]:g} mm"
              if i < len(model.sed_diameters) else "")
         out.append((f"SED{i + 1}", f"SED{i + 1} fraction{d}"))
@@ -92,7 +92,7 @@ def available_modes(model: GridModel) -> list[tuple[str, str]]:
 def default_mode(model: GridModel) -> str:
     if model.default_color:
         return model.default_color
-    return "lithcolor" if model.n_seds else "z"
+    return "lithcolor" if model.nsed else "z"
 
 
 def mode_label(model: GridModel, mode: str) -> str:
@@ -127,7 +127,7 @@ def value_range(model: GridModel, mode: str) -> tuple[float, float]:
     if mode.startswith("SED"):
         lo, hi = 0.0, 1.0
     else:
-        for i in range(model.nseq):
+        for i in range(model.nsteps):
             v = mode_values(model, i, mode)
             if v is None:
                 continue

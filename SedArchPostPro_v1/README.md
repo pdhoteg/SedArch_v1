@@ -277,7 +277,7 @@ SED1 = ...
 Binary form of the same records (little-endian): `SEDGRIDB`, version
 (uint32, 1), then records of kind (uint8), keyword length (uint16),
 keyword and data. Grids are stored as nx, ny (uint32) and ny rows of nx
-float32, south row first. The full layout is in `grid_parser.py`.
+float32, south row first. The full layout is in `core/gridfile.py`.
 
 ### Run files — `.toml`
 
@@ -598,7 +598,7 @@ SedArchPostPro_v1/
     ├── export/                  VTK (.vts/.pvd) and NetCDF writers
     ├── model/                   the model as the viewer holds it
     │   ├── data_model.py        GridModel, TimeStep, sediment colours
-    │   ├── grid_parser.py       reader of .grid, .gridb, .toml and keyword files
+    │   ├── grid_parser.py       files the 3D viewer opens (results through core/gridfile.py, run files, keyword files)
     │   ├── keyword_map.py       which keyword is which: scan, guess, keyword maps
     │   ├── surface_import.py    X Y Z, IRAP, Surfer, ESRI and ZMAP+ surfaces
     │   ├── triangulation.py     Delaunay resampling of scattered points
@@ -616,7 +616,7 @@ SedArchPostPro_v1/
     │   ├── keyword_dialog.py    dialog to choose the keywords of a file
     │   ├── export_dialog.py     options of File ▸ Export
     │   ├── tools_panel.py       the Post-Processing tab: tool forms, log, output viewer
-    │   └── result_reader.py     output files for the output viewer
+    │   └── result_reader.py     output files for the output viewer (grid files through core/gridfile.py)
     ├── input/                   the seven example models and parameter files
     ├── output/                  reference results of the tools on them
     ├── docs_src/                user guide and figure sources, make_inputs.py

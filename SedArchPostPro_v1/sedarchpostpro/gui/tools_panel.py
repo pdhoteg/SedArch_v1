@@ -35,7 +35,6 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-import argparse
 import re
 import shutil
 import time
@@ -56,14 +55,14 @@ from PySide6.QtCore import (QProcess, QProcessEnvironment, QSettings, QSize, Qt,
                             QUrl, Signal)
 from PySide6.QtGui import QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
+    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter,
     QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .result_reader import Result, node_xy, read_result, read_xyz  # noqa: E402
+from .result_reader import GridFile, node_xy, read_result, read_xyz  # noqa: E402
 
 # ----------------------------------------------------------------- theme
 
@@ -1317,7 +1316,7 @@ class MapView(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.res: Optional[Result] = None
+        self.res: Optional[GridFile] = None
         self.markers: List[Tuple[float, float]] = []
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -1346,7 +1345,7 @@ class MapView(QWidget):
         self.plot.canvas.mpl_connect("motion_notify_event", self._hover)
         self.z: Optional[np.ndarray] = None
 
-    def set_result(self, res: Result):
+    def set_result(self, res: GridFile):
         self.res = res
         self.map.blockSignals(True)
         self.step.blockSignals(True)
@@ -1383,18 +1382,10 @@ class MapView(QWidget):
         return self.world.isChecked() and self.res is not None and "CELLSIDE" in self.res.header
 
     def world_to_index(self, x: float, y: float) -> Tuple[float, float]:
-        r = self.res
-        cs = r.float_header("CELLSIDE", 1.0)
-        a = np.radians(r.float_header("ROTATION"))
-        dx, dy = x - r.float_header("XORIGIN"), y - r.float_header("YORIGIN")
-        return ((dx * np.cos(a) - dy * np.sin(a)) / cs, (dx * np.sin(a) + dy * np.cos(a)) / cs)
+        return self.res.grid.to_node(x, y)
 
     def index_to_world(self, ix: float, iy: float) -> Tuple[float, float]:
-        r = self.res
-        cs = r.float_header("CELLSIDE", 1.0)
-        a = np.radians(r.float_header("ROTATION"))
-        return (r.float_header("XORIGIN") + (ix * np.cos(a) + iy * np.sin(a)) * cs,
-                r.float_header("YORIGIN") + (-ix * np.sin(a) + iy * np.cos(a)) * cs)
+        return self.res.grid.to_world(ix, iy)
 
     def draw(self):
         res = self.res
@@ -1960,7 +1951,7 @@ class ToolsWorkspace(QWidget):
         self._status = _Status(self)
         self.setStyleSheet(STYLESHEET)
         self.settings = QSettings("SedArch", "SedArchPostPro")
-        self._cache: Dict[str, Tuple[float, Optional[Result]]] = {}
+        self._cache: Dict[str, Tuple[float, Optional[GridFile]]] = {}
         self.proc: Optional[QProcess] = None
         self.started = 0.0
         self.run_outputs: List[str] = []
@@ -2096,7 +2087,7 @@ class ToolsWorkspace(QWidget):
             self.statusBar().showMessage(f"Working folder: {p}")
             self.update_command()
 
-    def cached_result(self, rel: str) -> Optional[Result]:
+    def cached_result(self, rel: str) -> Optional[GridFile]:
         """The result file read once (again when it changes); None if unreadable."""
         if not rel:
             return None

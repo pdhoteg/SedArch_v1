@@ -49,7 +49,7 @@ class ExportDialog(QDialog):
     def __init__(self, parent, model, kind: str, current_step: int):
         super().__init__(parent)
         self.m, self.kind = model, kind
-        self.current_step = max(0, min(current_step, model.nseq - 1))
+        self.current_step = max(0, min(current_step, model.nsteps - 1))
         title, self._filter, self._suffix = KINDS[kind]
         self.setWindowTitle(f"Export {title}")
         self.resize(560, 520 if kind in ("geotiff", "csv") else 260)
@@ -77,7 +77,7 @@ class ExportDialog(QDialog):
             self._final = QRadioButton("Final state only (.vts)")
             self._netcdf = QRadioButton("NetCDF, all steps (.nc)")
             self._every = QSpinBox()
-            self._every.setRange(1, max(1, model.nseq))
+            self._every.setRange(1, max(1, model.nsteps))
             self._every.setValue(1)
             self._every.setSuffix(" step(s)")
             g = QButtonGroup(self)
@@ -122,7 +122,7 @@ class ExportDialog(QDialog):
             lay.addLayout(r)
 
             f2 = QFormLayout()
-            self._all_steps = QRadioButton(f"All {model.nseq} time steps")
+            self._all_steps = QRadioButton(f"All {model.nsteps} time steps")
             ts = model.time_steps[self.current_step]
             self._cur_step = QRadioButton(
                 f"Current step only (T = {ts.time:g} ka)")
@@ -130,7 +130,7 @@ class ExportDialog(QDialog):
             g.addButton(self._all_steps)
             g.addButton(self._cur_step)
             self._all_steps.setChecked(True)
-            if model.nseq > 1:
+            if model.nsteps > 1:
                 f2.addRow("Steps:", self._all_steps)
                 f2.addRow("", self._cur_step)
             if kind == "geotiff":

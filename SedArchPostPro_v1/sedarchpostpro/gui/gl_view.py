@@ -1528,7 +1528,7 @@ class GLView(QOpenGLWidget):
                 continue
             rgb = colouring.node_rgb(m, i, self._color_spec, self._sed_colors)
             verts, indices = _build_surface_mesh(
-                ts.top, ts.seds, m.cell_side, m.n_seds, self._sed_colors, rgb
+                ts.top, ts.seds, m.cell_side, m.nsed, self._sed_colors, rgb
             )
             gm = _GPUMesh()
             gm.upload(verts, indices)

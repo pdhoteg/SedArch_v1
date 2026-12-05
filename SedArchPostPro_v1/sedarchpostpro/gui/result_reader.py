@@ -1,15 +1,11 @@
-"""Readers for the files the SedArchPostPro GUI shows.
+"""What the Tools tab shows of a file: grid files (.grid, .gridb) and the
+well tables (.xyz) of the wells tool.
 
-- SedArch results and SedArchPostPro outputs: text ``.grid`` and binary
-  ``.gridb``, read with the parser of the 3D viewer
-  (model.grid_parser.read_records)
-- wells output: ``.xyz`` table, a ``#`` header line naming the columns
-  (well x y step time z and the maps)
-
-A result is read into a :class:`Result`: the header keywords (TITLE,
-SED_DIAMETERS, CELLSIDE, ...), maps given before the first TIME (e.g. the
-averages of avgmaps), and one :class:`Step` per TIME block. Grids are numpy
-arrays of shape (ny, nx), row 0 being the south row, as in the files.
+A grid file is read with the reader of the tools (core.gridfile.records),
+so the GUI and the tools see the same values. A :class:`GridFile` holds
+the records before the first TIME (the header: TITLE, CELLSIDE, ...; and
+maps such as the averages of avgmaps) and one :class:`Step` per TIME.
+The maps are given as images, (ny, nx) with row 0 the south row.
 """
 
 from __future__ import annotations
@@ -21,18 +17,25 @@ from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
-from ..model.grid_parser import is_gridb, read_records
+from ..core.gridfile import records
+from ..core.result import Grid
 
-Value = Union[float, str, np.ndarray, List[str]]
+_SED = re.compile(r'SED\d+$')
 
-_KEY = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$')
+
+def _image(val):
+    """A grid (nx, ny) of the reader as an image (ny, nx); other values
+    unchanged"""
+    if isinstance(val, np.ndarray) and val.ndim == 2:
+        return np.ascontiguousarray(val.T)
+    return val
 
 
 @dataclass
 class Step:
-    """One TIME block of a result."""
+    """The records of one time step"""
     time: float
-    values: Dict[str, Value] = field(default_factory=dict)
+    values: Dict[str, object] = field(default_factory=dict)
 
     @property
     def maps(self) -> Dict[str, np.ndarray]:
@@ -42,13 +45,13 @@ class Step:
     @property
     def sealevel(self) -> Optional[float]:
         v = self.values.get('SEALEVEL')
-        return float(v) if isinstance(v, (int, float)) else None
+        return float(v) if isinstance(v, float) else None
 
 
 @dataclass
-class Result:
+class GridFile:
     path: Path
-    header: Dict[str, Value] = field(default_factory=dict)
+    header: Dict[str, object] = field(default_factory=dict)
     steps: List[Step] = field(default_factory=list)
 
     @property
@@ -56,129 +59,66 @@ class Result:
         return {k: v for k, v in self.header.items()
                 if isinstance(v, np.ndarray) and v.ndim == 2}
 
+    def _all_maps(self):
+        yield from self.header_maps.items()
+        for s in self.steps:
+            yield from s.maps.items()
+
     @property
     def shape(self) -> Optional[Tuple[int, int]]:
-        """(ny, nx) of the first map found."""
-        for m in list(self.header_maps.values()) + \
-                [m for s in self.steps for m in s.maps.values()]:
-            return m.shape
-        return None
+        """(ny, nx) of the first map"""
+        return next((m.shape for _, m in self._all_maps()), None)
 
     @property
     def num_sediments(self) -> int:
         d = self.header.get('SED_DIAMETERS')
-        if isinstance(d, np.ndarray):
-            return int(d.size)
-        if isinstance(d, (int, float)):
-            return 1
-        names = {k for s in self.steps for k in s.maps}
-        return sum(1 for k in names if re.fullmatch(r'SED\d+', k))
+        if d is not None and not isinstance(d, str):
+            return int(np.size(d))
+        return len({k for k, _ in self._all_maps() if _SED.match(k)})
 
     def map_names(self) -> List[str]:
-        """Names of the maps, in the order they first appear."""
-        seen: Dict[str, None] = {}
-        for k in self.header_maps:
-            seen.setdefault(k, None)
-        for s in self.steps:
-            for k in s.maps:
-                seen.setdefault(_surface_kind(k), None)
-        return list(seen)
+        """Names of the maps, in the order they first appear"""
+        return list(dict.fromkeys(k for k, _ in self._all_maps()))
 
     def step_map(self, istep: int, name: str) -> Optional[np.ndarray]:
-        """Map of a step; 'SURFACE' finds BATHYMETRY / SURFACE_<time>."""
-        if istep < 0:
+        if istep < 0 or not self.steps:
             return self.header_maps.get(name)
-        vals = self.steps[istep].maps
-        if name.startswith('SURFACE') and name not in vals:
-            for k, v in vals.items():
-                if _surface_kind(k) == name:
-                    return v
-            return None
-        return vals.get(name)
+        return self.steps[istep].maps.get(name)
 
     def float_header(self, key: str, default: float = 0.0) -> float:
         v = self.header.get(key)
-        if isinstance(v, (int, float)):
-            return float(v)
-        if isinstance(v, np.ndarray) and v.size == 1:
-            return float(v.ravel()[0])
-        return default
+        if v is None or isinstance(v, str) or np.size(v) != 1:
+            return default
+        return float(np.ravel(v)[0])
+
+    @property
+    def grid(self) -> Grid:
+        """Node positions (geometry of the header, cell side 1 if none)"""
+        ny, nx = self.shape or (0, 0)
+        return Grid(nx, ny, self.float_header('CELLSIDE', 1.0),
+                    self.float_header('XORIGIN'),
+                    self.float_header('YORIGIN'),
+                    self.float_header('ROTATION'))
 
 
-def _surface_kind(name: str) -> str:
-    """'SURFACE' for BATHYMETRY / SURFACE_<time> (and '_STDV' versions)."""
-    m = re.fullmatch(r'(BATHYMETRY|SURFACE_[A-Z]?[\d.]+)(_STDV)?', name)
-    if m:
-        return 'SURFACE' + (m.group(2) or '')
-    return name
 
 
-# ---------------------------------------------------------------- text
-
-def _numbers(text: str) -> List[float]:
-    out = []
-    for tok in text.split():
-        try:
-            out.append(float(tok))
-        except ValueError:
-            return []
+def read_result(path: Union[str, Path]) -> GridFile:
+    """Every record of a .grid or .gridb file"""
+    out = GridFile(Path(path))
+    for key, val in records(str(path)):
+        if key == 'TIME' and not isinstance(val, str):
+            out.steps.append(Step(float(np.ravel(val)[0])))
+        else:
+            (out.steps[-1].values if out.steps else out.header)[key] = \
+                _image(val)
     return out
 
 
-def _value(raw) -> Value:
-    """A record value of model.grid_parser.read_records as the viewer of
-    the Post-Processing tab uses it: a quoted string becomes str (or a list of str),
-    one line of numbers (or a one-row array) a float or a float64 vector, several lines a
-    float32 grid (rows of the longest length), arrays stay arrays."""
-    if isinstance(raw, np.ndarray):
-        if raw.ndim == 2 and raw.shape[0] == 1:   # one line of numbers
-            v = raw[0].astype(np.float64)
-            return float(v[0]) if v.size == 1 else v
-        return raw.astype(np.float32) if raw.ndim == 2 else raw
-    s = raw.strip()
-    if s.startswith('"'):
-        strs = re.findall(r'"([^"]*)"', s)
-        return strs[0] if len(strs) == 1 else strs
-    rows = [n for n in (_numbers(ln) for ln in s.splitlines()) if n]
-    if not rows:
-        return s
-    if len(rows) == 1:
-        v = rows[0]
-        return float(v[0]) if len(v) == 1 else np.array(v, dtype=np.float64)
-    n = max(len(r) for r in rows)
-    return np.array([r for r in rows if len(r) == n], dtype=np.float32)
-
-
-# ---------------------------------------------------------------- result
-
-def read_result(path: Union[str, Path]) -> Result:
-    """Read a .grid or .gridb result (or map) file."""
-    path = Path(path)
-    res = Result(path)
-    cur: Optional[Step] = None
-    for key, raw in read_records(path):
-        val = _value(raw)
-        if key == 'TIME' and isinstance(val, (int, float)):
-            cur = Step(float(val))
-            res.steps.append(cur)
-            continue
-        target = res.header if cur is None else cur.values
-        target[key] = val
-    return res
-
-
-def keywords(path: Union[str, Path]) -> List[str]:
-    """Keyword names of a result, without reading values (fast scan)."""
-    path = Path(path)
-    if is_gridb(path):
-        return list(dict.fromkeys(k for k, _ in read_records(path) if k))
-    out: Dict[str, None] = {}
-    with open(path, 'r', encoding='latin-1') as f:
-        for line in f:
-            m = _KEY.match(line)
-            if m:
-                out.setdefault(m.group(1), None)
-    return list(out)
+def node_xy(res: GridFile, ny: int, nx: int) -> Tuple[np.ndarray, np.ndarray]:
+    """World x, y of every node, as images (ny, nx)"""
+    iy, ix = np.mgrid[0:ny, 0:nx].astype(float)
+    return res.grid.to_world(ix, iy)
 
 
 # ---------------------------------------------------------------- wells
@@ -195,18 +135,20 @@ class WellData:
 
 
 def read_xyz(path: Union[str, Path]) -> WellData:
-    """Read the well table of the wells tool: one well after the other, a
-    row per step."""
+    """The table of the wells tool: a '#' line naming the columns, then
+    one well after the other, a row per step"""
     fields: List[str] = []
     rows: List[List[float]] = []
     with open(path, 'r', encoding='utf-8', errors='replace') as f:
         for line in f:
             s = line.strip()
             if s.startswith('#'):
-                if not fields:
-                    fields = s[1:].split()
+                fields = fields or s[1:].split()
                 continue
-            nums = _numbers(s)
+            try:
+                nums = [float(w) for w in s.split()]
+            except ValueError:
+                continue
             if nums:
                 rows.append(nums)
     n = len(fields)
@@ -215,19 +157,3 @@ def read_xyz(path: Union[str, Path]) -> WellData:
         return WellData(fields, [])
     cuts = np.flatnonzero(np.diff(a[:, 0])) + 1
     return WellData(fields, np.split(a, cuts))
-
-
-# ---------------------------------------------------------------- geometry
-
-def node_xy(res: Result, ny: int, nx: int) -> Tuple[np.ndarray, np.ndarray]:
-    """World x, y of every node (ROTATION is clockwise; node (ix, iy) at
-    XORIGIN + (ix cos r + iy sin r) CELLSIDE,
-    YORIGIN + (-ix sin r + iy cos r) CELLSIDE)."""
-    cs = res.float_header('CELLSIDE', 1.0)
-    x0 = res.float_header('XORIGIN', 0.0)
-    y0 = res.float_header('YORIGIN', 0.0)
-    r = np.radians(res.float_header('ROTATION', 0.0))
-    iy, ix = np.mgrid[0:ny, 0:nx].astype(float)
-    x = x0 + (ix * np.cos(r) + iy * np.sin(r)) * cs
-    y = y0 + (-ix * np.sin(r) + iy * np.cos(r)) * cs
-    return x, y

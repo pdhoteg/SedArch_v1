@@ -26,10 +26,10 @@ def run(args):
         m = GridParser(args.input).parse()
     except (GridParseError, OSError) as e:
         raise ToolError(str(e))
-    if m.nseq == 0:
+    if m.nsteps == 0:
         raise ToolError(f"'{args.input}' has no time steps")
     ny, nx = m.time_steps[0].top.shape
-    print(f'{args.input}: {m.nseq} steps, {nx} x {ny} nodes, {m.n_seds} '
+    print(f'{args.input}: {m.nsteps} steps, {nx} x {ny} nodes, {m.nsed} '
           'sediment types')
     try:
         export_gpm(m, args.output)

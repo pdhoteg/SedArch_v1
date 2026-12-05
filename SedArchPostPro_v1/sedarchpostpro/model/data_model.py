@@ -85,11 +85,11 @@ class GridModel:
     # ── Derived properties ────────────────────────────────────────────────────
 
     @property
-    def nseq(self) -> int:
+    def nsteps(self) -> int:
         return len(self.time_steps)
 
     @property
-    def n_seds(self) -> int:
+    def nsed(self) -> int:
         if self.time_steps and self.time_steps[0].seds:
             return len(self.time_steps[0].seds)
         return len(self.sed_diameters)
@@ -97,13 +97,9 @@ class GridModel:
     @property
     def available_properties(self) -> list[str]:
         props = ["lithcolor"]
-        for i in range(self.n_seds):
+        for i in range(self.nsed):
             props.append(f"SED{i + 1}")
         return props
-
-    @property
-    def sequence_names(self) -> list[str]:
-        return ["BATHYMETRY"] + [f"T={ts.time:.0f}" for ts in self.time_steps]
 
     # ── North ─────────────────────────────────────────────────────────────────
 

@@ -47,7 +47,7 @@ class SettingsPanel(QWidget):
         self._model = model
         if model is None:
             return
-        n = model.nseq
+        n = model.nsteps
 
         self._step_slider.setRange(0, max(0, n - 1))
         self._step_slider.setValue(0)
@@ -65,9 +65,9 @@ class SettingsPanel(QWidget):
         if model.sed_diameters:
             diam_str = "  ".join(f"SED{i+1}: {d:g} mm"
                                  for i, d in enumerate(model.sed_diameters))
-            self._info_seds.setText(f"Seds ({model.n_seds}):\n{diam_str}")
+            self._info_seds.setText(f"Seds ({model.nsed}):\n{diam_str}")
         else:
-            self._info_seds.setText(f"Sediments: {model.n_seds}")
+            self._info_seds.setText(f"Sediments: {model.nsed}")
         self._info_steps.setText(f"Timesteps: {n}")
         self._fill_color_modes(model)
         one = model.surface_values is not None

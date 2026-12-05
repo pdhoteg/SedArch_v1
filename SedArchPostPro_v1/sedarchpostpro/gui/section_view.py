@@ -87,7 +87,7 @@ class SectionView(QWidget):
                 self._z_slider.setValue(1000)
                 self._z_slider.blockSignals(False)
                 self._z_lbl.setText(f"Z: {self._z_val:.0f} m")
-                single = model.nseq == 1
+                single = model.nsteps == 1
                 self._z_lbl.setVisible(not single)
                 self._z_slider.setVisible(not single)
         self._rebuild()
@@ -249,7 +249,7 @@ class SectionView(QWidget):
             return
         m    = self._model
         ve   = self._v_exag
-        step = min(self._current_step, m.nseq - 1)
+        step = min(self._current_step, m.nsteps - 1)
         pen  = QPen(QColor(140, 140, 140), 1)
         p.setPen(pen)
 
@@ -308,13 +308,13 @@ class SectionView(QWidget):
                 p.drawText(QRectF(x0 - _ML, py - 7, _ML - 3, 14),
                            Qt.AlignmentFlag.AlignRight, lbl)
             # title
-            step = min(self._current_step, m.nseq - 1)
+            step = min(self._current_step, m.nsteps - 1)
             t    = m.time_steps[step].time
             p.setPen(QColor(20, 20, 30))
             p.setFont(QFont("Arial", 8, QFont.Weight.Bold))
             p.drawText(QRectF(x0, y0 - _MT, W, _MT),
                        Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
-                       "XY  map of the surface" if m.nseq == 1 else
+                       "XY  map of the surface" if m.nsteps == 1 else
                        f"XY  Z={self._z_val:.0f} m  T={t:.0f}")
 
         else:
@@ -348,7 +348,7 @@ class SectionView(QWidget):
                        Qt.AlignmentFlag.AlignHCenter, axis_lbl)
 
             # Title
-            step   = min(self._current_step, m.nseq - 1)
+            step   = min(self._current_step, m.nsteps - 1)
             t      = m.time_steps[step].time
             sl     = m.time_steps[step].sea_level
             p.setPen(QColor(20, 20, 30))
@@ -393,9 +393,9 @@ class SectionView(QWidget):
         """Horizontal slice at self._z_val — shows lithology at that elevation.
         A model of one surface is shown as a map of it (its colours)."""
         m        = self._model
-        if m.nseq == 1:
+        if m.nsteps == 1:
             return self._to_qimage(self._lith_array(0), W, H)
-        step     = min(self._current_step, m.nseq - 1)
+        step     = min(self._current_step, m.nsteps - 1)
         n_layers = step + 1
         z        = self._z_val
 
@@ -442,7 +442,7 @@ class SectionView(QWidget):
         """XZ vertical section at a fixed Y row."""
         m    = self._model
         row  = min(self._slice_idx, m.ny)
-        step = min(self._current_step, m.nseq - 1)
+        step = min(self._current_step, m.nsteps - 1)
         nx_n = m.nx + 1
         return self._render_vertical(W, H, step, nx_n, axis="x", fixed=row)
 
@@ -450,7 +450,7 @@ class SectionView(QWidget):
         """YZ vertical section at a fixed X column."""
         m    = self._model
         col  = min(self._slice_idx, m.nx)
-        step = min(self._current_step, m.nseq - 1)
+        step = min(self._current_step, m.nsteps - 1)
         ny_n = m.ny + 1
         return self._render_vertical(W, H, step, ny_n, axis="y", fixed=col)
 

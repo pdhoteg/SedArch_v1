@@ -5,7 +5,6 @@ sections and the sea-level curve) and the Post-Processing tab.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QSettings
@@ -23,7 +22,6 @@ from .settings_panel import SettingsPanel
 from .sea_level_panel import SeaLevelPanel
 from ..model.grid_parser import GridParser, GridParseError, NeedKeywords
 from ..model import keyword_map
-from ..model.keyword_map import KeywordMap
 from .keyword_dialog import KeywordDialog
 from ..model import surface_import
 from ..model import hdf5_model
@@ -195,7 +193,7 @@ class MainWindow(QMainWindow):
         self._status.showMessage(
             f"Loaded: {model.title}  |  "
             f"{model.nx}×{model.ny} cells @ {model.cell_side:.0f} m  |  "
-            f"{model.nseq} timesteps  |  "
+            f"{model.nsteps} timesteps  |  "
             f"Z: {zmin:.0f}–{zmax:.0f} m"
         )
         if model.source_info:
@@ -331,9 +329,9 @@ class MainWindow(QMainWindow):
 
     def _load_with_keywords(self, path: str):
         """File ▸ Open with Keywords: always say which keyword is which."""
-        from ..model.grid_parser import is_gridb, read_records, scan_records
-        if is_gridb(path):
-            scan = scan_records(read_records(path), path)
+        from ..model.grid_parser import scan_binary
+        if path.lower().endswith(".gridb"):
+            scan = scan_binary(path)
         elif keyword_map.is_keyword_text(path):
             scan = keyword_map.scan_keywords(path)
         else:
@@ -477,7 +475,7 @@ class MainWindow(QMainWindow):
 
     def _export(self, kind: str):
         m = self._gl._model
-        if not m or not m.nseq:
+        if not m or not m.nsteps:
             self._status.showMessage("No model loaded — nothing to export.")
             return
         from .export_dialog import ExportDialog
@@ -553,7 +551,7 @@ class MainWindow(QMainWindow):
     def _anim_tick(self):
         if not self._gl._model:
             return
-        n = self._gl._model.nseq
+        n = self._gl._model.nsteps
         if n == 0:
             return
         next_step = (self._gl.current_step + 1) % n
@@ -568,7 +566,7 @@ class MainWindow(QMainWindow):
     def _layer_anim_tick(self):
         if not self._gl._model:
             return
-        n = self._gl._model.nseq
+        n = self._gl._model.nsteps
         if n == 0:
             return
         # Advances the same current_step as the time player (synced)

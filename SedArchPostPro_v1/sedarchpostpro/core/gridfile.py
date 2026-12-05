@@ -47,24 +47,27 @@ def is_binary(path) -> bool:
 
 # ------------------------------------------------------------- records
 
-def _text_line(line):
+def _as_written(key):
+    return key
+
+
+def _text_line(line, name):
     """(keyword, value) of a "KEYWORD = value" line, or None"""
     if '=' not in line:
         return None
     key, val = (t.strip() for t in line.split('=', 1))
     if val.startswith('"'):
-        return canonical_keyword(key), val.strip('"')
+        return name(key), val.strip('"')
     try:
         nums = [float(w) for w in val.split()]
     except ValueError:
-        return canonical_keyword(key), val
+        return name(key), val
     if not nums:
         return None
-    return canonical_keyword(key), (nums[0] if len(nums) == 1
-                                    else np.array(nums))
+    return name(key), (nums[0] if len(nums) == 1 else np.array(nums))
 
 
-def _records_binary(path):
+def _records_binary(path, name):
     with open(path, 'rb') as f:
         data = f.read()
     if data[:8] != MAGIC:
@@ -99,7 +102,7 @@ def _records_binary(path):
     while pos < len(data):
         kind, klen = struct.unpack_from('<BH', data, pos)
         pos += 3
-        key = canonical_keyword(data[pos:pos + klen].decode('latin-1'))
+        key = name(data[pos:pos + klen].decode('latin-1'))
         pos += klen
         if kind == 0:
             continue
@@ -150,7 +153,7 @@ def _records_binary(path):
             (count,) = u32()
             yield key, ' '.join(text() for _ in range(count))
         elif kind == 10:
-            kv = _text_line(text())
+            kv = _text_line(text(), name)
             if kv:
                 yield kv
         elif kind == 6:
@@ -226,7 +229,7 @@ def _number_block(lines, where):
     return _stacked(parts) if parts else ''
 
 
-def _records_text(path):
+def _records_text(path, name):
     try:
         with open(path, encoding='latin-1') as f:
             lines = [ln.split('!', 1)[0].rstrip() for ln in f]
@@ -235,7 +238,7 @@ def _records_text(path):
     starts = [i for i, ln in enumerate(lines) if _has_equal(ln)]
     for n, i in enumerate(starts):
         key, first = lines[i].split('=', 1)
-        key = canonical_keyword(key.strip())
+        key = name(key.strip())
         body = [first] + lines[i + 1:starts[n + 1] if n + 1 < len(starts)
                                else len(lines)]
         while body and not body[-1].strip():
@@ -248,22 +251,35 @@ def _records_text(path):
         else:
             if not first.strip():
                 body = body[1:]
-            yield key, _number_block(body, f'{path}: {key}')
+            try:
+                value = _number_block(body, f'{path}: {key}')
+            except ToolError:
+                if sum(1 for b in body if b.strip()) > 1:
+                    raise
+                value = text               # one line of unquoted text
+            yield key, value
 
 
-def records(path):
+def records(path, as_written=False):
     """(keyword, value) of every record; surface names are given as
-    SURFACE (SURFACE_STDV for their standard deviations)"""
+    SURFACE (SURFACE_STDV for their standard deviations), unless
+    as_written"""
     if not os.path.isfile(path):
         raise ToolError(f"file not found: '{path}'")
-    return _records_binary(path) if is_binary(path) else _records_text(path)
+    name = _as_written if as_written else canonical_keyword
+    return (_records_binary if is_binary(path) else _records_text)(path, name)
 
 
 # ------------------------------------------------------------- reading
 
 def read_result(path) -> Result:
+    return result_from_records(records(path), path)
+
+
+def result_from_records(items, path) -> Result:
+    """The result held by (keyword, value) records of a file"""
     header, steps, volumes = {}, [], {}
-    for key, val in records(path):
+    for key, val in items:
         if key == 'TIME':
             steps.append({"TIME": float(np.ravel(val)[0])})
             continue

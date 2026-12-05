@@ -73,7 +73,7 @@ def _corner_xy(m: GridModel, ix: float, iy: float):
 def _surface_values(m: GridModel, t: int) -> np.ndarray:
     """Surface of step t as values (an imported surface: its values as read,
     whatever the display)."""
-    if m.surface_values is not None and m.nseq == 1:
+    if m.surface_values is not None and m.nsteps == 1:
         return np.asarray(m.surface_values, dtype=np.float64)
     return np.asarray(m.time_steps[t].top, dtype=np.float64)
 
@@ -97,21 +97,21 @@ def safe_name(name: str) -> str:
 def export_properties(m: GridModel) -> list[tuple[str, str, Callable]]:
     """(name, description, values(t) -> grid or None) of each property."""
     out = []
-    if m.surface_values is not None and m.nseq == 1:
+    if m.surface_values is not None and m.nsteps == 1:
         name = m.z_prop or "VALUE"
         out.append((safe_name(name).upper(), name,
                     lambda t: _surface_values(m, 0)))
     else:
         out.append(("SURFACE", "Surface at the end of the step (not eroded)",
                     lambda t: _surface_values(m, t)))
-    if m.nseq > 1:
-        final = eroded(m, m.nseq - 1)
+    if m.nsteps > 1:
+        final = eroded(m, m.nsteps - 1)
         out.append(("HORIZON", "Surface eroded by all later surfaces",
                     lambda t: final[t]))
         out.append(("THICKNESS", "Final thickness of the layer of the step",
                     lambda t: (final[t] - final[t - 1]) if t
                     else np.zeros_like(final[0])))
-    for k in range(m.n_seds):
+    for k in range(m.nsed):
         d = (f" ({m.sed_diameters[k]:g} mm)" if k < len(m.sed_diameters)
              else "")
         out.append((f"SED{k + 1}", f"Fraction of sediment {k + 1}{d}",
@@ -130,7 +130,7 @@ def export_properties(m: GridModel) -> list[tuple[str, str, Callable]]:
 
 
 def _steps(m: GridModel, steps) -> list[int]:
-    return list(range(m.nseq)) if steps is None else list(steps)
+    return list(range(m.nsteps)) if steps is None else list(steps)
 
 
 # ── GPM HDF5 ──────────────────────────────────────────────────────────────────
@@ -220,12 +220,12 @@ def export_gpm(m: GridModel, path, progress: Callable | None = None) -> None:
     except ImportError:
         raise ExportError("GPM HDF5 export needs the h5py package") from None
     h5t, h5s, h5a = h5py.h5t, h5py.h5s, h5py.h5a
-    n = m.nseq
+    n = m.nsteps
     if n == 0:
         raise ExportError("The model has no time steps")
     tops = [_surface_values(m, t).astype(F32) for t in range(n)]
     nrows, ncols = tops[0].shape
-    nsed = m.n_seds
+    nsed = m.nsed
     cs = float(m.cell_side)
     sl = [float(ts.sea_level) for ts in m.time_steps]
 
@@ -464,7 +464,7 @@ def to_result(m: GridModel):
     from ..core.result import Grid, Result
     ny, nx = m.time_steps[0].top.shape
     n = len(m.time_steps)
-    names = [f"SED{k + 1}" for k in range(m.n_seds)]
+    names = [f"SED{k + 1}" for k in range(m.nsed)]
     for ts in m.time_steps:
         for p in ts.props:
             if p not in names and p != m.z_prop:
@@ -475,7 +475,7 @@ def to_result(m: GridModel):
         surface[t] = np.asarray(_surface_values(m, t), float).T
         for k, g in enumerate(ts.seds):
             maps[f"SED{k + 1}"][t] = np.asarray(g, float).T
-        for p in names[m.n_seds:]:
+        for p in names[m.nsed:]:
             g = prop_map(m, t, p)
             if g is not None and np.shape(g) == (ny, nx):
                 maps[p][t] = np.asarray(g, float).T
@@ -619,7 +619,7 @@ def _raster_matrix(m: GridModel) -> list:
 
 def _time_label(m: GridModel, t: int) -> str:
     ts = m.time_steps[t]
-    return f"T = {ts.time:g} ka" if m.nseq > 1 else "value"
+    return f"T = {ts.time:g} ka" if m.nsteps > 1 else "value"
 
 
 def export_geotiff(m: GridModel, base, props: list[str], steps=None,
@@ -675,7 +675,7 @@ def export_csv(m: GridModel, base, props: list[str], steps=None) -> list[Path]:
             if g is None:
                 continue
             cols.append(np.asarray(g, dtype=np.float64).ravel())
-            heads.append(f"T={m.time_steps[t].time:g}ka" if m.nseq > 1
+            heads.append(f"T={m.time_steps[t].time:g}ka" if m.nsteps > 1
                          else p)
         if not cols:
             continue
