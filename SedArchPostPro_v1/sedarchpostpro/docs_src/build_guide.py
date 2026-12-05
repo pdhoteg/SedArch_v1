@@ -367,16 +367,17 @@ P("Python finds the package when the current folder contains the " + M("sedarchp
 CODE("export PYTHONPATH=/path/to/folder/containing/sedarchpostpro\n"
      "python3 -m sedarchpostpro fitdepth model.grid surfaces.toml model_depth.grid")
 P("Running " + M("python3 -m sedarchpostpro") + " without a tool name lists the tools with a one-line "
-  "description; running a tool without arguments prints its help.")
+  "description; " + M("python3 -m sedarchpostpro &lt;tool&gt; --help") + " describes a tool: what it does, "
+  "its arguments and an example parameter file.")
 
 H2("Conventions shared by all tools")
-B(["<b>Arguments.</b> Each tool accepts a fixed number of arguments, given in its chapter. With any other "
-   "number, it prints a short help text and stops without reading or writing anything.",
+B(["<b>Arguments.</b> Each tool takes the arguments given in its chapter. With wrong or missing arguments it "
+   "prints a short usage line and stops without reading or writing anything (exit code 2).",
    "<b>Files.</b> Models are read from and written to " + M(".grid") + " (text) or " + M(".gridb") +
    " (binary) files; the name of each file says which. Parameter files are TOML files (" + M(".toml") + ").",
-   "<b>Messages.</b> Each tool starts by printing a one-line banner with its name. Progress messages go to "
-   "standard output; warnings and errors go to standard error and start with " + M("WARNING:") + " or "
-   + M("ERROR:") + ". A tool that stops on an error ends with exit code 255.",
+   "<b>Messages.</b> Progress messages go to standard output. An error stops the tool with one line on "
+   "standard error, " + M("&lt;tool&gt; error: …") + ", that names the file and, for a parameter, the key; "
+   "the exit code is then 1.",
    "<b>Output files</b> are overwritten without asking. The one exception is mcstats, which merges new runs "
    "into an existing statistics file."])
 
@@ -541,39 +542,38 @@ TABLE([["Keyword", "Occurs", "Content"],
       [1.4, 0.85, 4.15])
 
 H2("Grid files")
-P("A " + M(".grid") + " file is plain text: a list of keywords, each followed by a value. The rules below "
+P("A " + M(".grid") + " file is plain text: a list of records, each a keyword and a value. The rules below "
   "matter mostly when you read or edit a file by hand.")
-NUM(["Everything from the first " + M("!") + " on a line is a comment. A line holding only a comment is "
-     "skipped.",
-     "A line containing " + M("=") + " starts a keyword. The keyword is the text before the " + M("=") + "; "
-     "the value starts after it and can continue on the following lines.",
-     "A value is numeric if its first item (after the " + M("=") + ", or on the next line if nothing follows "
-     "it) is a number; otherwise it is a list of words or quoted strings.",
-     "A numeric value ends at the first line that does not start with a number, normally the next keyword. "
-     "Inside it, one blank line separates the layers of a 3-D array and two blank lines separate groups.",
-     "In a 2-D array, each line is one row of nodes (i increasing to the right) and the lines follow each "
-     "other with increasing j, south row first.",
-     "Keywords that occur once per time step (the surfaces, " + M("SED1") + ", …) are read by collecting every "
-     "occurrence in the file, in order. Occurrence k becomes layer k."])
-P("A " + M(".gridb") + " file holds the same keywords and values in binary form, every value as a 32-bit "
-  "float, so nothing is rounded and the file is smaller (the dispersion example: 5.1 MB instead of 8.0 MB). Every tool "
-  "reads both forms, and writes the form its output name asks for; rockprops, for instance, can turn a text "
-  "result into a binary one.")
+NUM(["Everything from the first " + M("!") + " on a line is a comment.",
+     "A line containing " + M("=") + " (outside quotes) starts a record. The keyword is the text before the "
+     + M("=") + "; the value starts after it and continues up to the next record.",
+     "A value in double quotes is text, such as the " + M("TITLE") + ". Any other value is numbers.",
+     "One line of numbers is a single value or a list (" + M("TIME") + ", " + M("SED_DIAMETERS") + "). "
+     "Several lines are a 2-D array: each line is one row of nodes (i increasing to the right) and the lines "
+     "follow each other with increasing j, south row first. One blank line separates the layers of a 3-D "
+     "array.",
+     "The time steps follow each other: " + M("TIME") + ", " + M("SEALEVEL") + ", the surface and the maps of "
+     "step 0, then those of step 1, and so on. A map that a step lacks has no value there."])
+P("A " + M(".gridb") + " file holds the same records in binary form, every value as a 32-bit float. Text files "
+  "write numbers with 7 significant digits, so the two forms differ by rounding only; the binary one is "
+  "smaller and faster to read. Every tool reads both forms, and writes the form its output name asks for; "
+  "rockprops, for instance, can turn a text result into a binary one.")
 
 H2("Parameter files")
 P("fitdepth, rockprops, wells and regrid read their parameters from a TOML file: lines " + M("key = value") +
   ", comments starting with " + M("#") + ", strings in double quotes, " + M("true") + " and " + M("false") +
   ", arrays in square brackets, and repeated tables such as " + M("[[sediment]]") + ". The file is checked "
   "before the tool starts: an unknown key, a value of the wrong type or a missing required value stops the "
-  "tool with a message naming the line. Paths in a parameter file are relative to the current folder. Each "
-  "tool chapter lists its keys; the Reference appendix lists them all.")
+  "tool with a message naming the file and the key. " + M('include = "common.toml"') + " adds the keys of "
+  "another file that the file does not set itself. A file named in a parameter file is looked for in the "
+  "working folder first, then in the folder of the parameter file. A map is the name of a " + M(".grid") +
+  " or " + M(".gridb") + " file, or its values in place, " + M("{ values = [[…], …] }") + ", one row of nodes "
+  "per list from south to north. Each tool chapter lists its keys; the Reference appendix lists them all.")
 
 H2("Numbers in output files")
-P("Arrays are written in a fixed layout so that columns line up. If any value v in an array has |v| ≥ 100 or "
-  "0 &lt; |v| ≤ 0.0001, all values are written as " + M("%13.4e") + ". Otherwise they are written as "
-  + M("%9.4f") + ", or " + M("%10.4f") + " when some |v| ≥ 10. Zeros are written as " + M("0") + " in the "
-  "same width. Sediment fractions in SedArch results are written with three decimals. Single values are "
-  "written as " + M("NAME = value") + ".")
+P("Text grid files write every number of an array with 7 significant digits, right-aligned in columns of "
+  "equal width; single values are written as " + M("NAME = value") + " with 10 significant digits. The text "
+  "tables of wells and regrid use the formats given in their chapters.")
 
 # ======================================================================
 CHAP("fitdepth")
@@ -581,26 +581,26 @@ P("fitdepth places a SedArch model at its present-day position. It moves and str
   "matches a given base, top or isopach, and can add an overburden above it. It also reports how much the "
   "thickness had to change, as a check on the model.", lead)
 GLANCE([("Command", M("python3 -m sedarchpostpro fitdepth model.grid params1.toml [params2.toml] result.grid")),
-        ("Reads", "A model, and two of PRESENT_BASE, PRESENT_TOP and PRESENT_ISOPACH."),
+        ("Reads", "A model, and one or two of present_base, present_top and present_isopach."),
         ("Writes", "The model with new surfaces, and optionally an overburden layer.")])
-FIGURE("fitdepth.png", "The example model before and after fitdepth, with PRESENT_TOP, PRESENT_ISOPACH and "
+FIGURE("fitdepth.png", "The example model before and after fitdepth, with present_top, present_isopach and "
        "overburden_top = 100 m. Colour: sand fraction.")
 
 H2("Command line")
 ARGS([[M("model.grid"), "The model to adjust."],
-      [M("params1.toml"), "Parameter file with one or both present-day surfaces, and optionally the "
+      [M("params1.toml"), "Parameter file with one or two present-day maps, and optionally the "
                           "overburden value."],
-      [M("params2.toml"), "Optional second parameter file, with a surface not given in the first."],
+      [M("params2.toml"), "Optional second parameter file, with a map not given in the first."],
       [M("result.grid"), "The adjusted model."]])
 
 H2("Parameter files")
-P("Together, the parameter files must give exactly two of the following surfaces. Each is the path of a "
-  + M(".grid") + " (or " + M(".gridb") + ") file holding one map with the same number of nodes as the model.")
+P("Together, the parameter files give one or two of the following maps, each a " + M(".grid") + " (or " +
+  M(".gridb") + ") file holding one map with the same number of nodes as the model, or the values in place.")
 TABLE([["Key", "Meaning"],
        ["present_base", "Present-day elevation of the base of the model (positive upward)."],
        ["present_top", "Present-day elevation of the top of the model."],
        ["present_isopach", "Present-day thickness of the model."]], [1.6, 4.8])
-P("The first parameter file can also give one of these single values:")
+P("Either file can also give one of these single values:")
 TABLE([["Key", "Meaning"],
        ["overburden_top", "Elevation of the top of a flat overburden."],
        ["overburden_thickness", "Thickness of an overburden above the new top of the model."]], [1.6, 4.8])
@@ -608,41 +608,45 @@ CODE('# Parameters of fitdepth: present-day surfaces (.grid files) and overburde
      'present_top = "sedarchpostpro/input/dispersion_present_top.grid"\n'
      'present_isopach = "sedarchpostpro/input/dispersion_present_isopach.grid"\n'
      "overburden_top = 100")
-NOTE("Giving both overburden_top and overburden_thickness is an error, and so is giving all three surfaces.")
+NOTE("Giving both overburden_top and overburden_thickness is an error, and so is giving all three maps or "
+     "the same map twice.")
 
 H2("How it works")
-P("Let S<sub>0</sub> … S<sub>n−1</sub> be the surfaces of the model, with TECTONICS added if present. "
-  "fitdepth first finds the base B<sub>0</sub> and thickness T<sub>0</sub> of the model as it is:")
-EQ("B<sub>0</sub> = S<sub>0</sub>,&nbsp;&nbsp;&nbsp; T<sub>0</sub> = max( 0, S<sub>n−1</sub> − B<sub>0</sub> )")
-P("It then works out the new base B and the new thickness I from the surfaces given:")
-TABLE([["Surfaces given", "New base B", "New thickness I"],
+P("Let S<sub>0</sub> … S<sub>n−1</sub> be the surfaces of the model, with the TECTONICS of the last step added "
+  "if present. At every node fitdepth first finds the base B<sub>0</sub> and the thickness T<sub>0</sub> of "
+  "the model as it is:")
+EQ("B<sub>0</sub> = min( S<sub>0</sub>, …, S<sub>n−1</sub> ),&nbsp;&nbsp;&nbsp; "
+   "T<sub>0</sub> = S<sub>n−1</sub> − B<sub>0</sub>")
+P("It then works out the new base B and the new thickness I from the maps given; what is not given is kept "
+  "from the model:")
+TABLE([["Maps given", "New base B", "New thickness I"],
        ["present_top and present_isopach", "TOP − ISOPACH", "ISOPACH"],
+       ["present_top and present_base", "BASE", "TOP − BASE"],
+       ["present_base and present_isopach", "BASE", "ISOPACH"],
        ["present_top only", "TOP − T<sub>0</sub>", "T<sub>0</sub> (unchanged)"],
-       ["present_isopach only", "B<sub>0</sub> (unchanged)", "ISOPACH"],
-       ["present_top and present_base", "BASE − TOP", "TOP"]], [2.5, 1.95, 1.95], mono=())
-P("Every surface k = 1 … n−1 is moved by the change of base plus a share of the change of thickness that "
-  "grows with k, and the basement is replaced by the new base:")
-EQ("S′<sub>k</sub> = S<sub>k</sub> + ( B − B<sub>0</sub> ) + ( I − T<sub>0</sub> ) · k / (n − 1),"
-   "&nbsp;&nbsp;&nbsp; S′<sub>0</sub> = B")
-P("The result is a copy of the model with the new surfaces. TECTONICS is left out, because it is now included "
-  "in the surfaces, and TIME and SEALEVEL are written as 0. If an overburden is requested, one more layer is "
-  "added, with the surface name " + M("SURFACE_0") + ": its top is overburden_top everywhere, or "
-  "S′<sub>n−1</sub> + overburden_thickness, and it contains equal fractions of every sediment type.")
-NOTE("With present_top and present_base, fitdepth uses BASE − TOP as the new base and TOP as the thickness, "
-     "which does not place the model between the two surfaces. To fit a model between a known top and base, "
-     "give present_top and present_isopach = TOP − BASE instead. present_base on its own is not enough. "
-     "In the thickness T<sub>0</sub>, B<sub>0</sub> is also limited by the basement values at nodes 2 … n of "
-     "the first row, which can make T<sub>0</sub> larger than the true thickness where the basement is high "
-     "along that row.")
+       ["present_base only", "BASE", "T<sub>0</sub> (unchanged)"],
+       ["present_isopach only", "B<sub>0</sub> (unchanged)", "ISOPACH"]], [2.5, 1.95, 1.95], mono=())
+P("Every surface is then stretched vertically between the new base and the new top, so that each layer "
+  "keeps its share of the thickness:")
+EQ("S′<sub>k</sub> = B + ( S<sub>k</sub> − B<sub>0</sub> ) · I / T<sub>0</sub>")
+P("Where the model has no thickness (T<sub>0</sub> = 0), the surfaces are put at B and the whole thickness I "
+  "goes into the layer of the last step. A thickness below 0 (a top below the base) stops the tool.")
+P("The result is a copy of the model with the new surfaces. TIME, SEALEVEL and the maps are kept, except "
+  "TECTONICS, which is now included in the surfaces. If an overburden is requested, one more step is added "
+  "after the last one, one time step later and at the same sea level. Its surface is overburden_top (or the "
+  "model top, where that is higher) or the model top plus overburden_thickness, and it contains equal "
+  "fractions of every sediment type; the other maps have no value in that step.")
 
 H2("Thickness check")
-P("At the end of a run fitdepth prints two percentages, computed from d = I − T<sub>0</sub> at every node:")
-B(["<b>Mean thickness error</b> = mean(d) / mean(I) × 100. A positive value means the model was thinner than "
+P("At the end of a run fitdepth compares the thickness of the model with the target at every node, "
+  "d = T<sub>0</sub> − I, and prints two percentages:")
+B(["<b>Thickness difference</b> = mean(d) / mean(I) × 100. A positive value means the model is thicker than "
    "the target.",
-   "<b>Mean shape error</b> = standard deviation(d) / mean(I) × 100."])
-P("Both are 0 when only the top or the base is changed. As a guide, the thickness error should stay below "
-  "about 10 % and the shape error below about 20 %. Compaction can legitimately make the present-day "
-  "thickness smaller than the deposited one, so the values should be judged against the aims of the study.")
+   "<b>Spread</b> = standard deviation(d) / mean(I) × 100: how much the shape of the model differs from "
+   "the target."])
+P("Both are 0 when only the top or the base is given. As a guide, the difference should stay below about "
+  "10 % and the spread below about 20 %. Compaction can legitimately make the present-day thickness smaller "
+  "than the deposited one, so the values should be judged against the aims of the study.")
 
 # ======================================================================
 CHAP("rockprops")
@@ -651,8 +655,8 @@ P("rockprops adds rock properties to a model: the preserved thickness of every l
   "the properties should reflect present-day burial, including an overburden.", lead)
 GLANCE([("Command", M("python3 -m sedarchpostpro rockprops model.grid parameters.toml result.grid")),
         ("Reads", "A model, and porosity and permeability parameters for each sediment type."),
-        ("Writes", "The model followed by END_THICK, DEPO_LEVEL, BURIAL, POR, PERMH and PERMV for every "
-                   "time step.")])
+        ("Writes", "The model with the maps THICKNESS, DEPO_LEVEL, BURIAL, POR, PERMH and PERMV added to "
+                   "every time step.")])
 FIGURE("rockprops.png", "Porosity and horizontal permeability of the example model, and the compaction curves "
        "of the four pure sediments defined in the example parameter file.")
 
@@ -663,13 +667,13 @@ ARGS([[M("model.grid"), "The model, usually after fitdepth."],
 
 H2("Parameter file")
 P("The file holds one " + M("[[sediment]]") + " table per sediment type, in SED1, SED2, … order, each with "
-  "five values for the <i>pure</i> sediment:")
+  "the values of the <i>pure</i> sediment:")
 TABLE([["Key", "Meaning"],
-       ["porosity_0", "Porosity (fraction) at deposition."],
+       ["porosity_0", "Porosity (fraction) at deposition, below 1."],
        ["porosity_1000", "Porosity at 1000 m burial. Must be smaller than porosity_0."],
        ["perm_0", "Horizontal permeability (mD) at deposition."],
-       ["perm_1000", "Horizontal permeability at 1000 m burial. Must be smaller than perm_0."],
-       ["perm_ratio", "Ratio of horizontal to vertical permeability."]], [1.4, 5.0])
+       ["perm_1000", "Horizontal permeability at 1000 m burial."],
+       ["perm_ratio", "Ratio of horizontal to vertical permeability after burial (default 1)."]], [1.4, 5.0])
 CODE("[[sediment]]          # SED1, coarse sand\n"
      "porosity_0 = 0.40     # porosity at deposition\n"
      "porosity_1000 = 0.35  # porosity at 1000 m\n"
@@ -678,53 +682,53 @@ CODE("[[sediment]]          # SED1, coarse sand\n"
      "perm_ratio = 1        # horizontal / vertical\n\n"
      "[[sediment]]          # SED2\n"
      "porosity_0 = 0.30\n...")
-NOTE("Every table needs all five keys. The number of tables should match the number of sediment types in the "
-     "model: with fewer tables rockprops stops; with more, the difference is reported and processing "
-     "continues. Below, PORi_0, PORi_1000, PERMi_0, PERMi_1000 and PERMRATIOi stand for the values of "
-     "sediment i. At most nine sediment types are used.")
+NOTE("All values must be above 0. The number of tables must equal the number of sediment types in the "
+     "model. Below, f<sub>i</sub> is the fraction of sediment i in a layer and φ0<sub>i</sub>, "
+     "φ1<sub>i</sub>, k0<sub>i</sub>, k1<sub>i</sub> and r<sub>i</sub> are its porosity_0, porosity_1000, "
+     "perm_0, perm_1000 and perm_ratio.")
 
 H2("Thickness, depth and burial")
-P("For every node and time step k, with f<sub>i</sub> the fraction of sediment i:")
-B(["<b>END_THICK</b> = thick<sub>k</sub>, the preserved thickness of the layer.",
+P("For every node and time step k:")
+B(["<b>THICKNESS</b> = thick<sub>k</sub>, the preserved thickness of the layer (0 for the basement).",
    "<b>DEPO_LEVEL</b> = SEALEVEL<sub>k</sub> − S<sub>k</sub> (minus TECTONICS<sub>k</sub> if present): the "
    "water depth at deposition, positive below sea level.",
    "<b>BURIAL</b> = ½ thick<sub>k</sub> + Σ<sub>m&gt;k</sub> thick<sub>m</sub>: the thickness of sediment above "
-   "the middle of the layer, including any overburden. It is 0 for the basement."])
+   "the middle of the layer, including any overburden."])
 
 H2("Porosity")
-P("The porosity of a mixture at deposition is found by filling the pores of coarser grains with finer ones. "
-  "Starting with the coarsest fraction, whose pore volume is V = f<sub>1</sub>p<sub>1</sub> / (1 − "
-  "p<sub>1</sub>), each finer fraction f with pure porosity p and diameter d is added in turn:")
+P("The porosity of a mixture at deposition is found by filling the pores of coarser grains with finer ones "
+  "(grain sizes from " + M("SED_DIAMETERS") + "). Starting with the coarsest fraction, whose pore volume is "
+  "V = f<sub>1</sub>p<sub>1</sub> / (1 − p<sub>1</sub>), each finer fraction f with pure porosity p and "
+  "diameter d is added in turn:")
 NUM(["The space it can fill is A = ½ ( V − V · d / d<sub>prev</sub> ), where d<sub>prev</sub> is the diameter "
      "of the previous fraction. Its own volume is f plus its pores, V<sub>n</sub> = f p / (1 − p).",
      "If f + V<sub>n</sub> ≤ A, it fits in the pores: V becomes V − f.",
      "Otherwise, with r = ( f + V<sub>n</sub> − A ) / ( f + V<sub>n</sub> ), V becomes "
      "V − (1 − r) f + r V<sub>n</sub>."])
-P("The porosity at deposition is φ<sub>0</sub> = V / (1 + V). It then decreases exponentially with burial:")
-EQ("φ = φ<sub>0</sub> · exp( −1.67 · 9.81 · BURIAL / L ),&nbsp;&nbsp;&nbsp; L = Σ f<sub>i</sub> L<sub>i</sub>")
-EQ("L<sub>i</sub> = 1.67 · 9.81 · 1000 / ln( PORi_0 / PORi_1000 )")
-P("so that a pure sediment buried 1000 m deep has porosity PORi_1000.")
+P("The porosity at deposition is φ<sub>0</sub> = V / (1 + V). It then decreases exponentially with burial, "
+  "over a compaction length L (m) mixed from those of the pure sediments:")
+EQ("φ = φ<sub>0</sub> · exp( −BURIAL / L ),&nbsp;&nbsp;&nbsp; L = Σ f<sub>i</sub> L<sub>i</sub>,"
+   "&nbsp;&nbsp;&nbsp; L<sub>i</sub> = 1000 / ln( φ0<sub>i</sub> / φ1<sub>i</sub> )")
+P("so that a pure sediment buried 1000 m deep has porosity φ1<sub>i</sub>.")
 
 H2("Permeability")
 P("Horizontal permeability follows a power law of porosity through two points of the mixture, at deposition "
-  "and at 1000 m. The mixture values are weighted by fraction:")
-EQ("p<sub>0</sub> = Σ f<sub>i</sub> PORi_0,&nbsp; p<sub>1</sub> = Σ f<sub>i</sub> PORi_1000,&nbsp; "
-   "k<sub>0</sub> = Σ f<sub>i</sub> PERMi_0,&nbsp; k<sub>1</sub> = Σ f<sub>i</sub> PERMi_1000,&nbsp; "
-   "d = Σ f<sub>i</sub> d<sub>i</sub>")
+  "and at 1000 m. The values of the mixture are weighted by fraction:")
+EQ("p<sub>0</sub> = Σ f<sub>i</sub> φ0<sub>i</sub>,&nbsp; p<sub>1</sub> = Σ f<sub>i</sub> φ1<sub>i</sub>,&nbsp; "
+   "k<sub>0</sub> = Σ f<sub>i</sub> k0<sub>i</sub>,&nbsp; k<sub>1</sub> = Σ f<sub>i</sub> k1<sub>i</sub>")
 EQ("x = ln( k<sub>0</sub> / k<sub>1</sub> ) / ln( p<sub>0</sub> / p<sub>1</sub> ),&nbsp;&nbsp;&nbsp; "
-   "C = k<sub>0</sub> / ( p<sub>0</sub><super>x</super> d<super>2</super> ),&nbsp;&nbsp;&nbsp; "
-   "PERMH = C φ<super>x</super>")
-P("PERMH is 0 if any of p<sub>0</sub>, p<sub>1</sub>, k<sub>0</sub>, k<sub>1</sub> and d is zero or negative, "
-  "or if p<sub>0</sub> = p<sub>1</sub>. Vertical permeability uses the same law with harmonic averages:")
-EQ("k<sub>0</sub>′ = 1 / Σ ( f<sub>i</sub> / PERMi_0 ),&nbsp;&nbsp;&nbsp; "
-   "k<sub>1</sub>′ = 1 / Σ ( f<sub>i</sub> PERMRATIOi / PERMi_1000 ),&nbsp;&nbsp;&nbsp; PERMV = C′ φ<super>x′</super>")
-P("where C′ and x′ come from the points (p<sub>0</sub>, k<sub>0</sub>′) and (p<sub>1</sub>, k<sub>1</sub>′). "
-  "A sediment present with zero permeability makes PERMV 0. The law has the form proposed by Wyllie and Rose, "
-  "without the irreducible water saturation term. Because all parameters describe pure sediments, mixtures "
-  "come out with lower porosity and permeability than their components.")
-NOTE("The constant C is divided by the square of the mean grain diameter d, in the units of SED_DIAMETERS, so "
-     "a pure sediment at deposition gets PERM0 / d<super>2</super> rather than PERM0. For PERMV, the ratio "
-     "applies to the second point only: PERM1000 / PERMRATIO.")
+   "PERMH = k<sub>0</sub> ( φ / p<sub>0</sub> )<super>x</super>")
+P("PERMH is 0 where any of p<sub>0</sub>, p<sub>1</sub>, k<sub>0</sub>, k<sub>1</sub> and φ is zero, or where "
+  "p<sub>0</sub> = p<sub>1</sub>. Vertical permeability uses the same law with harmonic means, and the "
+  "ratio applies to the buried point:")
+EQ("k<sub>0</sub>′ = 1 / Σ ( f<sub>i</sub> / k0<sub>i</sub> ),&nbsp;&nbsp;&nbsp; "
+   "k<sub>1</sub>′ = 1 / Σ ( f<sub>i</sub> r<sub>i</sub> / k1<sub>i</sub> ),&nbsp;&nbsp;&nbsp; "
+   "PERMV = k<sub>0</sub>′ ( φ / p<sub>0</sub> )<super>x′</super>")
+P("where x′ comes from the points (p<sub>0</sub>, k<sub>0</sub>′) and (p<sub>1</sub>, k<sub>1</sub>′). A pure "
+  "sediment thus has perm_0 at deposition and perm_1000 (horizontal) and perm_1000 / perm_ratio (vertical) "
+  "at 1000 m. The law has the form proposed by Wyllie and Rose, without the irreducible water saturation "
+  "term. Because mixtures pack more tightly than their components, they come out with lower porosity and "
+  "permeability.")
 
 # ======================================================================
 CHAP("wells")
@@ -738,8 +742,8 @@ FIGURE("wells.png", "The two wells of the example in map view (left) and the sed
        "each well, layer by layer (right).")
 
 H2("Command line")
-ARGS([[M("model.grid"), "The model. The grid position (CELLSIDE, XORIGIN, YORIGIN, ROTATION) is read from "
-                       "this file; missing values default to 1, 0, 0 and 0."],
+ARGS([[M("model.grid"), "The model. Its grid position (CELLSIDE, XORIGIN, YORIGIN, ROTATION) places the "
+                       "wells."],
       [M("wells.toml"), "Parameter file with the well coordinates."],
       [M("result.xyz"), "The output file."]])
 
@@ -748,24 +752,22 @@ P("The file contains " + M("wells") + ": an array of [X, Y] pairs, the map coord
 CODE("# Virtual wells for wells: X and Y world coordinates (m)\nwells = [\n  [3120, 2480],\n  [4920, 1520],\n]")
 
 H2("How it works")
-P("Each well is converted to grid units and moved to the nearest node:")
-EQ("u = ( X − XORIGIN ) / CELLSIDE,&nbsp;&nbsp; v = ( Y − YORIGIN ) / CELLSIDE,&nbsp;&nbsp; a = ROTATION")
-EQ("i = round( u cos a − v sin a ),&nbsp;&nbsp;&nbsp; j = round( v cos a + u sin a )")
-P("A well outside the grid is skipped with a warning. If TECTONICS is present it is added to the surfaces. For every "
-  "time step, one line is written with the elevation of that step’s surface at node (i, j) and the values "
-  "there of every property that has one value per node.")
-NOTE("Values are taken at the nearest node, without interpolation. When a well is skipped, the X and Y written "
-     "for the wells after it are shifted by one entry; remove wells outside the grid from the list before "
-     "running.")
+P("Each well is converted to a position (u, v) in grid units, which need not fall on a node:")
+EQ("u = ( dx cos a − dy sin a ) / CELLSIDE,&nbsp;&nbsp; v = ( dx sin a + dy cos a ) / CELLSIDE")
+P("with dx = X − XORIGIN, dy = Y − YORIGIN and a = ROTATION. A well outside the grid is left out with a "
+  "message; the others keep their numbers. The surfaces, with the TECTONICS of the last step added if "
+  "present, and every map of every time step are interpolated bilinearly from the four nodes around the "
+  "well.")
 
 H2("Output file")
-P("The file starts with an EarthVision-style header (" + M("# Type: scattered data") + ", one "
-  + M("# Field:") + " line per column, the grid size, and so on). Each data line holds X and Y (1 decimal), "
-  "Z (3 decimals) and the property values (3 decimals), in columns 10 characters wide. Wells are separated by "
-  "a blank line.")
-CODE("    3159.0         4661.0   -33.167     0.250     0.250     0.250     0.250\n"
-     "    3159.0         4661.0   -35.679     0.366     0.634     0.000     0.000\n"
-     "    ...")
+P("The file is a text table. A header line starting with " + M("#") + " names the columns; then comes one "
+  "line per well and time step, from the base up: the well number, X and Y (2 decimals), the step, its time "
+  "(ka), the elevation z of the surface (3 decimals) and the value of every map (6 significant digits). "
+  "Wells are separated by a blank line.")
+CODE("# well x y step time z SED1 SED2 SED3 SED4\n"
+     "1 3120.00 2480.00 0 0 -92.488 0.25 0.25 0.25 0.25\n"
+     "1 3120.00 2480.00 1 20 -91.742 0 1 0 0\n"
+     "...")
 
 # ======================================================================
 CHAP("crop")
@@ -780,20 +782,18 @@ FIGURE("crop.png", "Extracting nodes 10–30 in both directions from the example
 H2("Command line")
 ARGS([[M("model.grid"), "The model."],
       [M("result.grid"), "The extracted model."],
-      [M("xmin xmax ymin ymax"), "Optional. First and last node, counted from 0, along i and along j. Values "
-                                 "beyond the grid are moved to its edge. Without them, the whole area is kept."],
+      [M("xmin xmax ymin ymax"), "Optional. First and last node, counted from 0 and both included, along i "
+                                 "and along j. Without them, the whole area is kept."],
       [M("zmin zmax"), "Optional, only together with the four previous values. First and last time step to "
-                       "keep."]])
-P("Each range must contain at least two nodes or steps after it has been fitted to the grid.")
+                       "keep (step 0 is the basement)."]])
+P("A limit outside the grid stops the tool, and each range must contain at least two nodes or steps.")
 
 H2("How it works")
-P("The model is copied record by record. TITLE and single values are copied as they are. Every array with one "
-  "value per node is cut to the rectangle. If TECTONICS is present, its last array is added to every surface and "
-  "TECTONICS itself is left out. Records are counted by time step and written while the step is within "
-  "zmin … zmax. The surfaces are written as stored, without the erosion correction.")
-NOTE("The last time step of the range is not written. With the default range, the extracted model therefore "
-     "has one step fewer than the input (100 of 101 in the example). Setting zmin above 0 misaligns the surfaces with the "
-     "other properties; keep zmin at 0.")
+P("The surfaces are taken as they lie at the end of the run: the TECTONICS of the last step, if present, is "
+  "added to every surface and TECTONICS itself is left out. Every surface and map is then cut to the "
+  "rectangle and to the steps zmin … zmax, with their TIME and SEALEVEL; the first step kept becomes the "
+  "basement of the new model. XORIGIN and YORIGIN are moved to the map position of the new node (0, 0), so "
+  "the extracted model lies where it was; CELLSIDE and ROTATION are kept.")
 
 # ======================================================================
 CHAP("avgmaps")
@@ -801,7 +801,7 @@ P("avgmaps computes thickness-weighted vertical averages of every property over 
   "is a set of maps: the total thickness of the range, and the average of each property.", lead)
 GLANCE([("Command", M("python3 -m sedarchpostpro avgmaps model.grid result.grid [m n]")),
         ("Reads", "A model."),
-        ("Writes", "THICKNESS and one NAME_AVG map per property.")])
+        ("Writes", "THICKNESS and one NAME_AVG map per map of the model.")])
 FIGURE("avgmaps.png", "Averaging layers 2 to 8 of the example model. Top: the selected layers. Bottom: the "
        "average sediment fractions (stacked) and the thickness of the interval along the section.")
 
@@ -816,8 +816,8 @@ P("For every node, with thick<sub>k</sub> the preserved thickness of layer k and
   "property in it:")
 EQ("THICKNESS = Σ<sub>k=m…n</sub> thick<sub>k</sub>,&nbsp;&nbsp;&nbsp;&nbsp; "
    "NAME_AVG = Σ<sub>k=m…n</sub> P<sub>k</sub> thick<sub>k</sub> / THICKNESS")
-P("NAME_AVG is 0 where THICKNESS ≤ 0.001. Every property that occurs once per time step with one value per "
-  "node is averaged, except the surfaces and TECTONICS.")
+P("NAME_AVG is 0 where THICKNESS ≤ 0.001. Every map of the model is averaged except TECTONICS. The file "
+  "also holds CELLSIDE, XORIGIN, YORIGIN and ROTATION, so that the maps can be placed and viewed.")
 NOTE("All properties, permeability included, are averaged arithmetically. For flow across layers, a harmonic "
      "average of PERMV would be more appropriate and has to be computed separately.")
 
@@ -839,13 +839,13 @@ ARGS([[M("model.grid"), "The model. It must contain the surfaces and the propert
 
 H2("Parameter file")
 TABLE([["Key", "Meaning", "Default"],
-       ["property", "Name of the property to resample, for example " + M('"SED2"') + ".", "required"],
-       ["multiplicity", "Whole number m ≥ 1: number of new node intervals per original interval.", "required"],
-       ["horizontalize", "false: keep the basement as it is. true: flatten the basement.", "required"],
+       ["property", "Name of the map to resample, for example " + M('"SED2"') + ".", "required"],
+       ["multiplicity", "Whole number m ≥ 1: number of new node intervals per original interval.", "1"],
+       ["horizontalize", "false: keep the basement as it is. true: flatten the basement.", "false"],
        ["cell_thickness", "Thickness of the output cells (m). Must be greater than 0.", "required"],
        ["empty_value", "Value written for cells above the top of the model.", "−999"],
        ["headers", "Output layout: " + M('"plain"') + ", " + M('"grid"') + " or " + M('"gslib"') + ".",
-        "required"]],
+        M('"grid"')]],
       [1.35, 4.15, 0.9])
 CODE("# Parameters of regrid\n"
      'property = "SED2"      # name of the property to regularize\n'
@@ -861,24 +861,28 @@ FIGURE("regrid_concepts.png", "(a) multiplicity refines the grid in plan view: w
 H2("How it works")
 NUM(["If TECTONICS is present, its last array is added to every surface.",
      "If horizontalize is true, the basement is subtracted from every surface, so that it becomes the plane 0.",
-     "The grid spans zmin to zmax, the lowest and highest values of all surfaces, in nl = round((zmax − zmin) / "
+     "With multiplicity m &gt; 1, the surfaces and the property are interpolated bilinearly onto the finer "
+     "nodes.",
+     "The grid spans zmin to zmax, the lowest and highest values of all surfaces, in nz = round((zmax − zmin) / "
      "cell_thickness) layers (at least 1).",
-     "At each output node and each cell centre z<sub>c</sub> = zmin + (iz + ½) · cell_thickness, the program "
-     "searches down from the top for the layer k whose base lies below z<sub>c</sub>, and writes the value "
-     "of the property in that layer. Above the model surface it writes empty_value; below the base of layer 1 "
-     "it writes the basement value.",
-     "Surfaces and property values between original nodes are found by bilinear interpolation. Each value "
+     "At each node, the cell centred at z<sub>c</sub> = zmin + (iz + ½) · cell_thickness takes the value of the "
+     "layer that holds z<sub>c</sub> between the eroded surfaces: layer k where S<sub>k−1</sub> &lt; "
+     "z<sub>c</sub> ≤ S<sub>k</sub>. Below the basement surface it takes the basement value (step 0), above "
+     "the top surface empty_value; a step without a value of the property also gives empty_value. Each value "
      "is taken at a point; there is no averaging over the cell."])
 
 H2("Output file")
 TABLE([["headers", "Layout"],
-       ["plain", "The layers from bottom to top, each a block of lines (one line per row of nodes), separated by "
-                 "blank lines."],
-       ["grid", "A line " + M("NAME =") + " followed by the same blocks, so the file can be read as a grid file "
-                "(or a " + M(".gridb") + " file, if the name ends so)."],
-       ["gslib", "GSLIB (SGeMS): the lines " + M('"TITLE"') + ", " + M('"1"') + " and the property name, then one value "
-             "per line, with i varying fastest, then j, then the layer from the bottom up."]],
+       ["plain", "The layers from bottom to top, each a block of lines (one line per row of nodes, south row "
+                 "first), separated by blank lines."],
+       ["grid", "A grid file with CELLSIDE (divided by the multiplicity), XORIGIN, YORIGIN, ROTATION, "
+                "ZORIGIN (the bottom of the grid), CELL_THICKNESS and the property as a 3-D array (a " +
+                M(".gridb") + " file, if the name ends so)."],
+       ["gslib", "GSLIB (SGeMS): the title of the model, " + M("1") + " and the property name, each on its own "
+                 "line, then one value per line, with i varying fastest, then j, then the layer from the "
+                 "bottom up."]],
       [0.9, 5.5])
+P("Values are written with 7 significant digits.")
 
 # ======================================================================
 CHAP("modelexport")
@@ -1014,28 +1018,25 @@ NOTE("A model file name must not start with " + M("-") + ", and a model file mus
      "file.")
 
 H2("How it works")
-P("Each model counts as N runs, where N is its N_REALIZATIONS value, or 1 with all standard deviations 0 if it "
-  "has none. The first model becomes the statistics file. Every further model (n<sub>2</sub> runs, mean "
-  "m<sub>2</sub>, standard deviation s<sub>2</sub>) is merged into the file (n<sub>1</sub>, m<sub>1</sub>, "
-  "s<sub>1</sub>) at every node:")
+P("Each model counts as N runs, where N is its N_REALIZATIONS value (a statistics file of mcstats), or 1 for a "
+  "single run. If the statistics file exists, it is read first and the models are merged into it. Two sets "
+  "of runs (n<sub>1</sub> runs, mean m<sub>1</sub>, standard deviation s<sub>1</sub>) and (n<sub>2</sub>, "
+  "m<sub>2</sub>, s<sub>2</sub>) are merged at every node and time step:")
 EQ("m = ( n<sub>1</sub>m<sub>1</sub> + n<sub>2</sub>m<sub>2</sub> ) / ( n<sub>1</sub> + n<sub>2</sub> )")
-EQ("s<super>2</super> = [ (n<sub>1</sub>−1) s<sub>1</sub><super>2</super> + n<sub>1</sub>m<sub>1</sub><super>2</super>"
-   " + (n<sub>2</sub>−1) s<sub>2</sub><super>2</super> + n<sub>2</sub>m<sub>2</sub><super>2</super>"
-   " − (n<sub>1</sub>+n<sub>2</sub>) m<super>2</super> ] / ( n<sub>1</sub> + n<sub>2</sub> − 1 )")
+EQ("s<super>2</super> = [ (n<sub>1</sub>−1) s<sub>1</sub><super>2</super> + (n<sub>2</sub>−1) "
+   "s<sub>2</sub><super>2</super> + n<sub>1</sub>n<sub>2</sub> (m<sub>1</sub> − m<sub>2</sub>)<super>2</super>"
+   " / ( n<sub>1</sub> + n<sub>2</sub> ) ] / ( n<sub>1</sub> + n<sub>2</sub> − 1 )")
 P("This gives exactly the sample mean and standard deviation of all runs, whatever the order in which they "
-  "are added.")
+  "are added. PERMH and PERMV, which spread over decades, are merged as logarithms (values below "
+  "10<super>−10</super> count as 10<super>−10</super>): their mean is the geometric mean and their standard "
+  "deviation the geometric one, a factor (1 for no spread). All models must have the same grid, number of "
+  "steps and maps.")
 
 H2("Output file")
-P("Statistics are computed for SED_DIAMETERS, TIME, SEALEVEL, the surfaces, SED1 … SED9, TECTONICS, "
-  "END_THICK, DEPO_LEVEL, BURIAL, POR, PERMH and PERMV, where present. Means keep the property name; standard "
-  "deviations get the suffix " + M("_STDV") + ", as in " + M("SED2_STDV") + " or " +
-  M("SURFACE_P200_STDV") + ". The file also holds " + M("N_REALIZATIONS") + ". TITLE, CELLSIDE, XORIGIN, "
-  "YORIGIN and ROTATION are not written.")
-NOTE("In this version a merge updates only the first value of each list (SED_DIAMETERS, TIME, SEALEVEL) and "
-     "the nodes of the first column (i = 0) of each map; all other values keep those of the first model. "
-     "PERMH and PERMV are averaged geometrically, but every value is first limited to at most 1e-10, so their "
-     "means come out as 1e-10 and their standard deviations as 1. Until this is corrected, use the "
-     "statistics only along i = 0, and not those of PERMH and PERMV.")
+P("Statistics are kept for TIME, SEALEVEL, the surfaces and every map of the runs (SED1, …, TECTONICS, and "
+  "the maps of rockprops). Means keep the name; standard deviations get the suffix " + M("_STDV") + ", as in "
+  + M("SED2_STDV") + ", " + M("SURFACE_P200_STDV") + " or " + M("TIME_STDV") + ". The file also holds "
+  + M("N_REALIZATIONS") + ", and the title, grain sizes and grid position of the first model.")
 
 # ======================================================================
 CHAP("wheeler")
@@ -1195,33 +1196,34 @@ TABLE([["Tool", "Arguments"],
 
 H2("Parameter-file keys")
 TABLE([["Key", "Tool", "Meaning"],
-       ["present_base", "fitdepth", "Present-day base of the model (.grid file)."],
-       ["present_top", "fitdepth", "Present-day top of the model (.grid file)."],
-       ["present_isopach", "fitdepth", "Present-day thickness of the model (.grid file)."],
+       ["present_base", "fitdepth", "Present-day base of the model (map)."],
+       ["present_top", "fitdepth", "Present-day top of the model (map)."],
+       ["present_isopach", "fitdepth", "Present-day thickness of the model (map)."],
        ["overburden_top", "fitdepth", "Elevation of a flat overburden top."],
        ["overburden_thickness", "fitdepth", "Thickness of overburden above the model."],
        ["[[sediment]]", "rockprops", "One table per sediment type, in SED1, SED2, … order."],
        ["porosity_0, porosity_1000", "rockprops", "Porosity at 0 and 1000 m burial."],
        ["perm_0, perm_1000", "rockprops", "Horizontal permeability (mD) at 0 and 1000 m."],
-       ["perm_ratio", "rockprops", "Horizontal / vertical permeability."],
+       ["perm_ratio", "rockprops", "Horizontal / vertical permeability (default 1)."],
        ["wells", "{wells}", "Well coordinates: [[X, Y], …]."],
        ["property", "regrid", "Property to resample."],
-       ["multiplicity", "regrid", "Refinement of the node spacing."],
-       ["horizontalize", "regrid", "Flatten the basement (true) or not (false)."],
+       ["multiplicity", "regrid", "Refinement of the node spacing (default 1)."],
+       ["horizontalize", "regrid", "Flatten the basement (true) or not (false, the default)."],
        ["cell_thickness", "regrid", "Output cell thickness (m)."],
        ["empty_value", "regrid", "Value above the model (default −999)."],
-       ["headers", "regrid", "\"plain\", \"grid\" or \"gslib\"."]],
+       ["headers", "regrid", "\"plain\", \"grid\" (default) or \"gslib\"."],
+       ["include", "all", "Other parameter files whose keys are used where not set."]],
       [2.0, 0.95, 3.45])
 H2("Properties added to models")
 TABLE([["Keyword", "Tool", "Meaning"],
-       ["END_THICK", "rockprops", "Preserved thickness of the layer."],
+       ["THICKNESS", "rockprops", "Preserved thickness of the layer."],
        ["DEPO_LEVEL", "rockprops", "Water depth at deposition (positive below sea level)."],
        ["BURIAL", "rockprops", "Sediment thickness above the middle of the layer."],
        ["POR", "rockprops", "Porosity (fraction)."],
        ["PERMH, PERMV", "rockprops", "Horizontal and vertical permeability (mD)."],
        ["THICKNESS", "avgmaps", "Thickness of the averaged interval."],
-       ["NAME_AVG", "avgmaps", "Thickness-weighted average of property NAME."],
-       ["NAME_STDV", "mcstats", "Standard deviation of property NAME."],
+       ["NAME_AVG", "avgmaps", "Thickness-weighted average of map NAME."],
+       ["NAME_STDV", "mcstats", "Standard deviation of NAME (a factor for PERMH, PERMV)."],
        ["N_REALIZATIONS", "mcstats", "Number of runs combined."]],
       [1.75, 0.95, 3.7])
 

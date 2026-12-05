@@ -3,7 +3,8 @@
 - SedArch results and SedArchPostPro outputs: text ``.grid`` and binary
   ``.gridb``, read with the parser of the 3D viewer
   (model.grid_parser.read_records)
-- wells output: ``.xyz`` scattered data with ``# Field:`` header lines
+- wells output: ``.xyz`` table, a ``#`` header line naming the columns
+  (well x y step time z and the maps)
 
 A result is read into a :class:`Result`: the header keywords (TITLE,
 SED_DIAMETERS, CELLSIDE, ...), maps given before the first TIME (e.g. the
@@ -184,44 +185,36 @@ def keywords(path: Union[str, Path]) -> List[str]:
 
 @dataclass
 class WellData:
-    fields: List[str]
+    fields: List[str]        # column names: well x y step time z maps...
     wells: List[np.ndarray]  # one array (rows x fields) per well
+
+    @property
+    def maps(self) -> List[str]:
+        return self.fields[self.fields.index('z') + 1:] \
+            if 'z' in self.fields else self.fields
 
 
 def read_xyz(path: Union[str, Path]) -> WellData:
-    """Read the scattered-data output of wells; wells are split where x or y
-    change (or at blank lines)."""
+    """Read the well table of the wells tool: one well after the other, a
+    row per step."""
     fields: List[str] = []
     rows: List[List[float]] = []
-    breaks: List[int] = []
-    with open(path, 'r', encoding='latin-1') as f:
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
         for line in f:
             s = line.strip()
             if s.startswith('#'):
-                m = re.match(r'#\s*Field:\s*\d+\s+(\S+)', s)
-                if m:
-                    fields.append(m.group(1))
-                continue
-            if not s:
-                breaks.append(len(rows))
+                if not fields:
+                    fields = s[1:].split()
                 continue
             nums = _numbers(s)
             if nums:
                 rows.append(nums)
-    if not rows:
+    n = len(fields)
+    a = np.array([r for r in rows if len(r) == n]) if n else np.zeros((0, 0))
+    if not len(a):
         return WellData(fields, [])
-    n = max(len(r) for r in rows)
-    a = np.array([r for r in rows if len(r) == n])
-    if not fields or len(fields) != n:
-        fields = [f'col{i + 1}' for i in range(n)]
-    cut = set(b for b in breaks if 0 < b < len(a))
-    for i in range(1, len(a)):
-        if a[i, 0] != a[i - 1, 0] or a[i, 1] != a[i - 1, 1]:
-            cut.add(i)
-    edges = [0] + sorted(cut) + [len(a)]
-    wells = [a[edges[i]:edges[i + 1]] for i in range(len(edges) - 1)
-             if edges[i + 1] > edges[i]]
-    return WellData(fields, wells)
+    cuts = np.flatnonzero(np.diff(a[:, 0])) + 1
+    return WellData(fields, np.split(a, cuts))
 
 
 # ---------------------------------------------------------------- geometry

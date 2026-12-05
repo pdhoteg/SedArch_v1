@@ -411,8 +411,8 @@ class CropPage(ToolPage):
         self.inp = self.path_field("Input result", value=self.sample(f"{SAMPLE_IN}/dispersion.gridb"))
         self.out = self.path_field("Output", "save", value=self.sample_out("dispersion_crop.gridb"))
         f = self.options_box("Window (cell numbers from 0)")
-        f.addRow(label("Without a window the whole grid is kept; the output holds only the "
-                       "final state after tectonics.", "note", True))
+        f.addRow(label("Without a window the whole grid is kept. The surfaces are written as "
+                       "they lie at the end of the run (after tectonics).", "note", True))
         self.window = QCheckBox("Cut to a window")
         f.addRow(self.window)
         self.xmin, self.xmax = spin(0, 100000, 0), spin(0, 100000, 0)
@@ -958,7 +958,7 @@ class FitdepthPage(ParamPage):
         return self.sample_out("dispersion_fitdepth.gridb")
 
     def build_params(self):
-        box = QGroupBox("Present-day surfaces (.grid maps; give two of the three)")
+        box = QGroupBox("Present-day surfaces (.grid maps; give one or two of the three)")
         f = QFormLayout(box)
         self.surf: Dict[str, PathField] = {}
         for key, text in self.SURFACES:
@@ -993,8 +993,10 @@ class FitdepthPage(ParamPage):
 
     def params_text(self):
         given = [(k, f.text()) for k, f in self.surf.items() if f.text()]
-        if len(given) < 2:
-            raise ValueError("give two of the three present-day surfaces")
+        if not given:
+            raise ValueError("give one or two of the three present-day surfaces")
+        if len(given) == 3:
+            raise ValueError("give only two of the three present-day surfaces")
         for k, p in given:
             if not self.win.abs_path(p).exists():
                 raise ValueError(f"{k} '{p}' not found")
@@ -1368,7 +1370,8 @@ class MapView(QWidget):
             parts.append(f"{res.shape[1]} x {res.shape[0]} nodes")
         if "CELLSIDE" in h:
             parts.append(f"cell side {res.float_header('CELLSIDE'):g} m")
-        parts.append(f"{n} time steps")
+        if n > 1:
+            parts.append(f"{n} time steps")
         if res.num_sediments:
             parts.append(f"{res.num_sediments} sediment types")
         if "N_REALIZATIONS" in h:
@@ -1492,18 +1495,16 @@ class WellsView(QWidget):
         self.data = data
         self.prop.blockSignals(True)
         self.prop.clear()
-        self.prop.addItems(data.fields[3:] if len(data.fields) > 3 else data.fields)
+        self.prop.addItems(data.maps)
         self.prop.blockSignals(False)
-        rows = sum(len(w) for w in data.wells)
-        self.table.setColumnCount(len(data.fields) + 1)
-        self.table.setHorizontalHeaderLabels(["well"] + data.fields)
-        self.table.setRowCount(rows)
+        self.table.setColumnCount(len(data.fields))
+        self.table.setHorizontalHeaderLabels(data.fields)
+        self.table.setRowCount(sum(len(w) for w in data.wells))
         r = 0
-        for iw, w in enumerate(data.wells):
+        for w in data.wells:
             for row in w:
-                self.table.setItem(r, 0, QTableWidgetItem(str(iw + 1)))
                 for c, v in enumerate(row):
-                    self.table.setItem(r, c + 1, QTableWidgetItem(f"{v:.6g}"))
+                    self.table.setItem(r, c, QTableWidgetItem(f"{v:.6g}"))
                 r += 1
         self.draw()
 
@@ -1516,13 +1517,13 @@ class WellsView(QWidget):
         if name not in d.fields:
             return
         c = d.fields.index(name)
+        iz = d.fields.index("z")
         fig = self.plot.fig
         fig.clear()
         ax = fig.add_subplot()
-        for iw, w in enumerate(d.wells):
-            z = w[:, 2] if w.shape[1] > 2 else np.arange(len(w))
-            ax.plot(w[:, c], z, marker="o", ms=4,
-                    label=f"well {iw + 1} ({w[0, 0]:.0f}, {w[0, 1]:.0f})")
+        for w in d.wells:
+            ax.plot(w[:, c], w[:, iz], marker="o", ms=4,
+                    label=f"well {w[0, 0]:.0f} ({w[0, 1]:.0f}, {w[0, 2]:.0f})")
         ax.set_xlabel(name)
         ax.set_ylabel("z (m)")
         ax.grid(True)
@@ -2241,7 +2242,7 @@ class ToolsWorkspace(QWidget):
         exe = self._program()
         if exe and self.proc is None:
             self.run_outputs = []
-            self._start(exe, [self.page().name])
+            self._start(exe, [self.page().name, "--help"])
 
     def stop_tool(self):
         if self.proc is not None:

@@ -452,9 +452,11 @@ Choose all steps or the current one.
 
 ![Workflow](sedarchpostpro/docs_src/figures/workflow.png)
 
-`python -m sedarchpostpro` without a tool name lists the tools; a tool with
-the wrong number of arguments prints its help. Every model file may be
-`.grid` (text) or `.gridb` (binary).
+`python -m sedarchpostpro` without a tool name lists the tools;
+`python -m sedarchpostpro <tool> --help` describes a tool, its arguments and an
+example parameter file. Every model file may be `.grid` (text) or `.gridb`
+(binary). An error stops a tool with one line, `<tool> error: ...`, and exit
+code 1.
 
 | Command | Arguments |
 |---------|-----------|
@@ -582,14 +584,18 @@ SedArchPostPro_v1/
 ├── requirements.txt
 ├── Example_output/              example results (.grid and .gridb; relay ramp rift and thrust stack .gridb only)
 └── sedarchpostpro/
-    ├── __main__.py              command-line dispatcher of the tools
-    ├── fitdepth.py … mcstats.py one module per tool
-    ├── wheeler.py, sedfault.py  Wheeler diagram / systems tracts, fault throw
-    ├── structure.py             folds, thrusts and erosion along a row
-    ├── strat_analysis.py, strat_model.py   section, Wheeler, tract and fault measures
-    ├── gridio.py, result_model.py   grid/TOML reading and writing for the tools
-    ├── result_export.py         VTK (.vts/.pvd) and NetCDF export
+    ├── __main__.py              python -m sedarchpostpro <tool>
     ├── verify.py                regression test of the tools
+    ├── core/                    what every tool shares
+    │   ├── result.py            Result (steps, surfaces, maps) and Grid (node ↔ world)
+    │   ├── gridfile.py          reading and writing .grid / .gridb
+    │   ├── params.py            TOML parameter files with checks
+    │   └── surfaces.py          names of the surfaces (BATHYMETRY, SURFACE_<time>)
+    ├── tools/                   one module per tool, and the command line (cli.py)
+    │   ├── fitdepth.py … mcstats.py
+    │   ├── wheeler.py, sedfault.py, structure.py
+    │   └── strat_analysis.py, strata.py   section, Wheeler, tract and fault measures
+    ├── export/                  VTK (.vts/.pvd) and NetCDF writers
     ├── model/                   the model as the viewer holds it
     │   ├── data_model.py        GridModel, TimeStep, sediment colours
     │   ├── grid_parser.py       reader of .grid, .gridb, .toml and keyword files

@@ -21,7 +21,7 @@ import shutil
 import sys
 import tempfile
 
-from .__main__ import main as run_tool
+from .tools.cli import main as run_tool
 
 PKG = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(PKG)

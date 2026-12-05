@@ -8,7 +8,7 @@ exporters.py  –  Export a loaded model from SedArchPostPro.
                                   (.vts, one per written step, + sea-level
                                   planes), one .vts of the final state or a
                                   NetCDF (.nc) of all steps, written by
-                                  result_export as the modelexport tool does
+                                  the export package as the modelexport tool does
   QGIS         export_geotiff()   one GeoTIFF per property, one band per time
                                   step (band names "T = ... ka"); georeferenced
                                   with the grid origin, cell side and rotation,
@@ -457,50 +457,49 @@ def export_gpm(m: GridModel, path, progress: Callable | None = None) -> None:
         f.close()
 
 
-# ── ParaView and NetCDF (through result_export) ──────────────────────────────
+# ── ParaView and NetCDF (through the export package) ──────────────────────────────
 
-def to_result_steps(m: GridModel):
-    """The model as result_export.ResultSteps: surfaces and maps (x, y)."""
-    from ..result_export import ResultSteps
-    r = ResultSteps()
-    r.title = m.title
-    r.diameters = np.asarray(m.sed_diameters, F32)
-    r.cellside = float(m.cell_side)
-    r.xorigin, r.yorigin = float(m.grid_orig_x), float(m.grid_orig_y)
-    r.rotation = float(m.grid_rotation)
-    r.ny, r.nx = m.time_steps[0].top.shape
+def to_result(m: GridModel):
+    """The model as a core Result: surfaces and maps indexed [k, x, y]."""
+    from ..core.result import Grid, Result
+    ny, nx = m.time_steps[0].top.shape
+    n = len(m.time_steps)
     names = [f"SED{k + 1}" for k in range(m.n_seds)]
     for ts in m.time_steps:
         for p in ts.props:
             if p not in names and p != m.z_prop:
                 names.append(p)
-    r.names = names
+    maps = {p: np.full((n, nx, ny), np.nan) for p in names}
+    surface = np.empty((n, nx, ny))
     for t, ts in enumerate(m.time_steps):
-        r.time.append(ts.time)
-        r.sealevel.append(float(F32(ts.sea_level)) if m.has_sea else 0.0)
-        r.surface.append(np.ascontiguousarray(
-            _surface_values(m, t).T, dtype=F32))
-        maps = {}
+        surface[t] = np.asarray(_surface_values(m, t), float).T
         for k, g in enumerate(ts.seds):
-            maps[f"SED{k + 1}"] = np.asarray(g, F32).T
+            maps[f"SED{k + 1}"][t] = np.asarray(g, float).T
         for p in names[m.n_seds:]:
             g = prop_map(m, t, p)
-            if g is not None and np.shape(g) == (r.ny, r.nx):
-                maps[p] = np.asarray(g, F32).T
-        r.maps.append(maps)
-    return r
+            if g is not None and np.shape(g) == (ny, nx):
+                maps[p][t] = np.asarray(g, float).T
+    return Result(
+        grid=Grid(nx, ny, float(m.cell_side), float(m.grid_orig_x),
+                  float(m.grid_orig_y), float(m.grid_rotation)),
+        time=np.array([ts.time for ts in m.time_steps], float),
+        sealevel=np.array([ts.sea_level if m.has_sea else 0.0
+                           for ts in m.time_steps], float),
+        surface=surface, maps=maps, title=m.title,
+        diameters=np.asarray(m.sed_diameters, float))
 
 
 def export_paraview(m: GridModel, path, every: int = 1) -> list[Path]:
     """.pvd: time series (every n-th step and the last); .vts: final state;
     .nc: NetCDF of all steps. Returns the files written."""
-    from .. import result_export as rx
+    from ..core.result import ToolError
+    from ..export import export_result
     path = Path(path)
     if path.suffix.lower() not in (".pvd", ".vts", ".nc"):
         path = path.with_suffix(".pvd")
     try:
-        rx.export_result(to_result_steps(m), str(path), max(1, int(every)))
-    except rx.ExportError as e:
+        export_result(to_result(m), str(path), max(1, int(every)))
+    except ToolError as e:
         raise ExportError(str(e)) from None
     if path.suffix.lower() != ".pvd":
         return [path]

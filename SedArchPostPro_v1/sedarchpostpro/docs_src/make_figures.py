@@ -24,9 +24,10 @@ from matplotlib.patches import FancyBboxPatch, Polygon, Rectangle
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
 sys.path.insert(0, os.path.dirname(PKG))
-from sedarchpostpro.gridio import Reader, SURFACE_KEYWORD  # noqa: E402
-from sedarchpostpro.gridio import param_file_text, ROCKPROPS  # noqa: E402
-from sedarchpostpro.__main__ import main as run_tool  # noqa: E402
+import tomllib  # noqa: E402
+
+from sedarchpostpro.core.gridfile import read_result, records  # noqa: E402
+from sedarchpostpro.tools.cli import main as run_tool  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "figures")
 os.makedirs(OUT, exist_ok=True)
@@ -81,17 +82,41 @@ def save(fig, name):
 
 
 # ---------------------------------------------------------------- data
+_RESULTS = {}
+
+
+def result(path):
+    if path not in _RESULTS:
+        _RESULTS[path] = read_result(path)
+    return _RESULTS[path]
+
+
 def cube(path, key):
-    """All occurrences of a keyword as (n, ny, nx); key "S": the surfaces"""
-    ok, v = Reader(path).read_volume(SURFACE_KEYWORD if key == "S" else key)
-    if not ok:
+    """A map of every step as (n, ny, nx); key "S": the surfaces"""
+    r = result(path)
+    if key == "S":
+        a = r.surface
+    elif key == "SEALEVEL":
+        return r.sealevel.copy()
+    elif key in r.maps:
+        a = r.maps[key]
+    else:
         raise SystemExit("%s not found in %s" % (key, path))
-    return np.transpose(np.asarray(v, dtype=float), (2, 1, 0))
+    return np.transpose(a, (0, 2, 1))
+
+
+def map_records(path, key):
+    """A map of a map file (avgmaps output) as (1, ny, nx)"""
+    v = dict(records(path)).get(key)
+    if v is None:
+        raise SystemExit("%s not found in %s" % (key, path))
+    return np.asarray(v, float).T[None]
 
 
 def scalar(path, key):
-    ok, v = Reader(path).read_float(key)
-    return float(v) if ok else 0.0
+    g = result(path).grid
+    return float({"CELLSIDE": g.cellside, "XORIGIN": g.xorigin,
+                  "YORIGIN": g.yorigin, "ROTATION": g.rotation}[key])
 
 
 def tool_result(name, *args):
@@ -418,8 +443,9 @@ def fig_modelexport():
 
 def read_gslib(path):
     with open(path) as f:
-        toks = f.read().split()
-    return np.array([float(v) for v in toks[3:]])
+        lines = f.read().splitlines()
+    nvar = int(lines[1].split()[0])
+    return np.array([float(v) for v in " ".join(lines[2 + nvar:]).split()])
 
 
 def fig_regrid_result():
@@ -529,8 +555,8 @@ def fig_wells():
     cb.ax.tick_params(labelsize=7)
     cb.set_label("final surface (m)", fontsize=7.5)
     for n, w in enumerate(wells, 1):
-        ax.scatter(w[0, 0] / 1000, w[0, 1] / 1000, s=42, marker="v", color="#c0392b", edgecolor="white", lw=0.8, zorder=4)
-        ax.text(w[0, 0] / 1000 - 0.18, w[0, 1] / 1000 + 0.12, "Well %d" % n, fontsize=8, weight="demibold", ha="right")
+        ax.scatter(w[0, 1] / 1000, w[0, 2] / 1000, s=42, marker="v", color="#c0392b", edgecolor="white", lw=0.8, zorder=4)
+        ax.text(w[0, 1] / 1000 - 0.18, w[0, 2] / 1000 + 0.12, "Well %d" % n, fontsize=8, weight="demibold", ha="right")
     bx, by = world(np.array([0, NX - 1, NX - 1, 0, 0]), np.array([0, 0, NY - 1, NY - 1, 0]))
     ax.plot(bx / 1000, by / 1000, color=INK, lw=0.6)
     ax.scatter(X0 / 1000, Y0 / 1000, s=16, color=INK, zorder=4)
@@ -541,8 +567,8 @@ def fig_wells():
     ax.set_title("Map (ROTATION = %g)" % ROT, loc="left")
     for n, w in enumerate(wells):
         lx = fig.add_axes([0.62 + n * 0.21, 0.2, 0.11, 0.72])
-        z = w[:, 2]
-        fr = w[:, 3:7]
+        z = w[:, 5]                # columns: well x y step time z SED1 ...
+        fr = w[:, 6:10]
         surf = z.copy()
         for k in range(len(surf) - 2, -1, -1):
             surf[k] = min(surf[k], surf[k + 1])
@@ -614,15 +640,9 @@ def fig_fitdepth():
 
 
 def read_post_parms():
-    """Keywords POR1_0, ... of the rockprops parameter file"""
-    ok, text = param_file_text(POST_PARM, ROCKPROPS)
-    vals = {}
-    for line in text.splitlines():
-        if "=" in line:
-            k, v = line.split("=", 1)
-            if v.split():
-                vals[k.strip()] = float(v.split()[0])
-    return vals
+    """(porosity_0, porosity_1000) of each [[sediment]] of the rockprops parameters"""
+    with open(POST_PARM, "rb") as f:
+        return [(t["porosity_0"], t["porosity_1000"]) for t in tomllib.load(f)["sediment"]]
 
 
 def fig_rockprops():
@@ -648,10 +668,7 @@ def fig_rockprops():
     c = fig.add_axes([0.74, 0.27, 0.25, 0.63])
     p = read_post_parms()
     burial = np.linspace(0, 3000, 200)
-    for q in range(4):
-        p0, p1 = p.get("POR%d_0" % (q + 1)), p.get("POR%d_1000" % (q + 1))
-        if p0 is None or p1 is None:
-            continue
+    for q, (p0, p1) in enumerate(p[:4]):
         phi = p0 * (p1 / p0) ** (burial / 1000.0)
         c.plot(phi, burial, color=SED_COL[q] if q != 1 else "#c9a53c", lw=1.8, label=SED_NAME[q].split(" (")[0])
         c.scatter([p0, p1], [0, 1000], s=12, color=INK, zorder=3)
@@ -667,8 +684,8 @@ def fig_rockprops():
 def fig_avgmaps():
     m_, n_ = 2, 8
     vavg = tool_result("avgmaps", m_, n_)
-    th = cube(vavg, "THICKNESS")[0][ROW]
-    avg = [cube(vavg, "SED%d_AVG" % i)[0][ROW] for i in range(1, 5)]
+    th = map_records(vavg, "THICKNESS")[0][ROW]
+    avg = [map_records(vavg, "SED%d_AVG" % i)[0][ROW] for i in range(1, 5)]
     fig = plt.figure(figsize=(7.0, 3.9))
     a = fig.add_axes([0.08, 0.55, 0.86, 0.38])
     vals = np.zeros((N, NX))

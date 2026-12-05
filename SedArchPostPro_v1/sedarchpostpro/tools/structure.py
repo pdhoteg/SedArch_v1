@@ -1,30 +1,30 @@
-"""structure: folds, thrusts and erosion of a SedArch result along a
-west-east row: forelimb dip of every horizon, where the faults slipped in
-each step, exhumation and the sediment buried under thrust sheets."""
+"""Folds, thrusts and erosion along a west-east row: forelimb dip of every
+horizon, where the faults slipped in each step, exhumation and the
+sediment buried under thrust sheets. Writes out_horizons.csv (each
+horizon: largest dip, its place and width, relief, shift), out_row.csv
+(each node of the row: final elevation, EXHUMATION, FAULT_BURIED),
+out_throw.csv (each step: where the largest FAULT_THROW of the row is) and
+the figure out.png."""
 from __future__ import annotations
-
-import sys
 
 import numpy as np
 
-from .gridio import VERSION
 from .strat_analysis import num
-from .strat_model import load_maps, load_model
+from .strata import load_model
+from ..core.result import ToolError
+
+SUMMARY = 'Folds, thrusts and erosion along a west-east row'
 
 
-def _usage():
-    print('Folds, thrusts and erosion along a west-east row')
-    print('Usage: sedarchpostpro structure sedarch_out.grid out [options]')
-    print('  sedarch_out.grid is a SedArch output file')
-    print('  out is the output name: out.png (figure), out_horizons.csv')
-    print('    (each horizon: largest dip, its place and width, relief,')
-    print('    shift), out_row.csv (each node of the row: final elevation,')
-    print('    EXHUMATION, FAULT_BURIED) and out_throw.csv (each step: where')
-    print('    the largest FAULT_THROW of the row is)')
-    print('Options:')
-    print('  --row y        row (m from the grid origin; default the middle)')
-    print('  --x x0 x1      part of the row for the horizon dips (m)')
-    print('  --no-figure    tables only')
+def arguments(p):
+    p.add_argument('input', help='result file (.grid, .gridb)')
+    p.add_argument('out', help='output name (out.png, out_horizons.csv, '
+                   'out_row.csv, out_throw.csv)')
+    p.add_argument('--row', type=float, metavar='y',
+                   help='row, m from the grid origin (default the middle)')
+    p.add_argument('--x', type=float, nargs=2, metavar=('x0', 'x1'),
+                   help='part of the row for the horizon dips (m)')
+    p.add_argument('--no-figure', action='store_true', help='tables only')
 
 
 def dips(h, cellside):
@@ -143,41 +143,15 @@ def plot(m, iy, maps, out):
     plt.close(fig)
 
 
-def run(argv) -> int:
-    print(f'Program: SedArchPostPro structure, {VERSION} - NO WARRANTY')
-    pos, row, xr, figure = [], None, None, True
-    i = 1
-    try:
-        while i < len(argv):
-            a = argv[i]
-            if a == '--row':
-                row = float(argv[i + 1]); i += 2
-            elif a == '--x':
-                xr = (float(argv[i + 1]), float(argv[i + 2])); i += 3
-            elif a == '--no-figure':
-                figure = False; i += 1
-            else:
-                pos.append(a); i += 1
-    except (ValueError, IndexError) as e:
-        print(f'Invalid argument: {e}', file=sys.stderr)
-        return -1
-    if len(pos) != 2:
-        _usage()
-        return 0
-    in_path, out = pos
-    if out.lower().endswith('.png'):
-        out = out[:-4]
-    m = load_model(in_path)
-    if isinstance(m, str):
-        print(m, file=sys.stderr)
-        return -1
+def run(args):
+    out = args.out[:-4] if args.out.lower().endswith('.png') else args.out
+    m, r = load_model(args.input)
     if m.n < 2:
-        print('ERROR: the result has no time step', file=sys.stderr)
-        return -1
-    maps = {k: v for k, v in
-            load_maps(in_path, ['EXHUMATION', 'FAULT_BURIED']).items()
-            if v.shape == m.top.shape}
+        raise ToolError('the result has no time step')
+    maps = {k: np.nan_to_num(r.maps[k]) for k in ('EXHUMATION', 'FAULT_BURIED')
+            if k in r.maps}
     cs = m.cellside
+    row, xr = args.row, args.x
     iy = m.ny // 2 if row is None else int(round(row / cs))
     iy = min(max(iy, 0), m.ny - 1)
     i0, i1 = 0, m.nx
@@ -188,10 +162,8 @@ def run(argv) -> int:
     th = throw_table(m, iy) if m.throw is not None else None
     try:
         write_tables(m, iy, hz, th, maps, out)
-    except OSError:
-        print(f'Unable to open output file {out}_horizons.csv',
-              file=sys.stderr)
-        return -1
+    except OSError as e:
+        raise ToolError(f"cannot write '{out}_horizons.csv': {e.strerror}")
     print(f'Wrote {out}_horizons.csv, {out}_row.csv and {out}_throw.csv')
     print(f'Row y = {iy * cs:g} m, dips from x = {i0 * cs:g} to '
           f'{(i1 - 1) * cs:g} m')
@@ -226,11 +198,9 @@ def run(argv) -> int:
               f'km3, up to {b.max():.1f} m')
         for x0, x1 in strips(b[:, iy], cs):
             print(f'  x = {x0:g}-{x1:g} m along the row')
-    if figure:
+    if not args.no_figure:
         try:
             plot(m, iy, maps, out)
             print(f'Wrote {out}.png')
         except ImportError:
-            print('WARNING: matplotlib not found: no figure', file=sys.stderr)
-    print('Done')
-    return 0
+            print('No figure: matplotlib is not installed')
