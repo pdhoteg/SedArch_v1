@@ -199,10 +199,66 @@ class CompactionSettings:
     decay: np.ndarray = field(default_factory=lambda: np.zeros(0, REAL))
 
 
+def _empty_vec():
+    return np.zeros(0, REAL)
+
+
 @dataclass
-class FactorGroup:
-    """A group of a process that is read but not run yet"""
-    factor: REAL = REAL(0)
+class SlopeFailureSettings:
+    critical_angle: np.ndarray = field(default_factory=_empty_vec)  # degrees
+    runout_angle: REAL = REAL(2)  # debris flows stop below (degrees)
+    fine_diameter: REAL = REAL(0)  # finer grains run on (mm); 0: no
+    turbidite_angle: REAL = REAL(0.5)  # the fines stop below (degrees)
+    bedrock: bool = False  # the basement may fail too
+    submarine_only: bool = False  # only nodes under the sea
+
+
+@dataclass
+class KarstSettings:
+    rate: REAL = REAL(0)  # soluble sediment dissolved (m/ka exposed); 0: off
+    soluble: np.ndarray = field(default_factory=_empty_vec)  # 1 = SED1, ...
+    cover: REAL = REAL(1)  # insoluble thickness (m) that stops dissolution
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+
+
+@dataclass
+class TideSettings:
+    range: REAL = REAL(0)  # tidal range (m); 0: off
+    factor: REAL = REAL(0)  # erosion rate scale (m/ka)
+    critical_velocity: np.ndarray = field(default_factory=_empty_vec)  # m/s
+    period: REAL = REAL(12.42)  # h
+    open_depth: REAL = REAL(10)  # open sea below this depth (m)
+    excursion: REAL = REAL(2000)  # tidal excursion (m)
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+
+
+@dataclass
+class PelagicSettings:
+    rate: REAL = REAL(0)  # pelagic rain (m/ka)
+    composition: np.ndarray = field(default_factory=_empty_vec)
+    hemipelagic: REAL = REAL(0)  # extra rain at the shore (m/ka)
+    hemipelagic_composition: np.ndarray = field(default_factory=_empty_vec)
+    shore_length: REAL = REAL(20000)  # decay length (m)
+    min_depth: REAL = REAL(0)  # no rain in shallower water (m)
+    full_depth: REAL = REAL(100)  # full rain below (m)
+    carbonate: np.ndarray = field(default_factory=_empty_vec)  # 1 = SED1
+    lysocline: REAL = REAL(0)  # dissolution starts below (m; 0: ccd)
+    ccd: REAL = REAL(0)  # no carbonate below (m); 0: no dissolution
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+
+
+@dataclass
+class OrganicSettings:
+    productivity: REAL = REAL(0)  # primary production (gC/m2/a)
+    productivity_map: np.ndarray | None = None  # factor of it
+    burial_max: REAL = REAL(0.6)  # oxic burial at fast deposition
+    burial_rate: REAL = REAL(30)  # S (cm/ka) of half burial_max
+    anoxic_efficiency: REAL = REAL(0.3)  # anoxic burial
+    omz_top: REAL = REAL(0)  # oxygen minimum zone (m); 0: none
+    omz_bottom: REAL = REAL(0)
+    stagnant_depth: REAL = REAL(0)  # m; 0: no stagnation
+    dry_density: REAL = REAL(1600)  # of the deposit (kg/m3)
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
 
 
 @dataclass
@@ -234,13 +290,18 @@ class RunConfig:
     sheet_flow: list[SheetFlowGroup] = field(default_factory=list)
     sheet_flow_sed_factor: REAL = REAL(0)
     sheet_flow_plume_length: REAL = REAL(2000)
-    tides: list[FactorGroup] = field(default_factory=list)
+    tide: TideSettings = field(default_factory=TideSettings)
     structure: StructureSettings = field(default_factory=StructureSettings)
     flexure: FlexureSettings = field(default_factory=FlexureSettings)
     thermal: ThermalSettings = field(default_factory=ThermalSettings)
     stream_power: StreamPowerSettings = field(
         default_factory=StreamPowerSettings)
     hillslope: HillslopeSettings = field(default_factory=HillslopeSettings)
+    slope_failure: SlopeFailureSettings = field(
+        default_factory=SlopeFailureSettings)
+    karst: KarstSettings = field(default_factory=KarstSettings)
+    pelagic: PelagicSettings = field(default_factory=PelagicSettings)
+    organic: OrganicSettings = field(default_factory=OrganicSettings)
     map_erosion: bool = False  # [maps] erosion: EROSION, EXHUMATION
     thrust_seq: ThrustSequenceSettings = field(
         default_factory=ThrustSequenceSettings)
@@ -582,8 +643,6 @@ _GROUPS = [
       'time_curve']),
     ('sheet_flow', 'sheet_flow', SheetFlowGroup,
      ['factor', 'sed_factor', 'plume_length', 'time_curve', 'map']),
-    # Read, but the process is not implemented yet
-    ('tide', 'tides', FactorGroup, ['factor', 'time_curve']),
 ]
 
 
@@ -621,28 +680,15 @@ def _read_groups(r: _Reader, root: Value, cfg: RunConfig):
                 if t.find('map') is None:
                     r.fail(t, '[sheet_flow] needs map (the sources)')
             g = cls()
-            if cls is FactorGroup:
-                g.factor = r.number(t.find('factor'), 'factor')
-                for k in keys[1:]:  # checked, not used
-                    v = t.find(k)
-                    if v is None:
-                        continue
-                    if k == 'sed_factor':
-                        r.number(v, k)
-                    elif k == 'map':
-                        r.map(v, k)
-                    else:
-                        r.curve(v, k)
-            else:
-                ordered = Value(TABLE)
-                ordered.fields = [(k, t.find(k)) for k in keys
-                                  if t.find(k) is not None and
-                                  (gname != 'sheet_flow' or
-                                   k in ('factor', 'map', 'time_curve'))]
-                _group_keys(r, gname, ordered, g)
-                if gname == 'wave' and t.find('sed_factor') is not None:
-                    cfg.wave_sed_factor = r.number(t.find('sed_factor'),
-                                                   'sed_factor')
+            ordered = Value(TABLE)
+            ordered.fields = [(k, t.find(k)) for k in keys
+                              if t.find(k) is not None and
+                              (gname != 'sheet_flow' or
+                               k in ('factor', 'map', 'time_curve'))]
+            _group_keys(r, gname, ordered, g)
+            if gname == 'wave' and t.find('sed_factor') is not None:
+                cfg.wave_sed_factor = r.number(t.find('sed_factor'),
+                                               'sed_factor')
             groups.append(g)
 
 
@@ -720,8 +766,9 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
     known = {'title', 'output', 'postprocess', 'export', 'export_every',
              'continue_from', 'grid', 'bathymetry', 'sediments', 'time',
              'initial_tectonics', 'structure', 'flexure', 'thermal',
-             'stream_power', 'hillslope', 'maps', 'thrust_sequence',
-             'wave_currents', 'compaction'}
+             'stream_power', 'hillslope', 'slope_failure', 'karst',
+             'pelagic', 'organic', 'maps', 'thrust_sequence',
+             'wave_currents', 'compaction', 'tide'}
     known.update(g[0] for g in _GROUPS)
     r.check_keys(root, '', known)
 
@@ -937,6 +984,12 @@ def _read_structure(r: _Reader, root: Value, cfg: RunConfig):
             h.critical_slope = r.number(t.find('critical_slope'),
                                         'critical_slope')
 
+    _read_slope_failure(r, root, cfg)
+    _read_karst(r, root, cfg)
+    _read_tide(r, root, cfg)
+    _read_pelagic(r, root, cfg)
+    _read_organic(r, root, cfg)
+
     v = root.find('maps')
     if v is not None:
         t = r.single(v, 'maps', {'erosion'})
@@ -988,3 +1041,132 @@ def _read_structure(r: _Reader, root: Value, cfg: RunConfig):
             th.tau = r.number(t.find('time_constant'), 'time_constant')
         if t.find('e0') is not None:
             th.e0 = r.number(t.find('e0'), 'e0')
+
+
+def _numbers(r: _Reader, t, obj, keys):
+    for k in keys:
+        x = t.find(k)
+        if x is not None:
+            setattr(obj, k, r.number(x, k))
+
+
+def _read_slope_failure(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('slope_failure')
+    if v is None:
+        return
+    t = r.single(v, 'slope_failure', {'critical_angle', 'runout_angle',
+                                      'fine_diameter', 'turbidite_angle',
+                                      'bedrock', 'submarine_only'})
+    f = cfg.slope_failure
+    x = t.find('critical_angle')
+    if x is None:
+        r.fail(t, '[slope_failure] needs critical_angle (degrees, one '
+               'value per sediment)')
+    f.critical_angle = r.vector(x, 'critical_angle')
+    _numbers(r, t, f, ('runout_angle', 'fine_diameter', 'turbidite_angle'))
+    for k in ('bedrock', 'submarine_only'):
+        x = t.find(k)
+        if x is not None:
+            setattr(f, k, r.flag(x, k))
+
+
+def _read_karst(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('karst')
+    if v is None:
+        return
+    t = r.single(v, 'karst', {'rate', 'soluble', 'cover', 'time_curve'})
+    k = cfg.karst
+    x = t.find('rate')
+    if x is None:
+        r.fail(t, '[karst] needs rate (m of soluble sediment dissolved per '
+               'ka above the sea)')
+    k.rate = r.number(x, 'rate')
+    x = t.find('soluble')
+    if x is None:
+        r.fail(t, '[karst] needs soluble (the sediments that dissolve, 1 = '
+               'SED1, ...)')
+    k.soluble = r.vector(x, 'soluble')
+    _numbers(r, t, k, ('cover',))
+    if t.find('time_curve') is not None:
+        k.time_curve = r.curve(t.find('time_curve'), 'time_curve')
+
+
+def _read_tide(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('tide')
+    if v is None:
+        return
+    t = r.single(v, 'tide', {'range', 'factor', 'critical_velocity',
+                             'period', 'open_depth', 'excursion',
+                             'time_curve'})
+    d = cfg.tide
+    x = t.find('range')
+    if x is None:
+        r.fail(t, '[tide] needs range (tidal range, m)')
+    d.range = r.number(x, 'range')
+    x = t.find('factor')
+    if x is None:
+        r.fail(t, '[tide] needs factor (erosion rate, m/ka)')
+    d.factor = r.number(x, 'factor')
+    x = t.find('critical_velocity')
+    if x is None:
+        r.fail(t, '[tide] needs critical_velocity (m/s, one value per '
+               'sediment)')
+    d.critical_velocity = r.vector(x, 'critical_velocity')
+    _numbers(r, t, d, ('period', 'open_depth', 'excursion'))
+    if t.find('time_curve') is not None:
+        d.time_curve = r.curve(t.find('time_curve'), 'time_curve')
+
+
+def _read_pelagic(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('pelagic')
+    if v is None:
+        return
+    t = r.single(v, 'pelagic', {'rate', 'composition', 'hemipelagic',
+                                'hemipelagic_composition', 'shore_length',
+                                'min_depth', 'full_depth', 'carbonate',
+                                'lysocline', 'ccd', 'time_curve'})
+    p = cfg.pelagic
+    _numbers(r, t, p, ('rate', 'hemipelagic'))
+    if t.find('rate') is None and t.find('hemipelagic') is None:
+        r.fail(t, '[pelagic] needs rate (pelagic rain, m/ka) or hemipelagic '
+               '(rain at the shore, m/ka)')
+    x = t.find('composition')
+    if x is None:
+        r.fail(t, '[pelagic] needs composition (parts of each sediment in '
+               'the rain)')
+    p.composition = r.vector(x, 'composition')
+    x = t.find('hemipelagic_composition')
+    if x is not None:
+        p.hemipelagic_composition = r.vector(x, 'hemipelagic_composition')
+    _numbers(r, t, p, ('shore_length', 'min_depth', 'full_depth'))
+    x = t.find('carbonate')
+    if x is not None:
+        p.carbonate = r.vector(x, 'carbonate')
+    _numbers(r, t, p, ('lysocline', 'ccd'))
+    if t.find('time_curve') is not None:
+        p.time_curve = r.curve(t.find('time_curve'), 'time_curve')
+
+
+def _read_organic(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('organic')
+    if v is None:
+        return
+    t = r.single(v, 'organic', {'productivity', 'productivity_map',
+                                'burial_max', 'burial_rate',
+                                'anoxic_efficiency', 'omz_top', 'omz_bottom',
+                                'stagnant_depth', 'dry_density',
+                                'time_curve'})
+    o = cfg.organic
+    x = t.find('productivity')
+    if x is None:
+        r.fail(t, '[organic] needs productivity (primary production, '
+               'gC/m2/a)')
+    o.productivity = r.number(x, 'productivity')
+    x = t.find('productivity_map')
+    if x is not None:
+        o.productivity_map = r.map(x, 'productivity_map')
+    _numbers(r, t, o, ('burial_max', 'burial_rate', 'anoxic_efficiency',
+                       'omz_top', 'omz_bottom', 'stagnant_depth',
+                       'dry_density'))
+    if t.find('time_curve') is not None:
+        o.time_curve = r.curve(t.find('time_curve'), 'time_curve')

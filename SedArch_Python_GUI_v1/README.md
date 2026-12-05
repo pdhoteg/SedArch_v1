@@ -32,7 +32,7 @@ to build, run, visualise and compare simulations.
 
 | Category | Details |
 |---|---|
-| **Processes** | Dispersion · Channels (rework, sub-basins) · Growth (water clarity) · Waves · Wave currents · Sheet flow · Stream power (orographic rain) · Hillslope diffusion · Sea level · Tectonics · Faults (linkage, lateral motion, fold profiles, folding of buried layers, thrust stacking, thrust sequences) · Flexure · Thermal subsidence · Compaction |
+| **Processes** | Dispersion · Channels (rework, sub-basins) · Growth (water clarity) · Waves · Wave currents · Sheet flow · Tides · Stream power (orographic rain) · Hillslope diffusion · Pelagic rain · Slope failure · Karst · Organic matter (TOC) · Sea level · Tectonics · Faults (linkage, lateral motion, fold profiles, folding of buried layers, thrust stacking, thrust sequences) · Flexure · Thermal subsidence · Compaction |
 | **Input** | TOML run files; maps as `.grid`; bathymetry import from X Y Z points or IRAP grids |
 | **Output** | `.grid` (text) or `.gridb` (binary) results, with optional erosion and exhumation maps; PNG export at 200 dpi |
 | **GUI** | PySide6 (Qt 6): TOML editor with curve editors, runner with live preview, batch runs, result check against the expected result, viewer, run comparison |
@@ -101,9 +101,10 @@ SedArch_Python_GUI_v1/
 │   ├── io/                 # TOML reader, .grid / .gridb reading and writing
 │   ├── core/               # sediment columns, grid operations, geometry
 │   └── processes/          # waves, wave currents, dispersion, channels,
-│                           # sheet flow, stream power, hillslope, basins, growth,
-│                           # tectonics, faults, isostasy, compaction
-├── examples/               # 39 depositional-system examples
+│                           # sheet flow, tides, stream power, hillslope, basins,
+│                           # growth, pelagic rain, slope failure, karst, organic
+│                           # matter, tectonics, faults, isostasy, compaction
+├── examples/               # 44 depositional-system examples
 │   ├── <NN_name>/          # run.toml, maps/, curves/, NOTE.md, output/
 │   ├── make_examples.py    # builds the example inputs
 │   ├── run_examples.py     # runs them, several at a time
@@ -300,16 +301,16 @@ See [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) for the complete reference.
 
 ## Examples
 
-[`examples/`](examples/README.md) holds 39 runs (160 × 100 nodes of 100 m, most of them
+[`examples/`](examples/README.md) holds 44 runs (160 × 100 nodes of 100 m, most of them
 50 steps of 2 ka), one per classic depositional setting, each with its nearest real-world
 analog and what to check:
 
 | Group | Examples |
 |---|---|
 | Alluvial and fluvial | coalescing alluvial fans · braided gravel plain · meandering river |
-| Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · strandplain · longshore spit · sheetflood fan delta · compacting mud delta |
-| Carbonates | ooid ramp · rimmed shelf · atoll · mixed reef–river shelf · pinnacle reefs · fringing reef cut by fan deltas |
-| Deep water | basin-floor turbidite fan · gullied slope |
+| Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · macrotidal estuary · strandplain · longshore spit · sheetflood fan delta · compacting mud delta |
+| Carbonates | ooid ramp · rimmed shelf · atoll · mixed reef–river shelf · pinnacle reefs · fringing reef cut by fan deltas · karstified platform |
+| Deep water | basin-floor turbidite fan · gullied slope · fan-delta collapse · pelagic drape and CCD · silled-basin source rock |
 | Tectonic basins | half-graben lake · thrust-front foreland wedge · pull-apart trough · relay ramp · flexural sag · offset fans on a strike-slip fault · listric rollover · blind thrust fold · footwall uplift · piggy-back basin · detachment fold · thrust range and foreland · flexural foredeep · orographic range rain · critical-taper wedge · trishear folded layers · thrust stack |
 | Sea level | forced regression · transgression · highstand–lowstand cycles · incised valley fill |
 

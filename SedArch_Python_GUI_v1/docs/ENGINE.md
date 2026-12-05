@@ -45,7 +45,7 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | **model/** | |
 | `model/simulation.py` | `Simulation`: settings, initial state, step loop, output of the steps, postprocess |
 | `model/state.py` | `ModelState` (surface, columns, tectonics, process maps); initial state of a new or continued run (carried maps, horizon shifts and offsets); output header |
-| `model/processes.py` | the transport processes in their order (`ChannelRefill`, `Waves`, `WaveCurrents`, `Dispersion`, `ChannelFlow`, `SheetFlow`, `Hillslope`, `StreamPower`, `Growth`), `make_transport` |
+| `model/processes.py` | the transport processes in their order (`ChannelRefill`, `Waves`, `WaveCurrents`, `Dispersion`, `ChannelFlow`, `SheetFlow`, `Tides`, `Hillslope`, `StreamPower`, `Growth`, `Pelagic`, `SlopeFailure`, `Karst`, `Organic`), `make_transport` |
 | `model/structure.py` | `Structure`: tectonics, faults (lateral motion, folding of buried layers, thrust stacking and `FAULT_BURIED`), thermal subsidence, flexure; `[structure]` order and sub-steps |
 | `model/horizons.py` | `Horizons`: written surfaces lowered by compaction, folded with the buried layers and moved with the columns; `HORIZON_SHIFT`, `HORIZON_DX`, `HORIZON_DY` |
 | **io/** | |
@@ -75,7 +75,12 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `processes/growth.py` | in-situ growth (carbonates, aggradation), water clarity (turbidity) |
 | `processes/wave_currents.py` | wave-induced (longshore) currents |
 | `processes/sheet_flow.py` | sheet flow and stream-power erosion (overland flow routing, orographic rain) |
+| `processes/tides.py` | tides: currents from the tidal prism (priority flood), erosion, settling of the load |
 | `processes/hillslope.py` | hillslope diffusion of the land (linear or non-linear creep) |
+| `processes/pelagic.py` | pelagic and hemipelagic rain, carbonate dissolution below the lysocline and CCD |
+| `processes/slope_failure.py` | slope failure: slumps, debris flows and turbidity currents |
+| `processes/karst.py` | subaerial exposure and karst dissolution |
+| `processes/organic.py` | organic matter: bottom-water oxygen and the TOC of the deposit |
 | `processes/compaction.py` | mechanical compaction of the columns and horizons |
 | `processes/tectonics.py` | vertical tectonics |
 | `processes/faults.py` | kinematic faults: profiles, linkage, tip propagation, lateral motion, thrust sequences, stacking, displacement at depth |
@@ -104,9 +109,15 @@ when it has groups). Each step:
    5. channel flow (and sub-basin filling where a path ends in a basin),
       rework;
    6. sheet flow (`SFLOW_DISCHARGE_MAP`, `SFLOW_DEPTH_MAP`);
-   7. hillslope diffusion;
-   8. stream power (with orographic rain);
-   9. growth (`TURBIDITY_MAP` with a clarity curve);
+   7. tides (`TIDE_VELOCITY_MAP`);
+   8. hillslope diffusion;
+   9. stream power (with orographic rain);
+   10. growth (`TURBIDITY_MAP` with a clarity curve);
+   11. pelagic rain (`PELAGIC_MAP`);
+   12. slope failure (`SLOPE_FAILURE_MAP`);
+   13. karst (`EXPOSURE_MAP`, `KARST_MAP`);
+   14. organic matter (`TOC_MAP`, `OXYGEN_MAP`; the TOC of what the step
+       laid down);
 3. with `[structure]` order `"start"` or several sub-steps, the structure
    moves before (start) or after (end) the transport of each sub-step, and
    the surface is raised at once; faults with lateral motion move the

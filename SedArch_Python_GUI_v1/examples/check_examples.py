@@ -28,7 +28,8 @@ SECTIONS = {'01_scree_apron': (5.2, 3.5), '15_halfgraben_lake': (5.0, 8.0),
             '13_basin_floor_lobes': (5.0, 10.0),
             '14_gullied_slope': (4.5, 6.0),
             '28_offset_fan_belt': (5.0, 5.5),
-            '33_detachment_fold_growth': (5.0, 9.0)}
+            '33_detachment_fold_growth': (5.0, 9.0),
+            '43_pelagic_drape_ccd': (5.0, 7.0)}
 
 
 def main(argv):

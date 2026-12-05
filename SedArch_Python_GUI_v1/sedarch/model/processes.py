@@ -6,8 +6,14 @@
   4. dispersion: slope-driven dispersion of sediment
   5. channel flow: flow, erosion and deposition, then rework
   6. sheet flow
-  7. stream power
-  8. growth: in-situ sediment growth
+  7. tides
+  8. hillslope diffusion
+  9. stream power
+ 10. growth: in-situ sediment growth
+ 11. pelagic rain
+ 12. slope failure
+ 13. karst
+ 14. organic matter (TOC of the deposit of the step)
 Each process holds its settings and what it keeps from one step to the
 next; the numerical work is in sedarch.processes.
 """
@@ -30,7 +36,13 @@ from ..processes.dispersion import disperse_by_waves, disperse_sediment
 from ..processes.growth import (clastic_thickness, grow_sediment,
                                 growth_uses_clarity, turbidity_map)
 from ..processes.hillslope import diffuse_hillslopes, hillslope_on
+from ..processes.karst import dissolve_exposed, karst_on
+from ..processes.organic import bottom_oxygen, buried_carbon, organic_on
+from ..processes.pelagic import pelagic_on, rain_pelagic
 from ..processes.sheet_flow import erode_by_stream_power, move_by_sheet_flow
+from ..processes.slope_failure import (SlopeFailureTotals, fail_slopes,
+                                       slope_failure_on)
+from ..processes.tides import TideTotals, move_by_tides, tides_on
 from ..processes.wave_currents import (move_by_wave_currents,
                                        wave_current_drive, wave_current_map)
 from ..processes.waves import simulate_waves
@@ -380,6 +392,321 @@ class Hillslope(Process):
                  f'{self.to_sea * 1e-9:g} km3 of it into the sea')
 
 
+# Tides
+
+class Tides(Process):
+    name = 'tides'
+
+    def __init__(self, cfg, log=sys.stderr):
+        super().__init__(cfg, log)
+        self.totals = TideTotals()
+
+    def describe(self):
+        d = self.cfg.tide
+        g = format_g
+        text = (f'  tides: range {g(d.range)} m, period {g(d.period)} h, '
+                f'erosion factor {g(d.factor)} m/ka, critical velocity ' +
+                ' '.join(g(u) for u in d.critical_velocity) +
+                f' m/s, open sea below {g(d.open_depth)} m, excursion '
+                f'{g(d.excursion)} m')
+        if len(d.time_curve):
+            text += ', range times the time curve'
+        self.say(text)
+
+    def run(self, t, s) -> bool:
+        sea = mean_sea_level(self.cfg.time.sealevel_curve, t.begin, t.end)
+        first = not s.tide_velocity.size
+        s.tide_velocity = move_by_tides(s.top, s.columns, s.cellside,
+                                        t.begin, t.end, sea, s.diameters,
+                                        self.cfg.tide, self.totals)
+        if first:  # first step: written as initial state too
+            gw.write_grid(s.output, 'TIDE_VELOCITY_MAP', s.tide_velocity)
+        bad = _first_nonfinite(s.top)
+        if bad:
+            return self.not_number(t, 'surface', *bad)
+        return True
+
+    def report_totals(self):
+        self.say(f'  tides took up {self.totals.eroded * 1e-9:g} km3 and '
+                 'laid it down where the water is quiet')
+
+
+def _check_tides(d, nsed):
+    ok = d.critical_velocity.size == nsed and d.factor >= 0 and \
+        d.period > 0 and d.open_depth >= 0 and d.excursion > 0 and \
+        all(u > 0 for u in d.critical_velocity)
+    if not ok:
+        raise InputError(f'[tide]: critical_velocity needs one value above 0 '
+                         f'per sediment ({nsed}); factor and open_depth must '
+                         'be 0 or more, period and excursion above 0')
+
+
+# Pelagic rain
+
+class Pelagic(Process):
+    name = 'pelagic'
+
+    def __init__(self, cfg, log=sys.stderr):
+        super().__init__(cfg, log)
+        self.step = -1
+        self.rained = 0.0
+
+    def describe(self):
+        p = self.cfg.pelagic
+        g = format_g
+        text = (f'  pelagic rain: {g(p.rate)} m/ka, hemipelagic '
+                f'{g(p.hemipelagic)} m/ka at the shore over '
+                f'{g(p.shore_length)} m; from {g(p.min_depth)} m, full below '
+                f'{g(p.full_depth)} m')
+        if p.ccd > 0:
+            lyso = p.lysocline if p.lysocline > 0 else p.ccd
+            text += (f'; carbonate dissolved below {g(lyso)} m, none below '
+                     f'{g(p.ccd)} m')
+        if len(p.time_curve):
+            text += ', rates times the time curve'
+        self.say(text)
+
+    def run(self, t, s) -> bool:
+        if not s.pelagic.size:  # first step: initial state
+            s.pelagic = np.zeros(s.top.shape, REAL)
+            gw.write_grid(s.output, 'PELAGIC_MAP', s.pelagic)
+        if t.step != self.step:  # the map holds the whole step
+            s.pelagic = np.zeros(s.top.shape, REAL)
+            self.step = t.step
+        sea = mean_sea_level(self.cfg.time.sealevel_curve, t.begin, t.end)
+        self.rained += rain_pelagic(
+            s.top, s.columns, s.cellside, REAL(REAL(0.5) * (t.begin + t.end)),
+            REAL(t.end - t.begin), sea, self.cfg.pelagic, s.pelagic)
+        bad = _first_nonfinite(s.pelagic)
+        if bad:
+            return self.not_number(t, 'rain', *bad)
+        return True
+
+    def report_totals(self):
+        self.say(f'  pelagic rain laid down {self.rained * 1e-9:g} km3')
+
+
+def _check_pelagic(p, nsed):
+    ok = p.rate >= 0 and p.hemipelagic >= 0 and p.shore_length > 0 and \
+        p.min_depth >= 0 and p.full_depth >= p.min_depth and p.ccd >= 0 and \
+        p.lysocline >= 0 and p.composition.size == nsed and \
+        (not p.hemipelagic_composition.size or
+         p.hemipelagic_composition.size == nsed)
+    for x in p.carbonate:
+        ok = ok and x == REAL(int(x)) and 1 <= x <= nsed
+    if not ok:
+        raise InputError('[pelagic]: composition (and hemipelagic_composition) '
+                         f'need one value per sediment ({nsed}), carbonate '
+                         f'sediment numbers 1 to {nsed}; rate, hemipelagic, '
+                         'min_depth, lysocline and ccd must be 0 or more, '
+                         'shore_length above 0, full_depth at least '
+                         'min_depth')
+
+
+# Organic matter
+
+class Organic(Process):
+    name = 'organic'
+
+    def __init__(self, cfg, log=sys.stderr):
+        super().__init__(cfg, log)
+        self.step = -1
+        self.before = None  # surface at the start of the (sub-)step
+        self.carbon = None  # carbon buried in the step (g/m2)
+        self.deposit = None  # deposit of the step (m)
+        self.buried = 0.0  # organic carbon buried (g)
+
+    def describe(self):
+        o = self.cfg.organic
+        g = format_g
+        text = (f'  organic matter: productivity {g(o.productivity)} gC/m2/a' +
+                ('' if o.productivity_map is None else ' times the map') +
+                ('' if not len(o.time_curve) else ' times the time curve') +
+                f'; oxic burial {g(o.burial_max)} S2/(S2 + '
+                f'{g(o.burial_rate)}2) (S cm/ka), anoxic at least '
+                f'{g(o.anoxic_efficiency)}')
+        if o.omz_bottom > o.omz_top:
+            text += (f'; oxygen minimum zone {g(o.omz_top)}-'
+                     f'{g(o.omz_bottom)} m')
+        if o.stagnant_depth > 0:
+            text += (f'; anoxic below {g(o.stagnant_depth)} m of trapped '
+                     'water')
+        text += f'; dry density {g(o.dry_density)} kg/m3'
+        self.say(text)
+
+    def prepare(self, t, s):
+        self.before = s.top.copy()  # the deposit is measured from here
+
+    def run(self, t, s) -> bool:
+        o = self.cfg.organic
+        if not s.toc.size:  # first step: initial state
+            s.toc = np.zeros(s.top.shape, REAL)
+            s.oxygen = np.ones(s.top.shape, REAL)
+            gw.write_grid(s.output, 'TOC_MAP', s.toc)
+            gw.write_grid(s.output, 'OXYGEN_MAP', s.oxygen)
+        if t.step != self.step:  # the maps hold the whole step
+            self.carbon = np.zeros(s.top.shape, REAL)
+            self.deposit = np.zeros(s.top.shape, REAL)
+            self.step = t.step
+        sea = mean_sea_level(self.cfg.time.sealevel_curve, t.begin, t.end)
+        s.oxygen = bottom_oxygen(s.top, sea, o)
+        dz = (s.top - self.before).astype(REAL)
+        dz[~(dz > 0)] = REAL(0.0)
+        before = float(self.carbon.astype(np.float64).sum())
+        buried_carbon(s.top, dz, s.oxygen, REAL(REAL(0.5) *
+                                                (t.begin + t.end)),
+                      REAL(t.end - t.begin), sea, o, self.carbon)
+        cs = float(REAL(s.cellside))
+        self.buried += (float(self.carbon.astype(np.float64).sum()) -
+                        before) * cs * cs
+        self.deposit += dz
+        dry = float(REAL(o.dry_density)) * 1000.0  # g/m3
+        c = self.carbon.astype(np.float64)
+        m = dry * self.deposit.astype(np.float64)
+        toc = np.zeros(s.top.shape, REAL)
+        pos = m > 0
+        toc[pos] = (100.0 * c[pos] / (m[pos] + c[pos])).astype(REAL)
+        s.toc = toc
+        bad = _first_nonfinite(s.toc)
+        if bad:
+            return self.not_number(t, 'organic carbon', *bad)
+        return True
+
+    def report_totals(self):
+        self.say(f'  organic carbon buried {self.buried * 1e-12:g} Mt')
+
+
+def _check_organic(o):
+    ok = o.productivity >= 0 and o.burial_max >= 0 and o.burial_max <= 1 \
+        and o.burial_rate > 0 and o.anoxic_efficiency >= 0 and \
+        o.anoxic_efficiency <= 1 and o.omz_top >= 0 and o.omz_bottom >= 0 \
+        and o.stagnant_depth >= 0 and o.dry_density > 0
+    if not ok:
+        raise InputError('[organic]: productivity, omz_top, omz_bottom and '
+                         'stagnant_depth must be 0 or more, burial_max and '
+                         'anoxic_efficiency 0 to 1, burial_rate and '
+                         'dry_density above 0')
+
+
+# Karst
+
+class Karst(Process):
+    name = 'karst'
+
+    def __init__(self, cfg, log=sys.stderr):
+        super().__init__(cfg, log)
+        self.step = -1
+        self.dissolved = 0.0
+
+    def describe(self):
+        k = self.cfg.karst
+        g = format_g
+        text = ('  karst: soluble sediment ' +
+                ' '.join(str(int(x)) for x in k.soluble) +
+                f' dissolved at {g(k.rate)} m/ka above the sea, sealed by '
+                f'{g(k.cover)} m of insoluble cover')
+        if len(k.time_curve):
+            text += ', rate times the time curve'
+        self.say(text)
+
+    def run(self, t, s) -> bool:
+        if not s.karst.size:  # first step: initial state
+            s.exposure = np.zeros(s.top.shape, REAL)
+            s.karst = np.zeros(s.top.shape, REAL)
+            gw.write_grid(s.output, 'EXPOSURE_MAP', s.exposure)
+            gw.write_grid(s.output, 'KARST_MAP', s.karst)
+        if t.step != self.step:  # the maps hold the whole step
+            s.exposure = np.zeros(s.top.shape, REAL)
+            s.karst = np.zeros(s.top.shape, REAL)
+            self.step = t.step
+        self.dissolved += dissolve_exposed(
+            s.top, s.columns, s.cellside, t.begin, t.end,
+            self.cfg.time.sealevel_curve, self.cfg.karst, s.exposure,
+            s.karst)
+        bad = _first_nonfinite(s.karst)
+        if bad:
+            return self.not_number(t, 'dissolution', *bad)
+        return True
+
+    def report_totals(self):
+        self.say(f'  karst dissolved {self.dissolved * 1e-9:g} km3 (lost in '
+                 'solution)')
+
+
+def _check_karst(k, nsed):
+    ok = k.soluble.size > 0 and k.cover >= 0
+    for x in k.soluble:
+        ok = ok and x == REAL(int(x)) and 1 <= x <= nsed
+    if not ok:
+        raise InputError(f'[karst]: soluble must list sediment numbers 1 to '
+                         f'{nsed}, cover must be 0 or more')
+
+
+# Slope failure
+
+class SlopeFailure(Process):
+    name = 'slope failure'
+
+    def __init__(self, cfg, log=sys.stderr):
+        super().__init__(cfg, log)
+        self.step = -1
+        self.totals = SlopeFailureTotals()
+
+    def describe(self):
+        f = self.cfg.slope_failure
+        g = format_g
+        text = ('  slope failure: critical angle ' +
+                ' '.join(g(a) for a in f.critical_angle) +
+                f' degrees, runout angle {g(f.runout_angle)} degrees')
+        if f.fine_diameter > 0:
+            text += (f', grains finer than {g(f.fine_diameter)} mm run on '
+                     f'to {g(f.turbidite_angle)} degrees')
+        if f.bedrock:
+            text += ', the basement fails too'
+        if f.submarine_only:
+            text += ', under the sea only'
+        self.say(text)
+
+    def run(self, t, s) -> bool:
+        if not s.slope_failure.size:  # first step: initial state
+            s.slope_failure = np.zeros(s.top.shape, REAL)
+            gw.write_grid(s.output, 'SLOPE_FAILURE_MAP', s.slope_failure)
+        if t.step != self.step:  # the map holds the whole step
+            s.slope_failure = np.zeros(s.top.shape, REAL)
+            self.step = t.step
+        sea = mean_sea_level(self.cfg.time.sealevel_curve, t.begin, t.end)
+        fail_slopes(s.top, s.columns, s.cellside, sea, s.diameters,
+                    self.cfg.slope_failure, s.slope_failure, self.totals)
+        bad = _first_nonfinite(s.slope_failure)
+        if bad:
+            return self.not_number(t, 'failure', *bad)
+        return True
+
+    def report_totals(self):
+        tot = self.totals
+        self.say(f'  slope failure moved {tot.failed * 1e-9:g} km3 in '
+                 f'{int(tot.events)} node failures, '
+                 f'{tot.turbidite * 1e-9:g} km3 of it carried on by '
+                 'turbidity currents')
+        if tot.unsettled > 0:
+            self.say(f'  slope failure: {tot.unsettled} (sub-)step(s) ended '
+                     'with slopes still failing (carried to the next)')
+
+
+def _check_slope_failure(f, nsed):
+    if f.critical_angle.size != nsed:
+        raise InputError('[slope_failure]: critical_angle needs one value per '
+                         f'sediment ({nsed})')
+    if not all(0 < a < 90 for a in f.critical_angle):
+        raise InputError('[slope_failure]: critical_angle must be above 0 and '
+                         'below 90 degrees')
+    if not (0 < f.runout_angle < 90) or not (0 < f.turbidite_angle < 90) or \
+            f.fine_diameter < 0:
+        raise InputError('[slope_failure]: runout_angle and turbidite_angle '
+                         'must be above 0 and below 90 degrees, '
+                         'fine_diameter 0 or more')
+
+
 def stream_power_on(p) -> bool:
     return p.k > 0
 
@@ -453,6 +780,21 @@ def make_transport(cfg, state, log=sys.stderr) -> list[Process]:
     _check_channels(cfg, nx, ny, state.cellside, ndiam)
     if stream_power_on(cfg.stream_power):
         _check_stream_power(cfg.stream_power)
+    if slope_failure_on(cfg.slope_failure):
+        _check_slope_failure(cfg.slope_failure, ndiam)
+    if cfg.karst.rate < 0:
+        raise InputError('[karst]: rate must be 0 or more')
+    if karst_on(cfg.karst):
+        _check_karst(cfg.karst, ndiam)
+    if cfg.tide.range < 0:
+        raise InputError('[tide]: range must be 0 or more')
+    if tides_on(cfg.tide):
+        _check_tides(cfg.tide, ndiam)
+    if cfg.organic.productivity < 0 or organic_on(cfg.organic):
+        _check_organic(cfg.organic)
+    p = cfg.pelagic
+    if p.rate < 0 or p.hemipelagic < 0 or pelagic_on(p):
+        _check_pelagic(p, ndiam)
     if cfg.hillslope.diffusivity < 0 or cfg.hillslope.critical_slope < 0:
         raise InputError('[hillslope]: diffusivity and critical_slope must '
                          'be 0 or more')
@@ -477,12 +819,22 @@ def make_transport(cfg, state, log=sys.stderr) -> list[Process]:
         out.append(ChannelFlow(cfg, shared, log))
     if _count_active(cfg.sheet_flow) > 0:
         out.append(SheetFlow(cfg, log))
+    if tides_on(cfg.tide):
+        out.append(Tides(cfg, log))
     if hillslope_on(cfg.hillslope):
         out.append(Hillslope(cfg, log))
     if stream_power_on(cfg.stream_power):
         out.append(StreamPower(cfg, log))
     if _count_active(cfg.growth) > 0:
         out.append(Growth(cfg, log))
+    if pelagic_on(cfg.pelagic):
+        out.append(Pelagic(cfg, log))
+    if slope_failure_on(cfg.slope_failure):
+        out.append(SlopeFailure(cfg, log))
+    if karst_on(cfg.karst):
+        out.append(Karst(cfg, log))
+    if organic_on(cfg.organic):
+        out.append(Organic(cfg, log))
     return out
 
 

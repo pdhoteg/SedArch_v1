@@ -173,8 +173,6 @@ class Simulation:
                      ' '.join(g(x) for x in comp.porosity) +
                      ', decay length (m) ' +
                      ' '.join(g(x) for x in comp.decay))
-        if any(gr.factor != 0 for gr in cfg.tides):
-            self.say('WARNING: [[tide]] is not implemented yet: ignored')
         names = []
         for p in self.transport:
             n = len(self.budget)
@@ -351,6 +349,13 @@ class Simulation:
                         ('TURBIDITY_MAP', s.turbidity),
                         ('SFLOW_DISCHARGE_MAP', s.sheet_discharge),
                         ('SFLOW_DEPTH_MAP', s.sheet_depth),
+                        ('TIDE_VELOCITY_MAP', s.tide_velocity),
+                        ('PELAGIC_MAP', s.pelagic),
+                        ('SLOPE_FAILURE_MAP', s.slope_failure),
+                        ('EXPOSURE_MAP', s.exposure),
+                        ('KARST_MAP', s.karst),
+                        ('TOC_MAP', s.toc),
+                        ('OXYGEN_MAP', s.oxygen),
                         ('TECTONICS', s.tectonics)):
             if m.size:
                 gw.write_grid(out, name, m)

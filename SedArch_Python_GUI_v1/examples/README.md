@@ -1,6 +1,6 @@
 # Depositional-system examples
 
-Thirty-nine runs, each a classic depositional setting, from alluvial fans to atolls,
+Forty-four runs, each a classic depositional setting, from alluvial fans to atolls,
 rift lakes, sinking margins and sea-level cycles. Each one names its nearest real-world analog and
 says what to look for in the result, so you can check the model against geology
 you know.
@@ -10,7 +10,7 @@ All examples use the same grid and time span:
 | | |
 |---|---|
 | Grid | 160 × 100 nodes, 100 m cells (16 km west–east × 10 km south–north) |
-| Time | 50 steps of 2 ka (100 ka); example 27: 40 steps of 5 ka (200 ka); examples 34–36: 50 steps of 10 ka (500 ka); example 37: 60 steps of 10 ka (600 ka); example 38: 100 steps of 2.5 ka (250 ka); example 39: 100 steps of 2 ka (200 ka) |
+| Time | 50 steps of 2 ka (100 ka); example 27: 40 steps of 5 ka (200 ka); examples 34–36: 50 steps of 10 ka (500 ka); example 37: 60 steps of 10 ka (600 ka); example 38: 100 steps of 2.5 ka (250 ka); examples 39 and 41: 100 steps of 2 ka (200 ka); examples 43 and 44: 50 steps of 10 ka (500 ka) |
 | Orientation | x west → east, y south → north; land in the west unless stated |
 | Sediments | gravel 2 mm, sand 0.25 mm, mud 0.02 mm, plus carbonate (1 mm) grown in place |
 
@@ -57,6 +57,11 @@ All examples use the same grid and time span:
 | [37_critical_taper_wedge](37_critical_taper_wedge/NOTE.md) | **Critical-taper wedge**: thrusts that break forward and slip out of sequence | Dispersion · Stream power · Hillslope diffusion · Faults (fault-bend profile, thrust sequence by taper) · Erosion maps | Taiwan foothills; sub-Andean belt of Bolivia |
 | [38_trishear_folded_layers](38_trishear_folded_layers/NOTE.md) | **Trishear folded layers**: a blind thrust folds a carbonate platform | Dispersion · Growth · Sea-level curve · Faults (trishear profile, folding of buried layers) | Sant Llorenc de Morunys, south Pyrenees; folded platforms of the Zagros |
 | [39_thrust_stack_repeat](39_thrust_stack_repeat/NOTE.md) | **Thrust stack**: imbricates carry their hanging wall over the basin fill | Dispersion · Channels · Faults (fault-bend profile, lateral motion, thrust sequence by slip, thrust stacking) | foothills of the Canadian Rockies; Moine thrust belt |
+| [40_fan_delta_collapse](40_fan_delta_collapse/NOTE.md) | **Fan-delta collapse**: slumps, debris lobes and turbidites | Dispersion · Sheet flow · Slope failure (debris flows, turbidity currents) | fan deltas of the Gulf of Corinth, Greece |
+| [41_karst_cycle_platform](41_karst_cycle_platform/NOTE.md) | **Karst cycle platform**: exposure surfaces on a carbonate platform | Dispersion · Growth · Karst (exposure, dissolution) | Pleistocene of the Bahamas and Florida Keys |
+| [42_macrotidal_estuary](42_macrotidal_estuary/NOTE.md) | **Macrotidal estuary**: tidal channels, sand bars and mud flats | Dispersion · Channels · Tides (prism currents, erosion, settling) | Severn estuary and Bristol Channel, UK; Cobequid Bay – Salmon River, Bay of Fundy |
+| [43_pelagic_drape_ccd](43_pelagic_drape_ccd/NOTE.md) | **Pelagic drape and CCD**: hemipelagic mud, carbonate ooze and a condensed basin floor | Dispersion · Pelagic rain (hemipelagic, ooze, CCD) | northern Gulf of Mexico slope; Ontong Java Plateau flanks |
+| [44_silled_basin_source_rock](44_silled_basin_source_rock/NOTE.md) | **Silled basin source rock**: organic-rich mud under stagnant water | Dispersion · Pelagic rain · Organic matter (TOC, stagnant anoxic water) | Cariaco Basin, Venezuela; Black Sea; Kimmeridge Clay, North Sea |
 
 Each folder holds:
 
@@ -88,7 +93,7 @@ python examples/run_examples.py -j 2 10_lagoon_ring 15_halfgraben_lake
 
 With numba, carbonate-only runs take 7–90 s and runs with channels, faults or stream power
 1–6 min each; the whole set takes about 45 min on four cores. Each result
-(`output/result.gridb`) is 13–65 MB, about 900 MB for all 39.
+(`output/result.gridb`) is 13–65 MB, about 1 GB for all 44.
 
 ## Checking the results
 
@@ -136,7 +141,7 @@ The inputs are made by `make_examples.py`. Edit the example there and rebuild:
 python examples/make_examples.py 05_cuspate_wavefront
 ```
 
-Without names it rebuilds all 39.
+Without names it rebuilds all 44.
 
 ## Modelling notes
 
@@ -145,7 +150,8 @@ Without names it rebuilds all 39.
 - Source sediment rates mainly control how fast closed basins (lakes, pull-aparts) fill.
 - Deep water is kept inside the grid wherever waves are used; shallow water on the grid
   edge lets waves pile up or scour sediment against the boundary.
-- Tides are represented by strong dispersion in the intertidal zone (`06_tidal_funnel`).
+- `06_tidal_funnel` represents tides by strong dispersion in the intertidal zone;
+  `42_macrotidal_estuary` uses the tide process (`[tide]`).
 - Tectonic movement is stored as cumulative uplift (`TECTONICS`), separate from the
   surfaces. A surface's present-day position is the stored surface plus the final
   uplift; `check_examples.py` does this for the sections and maps.

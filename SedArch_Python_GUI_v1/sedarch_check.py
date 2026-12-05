@@ -19,9 +19,11 @@ import sys
 
 import numpy as np
 
-TYPE_NAMES = {2.0: 'gravel', 0.25: 'sand', 0.02: 'mud', 1.0: 'carbonate'}
+TYPE_NAMES = {2.0: 'gravel', 0.25: 'sand', 0.02: 'mud', 1.0: 'carbonate',
+              0.004: 'clay', 0.03: 'ooze'}
 TYPE_COLORS = {'gravel': (0.80, 0.45, 0.15), 'sand': (0.98, 0.85, 0.35),
-               'mud': (0.45, 0.50, 0.42), 'carbonate': (0.30, 0.65, 0.90)}
+               'mud': (0.45, 0.50, 0.42), 'carbonate': (0.30, 0.65, 0.90),
+               'clay': (0.55, 0.30, 0.25), 'ooze': (0.85, 0.90, 0.95)}
 OTHER_COLORS = [(0.85, 0.35, 0.35), (0.55, 0.35, 0.75), (0.35, 0.75, 0.55),
                 (0.75, 0.55, 0.30), (0.40, 0.40, 0.80), (0.70, 0.70, 0.30)]
 
@@ -161,6 +163,8 @@ class Result:
                 cur['flex'] = v
             elif k == 'THERMAL_SUBS':
                 cur['thermal'] = v
+            elif k == 'TOC_MAP':
+                cur['toc'] = v
             elif k == 'HORIZON_SHIFT':
                 self.shift = v                     # (n, nx, ny)
             elif k == 'HORIZON_DX':
@@ -222,6 +226,9 @@ class Result:
                              .astype(int), 0, ny - 1)
                 self.frac[k] = self.frac[k][:, sx, sy]
         self.sea = np.array([s.get('sea', 0.0) for s in steps])
+        # TOC of the deposit of each step ([organic]), (n, nx, ny)
+        self.toc = np.array([s['toc'] for s in steps]) \
+            if all('toc' in s for s in steps) else None
         self.time = np.array([s['time'] for s in steps])
 
     def thickness(self):
@@ -380,12 +387,22 @@ def draw_summary(fig, r, title='', ysec=None, xsec=None):
         a.axvline(xsec, color='w', lw=0.8, ls='--')
 
     a = fig.add_subplot(gs[1, 0])
-    a.imshow(np.transpose(mean_rgb, (1, 0, 2)), origin='lower', extent=ext,
-             aspect='equal')
-    a.set_title('Deposit composition (thickness-weighted)')
-    a.legend(handles=[Patch(color=c, label=n)
-                      for n, c in zip(r.names, type_colors(r))],
-             loc='upper right', fontsize=7)
+    if r.toc is not None:  # organic matter: TOC instead of composition
+        toc = (r.toc[1:] * w).sum(0) / np.maximum(w.sum(0), 1e-6)
+        toc = np.ma.masked_where(tot < 0.2, toc)
+        top = max(float(np.percentile(toc.compressed(), 99)), 1.0) \
+            if toc.count() else 1.0
+        im = a.imshow(toc.T, origin='lower', extent=ext, cmap='YlOrBr',
+                      vmin=0, vmax=top, aspect='equal')
+        a.set_title('Deposit TOC (thickness-weighted)')
+        fig.colorbar(im, ax=a, shrink=0.8, label='wt %')
+    else:
+        a.imshow(np.transpose(mean_rgb, (1, 0, 2)), origin='lower',
+                 extent=ext, aspect='equal')
+        a.set_title('Deposit composition (thickness-weighted)')
+        a.legend(handles=[Patch(color=c, label=n)
+                          for n, c in zip(r.names, type_colors(r))],
+                 loc='upper right', fontsize=7)
     a = fig.add_subplot(gs[1, 1:])
     _section(a, r, xk, r.surf[:, :, iy], rgb[:, :, iy],
              f'West-east section at y = {ysec:g} km')

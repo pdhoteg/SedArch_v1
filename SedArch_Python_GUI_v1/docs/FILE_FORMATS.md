@@ -92,6 +92,11 @@ and `nan` are not supported. A key given twice is an error.
 | `[flexure]` `elastic_thickness`, `mantle_density`, `sediment_density`, `water_density`, `tectonic_density`, `youngs_modulus`, `poisson_ratio` | flexural isostasy, one table (section 4b); `elastic_thickness` Te (m) is required, 0 for local (Airy) isostasy. Defaults: 3300, 2300 and 1030 kg/m³, 0 (structural uplift is no load), 7·10¹⁰ Pa, 0.25 |
 | `[stream_power]` `erodibility`, `m`, `n`, `runoff`, `transport`, `sediment_erodibility`, `plume_length`, `rain_gradient`, `wind_azimuth`, `windward_factor` | stream-power erosion of the land, one table (section 4c); `erodibility` (above 0) is required. Defaults: m 0.5, n 1, runoff 0.5 m/a, transport 10⁶, sediment_erodibility 1, plume_length 2000 m; orographic rain off (0) |
 | `[hillslope]` `diffusivity`, `critical_slope` | hillslope diffusion of the land, one table (section 4d): `diffusivity` (m²/ka, required), `critical_slope` (m/m; 0 or absent: linear) |
+| `[slope_failure]` `critical_angle`, `runout_angle`, `fine_diameter`, `turbidite_angle`, `bedrock`, `submarine_only` | slope failure, one table (section 4e): `critical_angle` (degrees, one per sediment, required), `runout_angle` (degrees, default 2), `fine_diameter` (mm; finer grains run on as turbidity currents; 0, the default: none), `turbidite_angle` (degrees, default 0.5), `bedrock` (the basement may fail too; default false), `submarine_only` (default false) |
+| `[tide]` `range`, `factor`, `critical_velocity`, `period`, `open_depth`, `excursion`, `time_curve` | tides, one table (section 4g): `range` (tidal range, m; required, 0: off), `factor` (erosion rate scale, m/ka, required), `critical_velocity` (m/s, one per sediment, required), `period` (h, default 12.42), `open_depth` (the open sea is deeper than this below the mean sea level, m, default 10), `excursion` (tidal excursion, m, default 2000), `time_curve` (factor of the range vs time) |
+| `[pelagic]` `rate`, `composition`, `hemipelagic`, `hemipelagic_composition`, `shore_length`, `min_depth`, `full_depth`, `carbonate`, `lysocline`, `ccd`, `time_curve` | pelagic and hemipelagic rain, one table (section 4h): `rate` (pelagic rain, m/ka) and/or `hemipelagic` (rain at the shore, m/ka), one of them required; `composition` (parts of each sediment in the pelagic rain, required), `hemipelagic_composition` (default: `composition`), `shore_length` (m, default 20000), `min_depth` (m, default 0), `full_depth` (m, default 100), `carbonate` (sediments that dissolve, 1 = SED1), `lysocline` (m; 0, the default: `ccd`), `ccd` (m; 0, the default: no dissolution), `time_curve` (factor of the rates vs time) |
+| `[organic]` `productivity`, `productivity_map`, `burial_max`, `burial_rate`, `anoxic_efficiency`, `omz_top`, `omz_bottom`, `stagnant_depth`, `dry_density`, `time_curve` | organic matter (TOC), one table (section 4i): `productivity` (primary production, gC/m2/a, required), `productivity_map` (factor of it, a map: `map("file.grid", "NAME")`), `burial_max` (oxic burial at fast deposition, default 0.6), `burial_rate` (cm/ka of half `burial_max`, default 30), `anoxic_efficiency` (burial without oxygen, default 0.3), `omz_top`, `omz_bottom` (oxygen-minimum zone, m of water; 0, the default: none), `stagnant_depth` (m of water below the sill that hold no oxygen; 0, the default: no stagnation), `dry_density` (kg/m3, default 1600), `time_curve` (factor of the productivity vs time) |
+| `[karst]` `rate`, `soluble`, `cover`, `time_curve` | subaerial exposure and karst, one table (section 4f): `rate` (m of soluble sediment dissolved per ka above the sea, required), `soluble` (the sediments that dissolve, 1 = SED1, required), `cover` (m of insoluble sediment that seals the surface, default 1), `time_curve` (factor of the rate vs time, for the climate) |
 | `[maps]` `erosion` | `erosion = true` writes `EROSION` and `EXHUMATION` with every step (section 5) |
 | `[thermal]` `beta`, `rift_end`, `time_constant`, `e0` | thermal subsidence after rifting, one table (section 4b): `beta` (required) a map of the stretching factor (1 or more), `rift_end` (required) the time stretching ended (ka; before or during the run), `time_constant` (ka, default 62800), `e0` (m; default 3200, or 3200·(ρm − ρw)/ρm with `[flexure]`) |
 
@@ -440,6 +445,170 @@ budget is `hillslope`). Typical diffusivities are 1 to 50 m²/ka.
 
 Examples: `36_orographic_range_rain`, `37_critical_taper_wedge`.
 
+## 4e. Slope failure
+
+`[slope_failure]` lets ground that is steeper than it can stand fail as
+slumps and debris flows, on land and under water. A node fails where the
+slope to its lowest neighbour (four neighbours) is above its critical
+slope, the mean of tan(`critical_angle`) of the sediments weighted by the
+composition of its top layer (sand stands steeper than mud). It loses the
+ground above the critical slope, down to its deposits only, or into the
+basement too with `bedrock = true` (failures thinner than 1 cm are
+ignored). The failed mass runs out along the steepest path while the
+ground is steeper than `runout_angle`; where it is gentler, each node is
+filled until its slope to its lowest neighbour reaches `runout_angle` and
+the rest moves on, so the mass comes to rest as a lobe. With
+`fine_diameter` > 0 the grains finer than it run on as a turbidity
+current, the same way, down to `turbidite_angle`, and settle as a thin
+sheet beyond the lobe. A scar steepens the slope above it, so failure
+retreats upslope: the nodes are visited from the highest down, in passes
+that repeat until nothing fails (at most 100; the log warns when the limit
+is reached). With `submarine_only = true` only nodes under the sea fail.
+Nothing crosses the grid edges. It runs after growth, last of the
+transport processes, in each step (its row in the surface budget is
+`slope failure`, with the volume moved, the number of node failures and
+the part carried on by turbidity currents in the log), and
+`SLOPE_FAILURE_MAP` holds the thickness each node lost (< 0, scar) or
+gained (> 0, lobe or turbidite) in the step. Subaqueous critical angles
+are about 30 to 35 degrees for gravel, 20 to 30 for sand and a few
+degrees to about 10 for mud.
+
+```toml
+[slope_failure]
+critical_angle = [30, 20, 8]  # degrees: gravel, sand, mud
+runout_angle = 2              # debris flows stop on gentler ground
+fine_diameter = 0.05          # mm: finer grains run on as turbidity currents
+turbidite_angle = 0.3
+```
+
+Example: `40_fan_delta_collapse`.
+
+## 4f. Subaerial exposure and karst
+
+`[karst]` dissolves the soluble sediments (the carbonates) of the ground
+above the sea. The time each node spends above the sea in a step is
+measured on the sea-level curve, at 10 levels through the step, so short
+lowstands inside a step count. While exposed, the node loses `rate` m of
+soluble sediment per ka (times `time_curve` at the middle of the step),
+from the top down; the insoluble grains of the dissolved layers stay as a
+residue. Insoluble sediment shields what is under it: dissolution stops
+at the layer below `cover` m of insoluble sediment, so a clastic cover or
+a thick residue (terra rossa) seals the surface. Only deposits dissolve,
+not the basement. What is dissolved leaves the model in solution: the
+budget row `karst` only lowers. It runs last of the transport processes,
+after slope failure. `EXPOSURE_MAP` holds the time (ka) each node was
+above the sea in the step and `KARST_MAP` the thickness it lost (m).
+Karst denudation rates are about 0.01 to 0.1 m/ka, highest in humid
+tropical climates.
+
+```toml
+[karst]
+rate = 0.1      # m of soluble sediment dissolved per ka above the sea
+soluble = [4]   # the carbonate
+cover = 0.5     # m of insoluble sediment that seals the surface
+```
+
+Example: `41_karst_cycle_platform`.
+
+## 4g. Tides
+
+`[tide]` makes tidal currents from the tidal prism, erodes where they
+are fast and lets the load settle where the water is quiet. The water
+rises and falls by `range` m around the mean sea level every `period` h.
+Each node under high water stores a prism, the water it takes between
+low and high water. The prisms drain to the open sea (nodes deeper than
+`open_depth` below the mean sea level, or else the wet nodes on the grid
+edges) along the paths of a priority flood from the open sea: each node
+passes its water to the neighbours flooded before it, in proportion to
+their depth, so the flow gathers in the channels. The flow is then shared
+with the wet neighbours in four passes (a channel is wider than one
+node). The peak velocity is pi/2 times the flow over half a period
+divided by the cross-section (cell side times the mean water depth), at
+most sqrt(g h); none is modelled in the open sea. Where it is above the
+critical velocity uc of a sediment, the grains are eroded at
+`factor` × f × (u²/uc² − 1) m/ka (f its fraction in the top layer), but
+not below the depth at which the peak flow would just reach uc: the
+channels come to fit the prism they carry. The load spreads over the wet
+nodes (a diffusion over the tidal `excursion`) and settles where u is
+below uc, faster for faster-settling grains: sand stays near the
+channels and mud builds the flats up towards high water. Nothing leaves
+the model (budget row `tides`, net 0). It runs right after sheet flow.
+`TIDE_VELOCITY_MAP` holds the peak velocity (m/s). Critical velocities
+are about 0.2 m/s for mud, 0.3 to 0.5 m/s for sand and 1 m/s or more for
+gravel; tidal ranges above 4 m are macrotidal.
+
+```toml
+[tide]
+range = 4                          # m
+factor = 0.02                      # m/ka
+critical_velocity = [1.0, 0.35, 0.2]  # m/s: gravel, sand, mud
+```
+
+Example: `42_macrotidal_estuary`.
+
+## 4h. Pelagic and hemipelagic rain
+
+`[pelagic]` lays down the background rain of plankton tests and fine
+clay from the water column. Under the sea every node gains, per ka,
+`rate` m of the `composition` (the pelagic rain) and `hemipelagic` m of
+the `hemipelagic_composition` at the shore, falling off as
+exp(−distance / `shore_length`) with the distance to the nearest land
+(a chamfer distance; with no land in the grid there is no hemipelagic
+rain). Both are scaled by the water depth: none above `min_depth`, all
+below `full_depth`, linear in between. The `carbonate` sediments of the
+rain dissolve on the way down: their part falls linearly from all at the
+`lysocline` to none at the `ccd`. Depths are at the mean sea level of the
+step, and the rates are multiplied by `time_curve`. It runs after growth
+and before slope failure. The rain is a source: the budget row `pelagic`
+only gains. `PELAGIC_MAP` holds the thickness laid down in the step (m).
+Pelagic rates are about 0.001 to 0.05 m/ka (1 to 50 m/Ma), hemipelagic
+rates on continental slopes 0.05 to 0.5 m/ka; the CCD lies at about 4 to
+5 km in today's oceans and was shallower in the past.
+
+```toml
+[pelagic]
+rate = 0.03                   # m/ka
+composition = [0, 0.2, 0.8]   # sand, clay, carbonate ooze
+hemipelagic = 0.3             # m/ka at the shore
+hemipelagic_composition = [0, 1, 0]
+shore_length = 2500           # m
+min_depth = 20                # m
+carbonate = [3]
+lysocline = 900               # m
+ccd = 1400                    # m
+```
+
+Example: `43_pelagic_drape_ccd`.
+
+## 4i. Organic matter (TOC)
+
+`[organic]` gives the organic carbon content (TOC, weight %) of the
+sediment laid down in each step, a source-rock indicator. The surface
+water fixes `productivity` gC/m2/a (times `productivity_map` and
+`time_curve`); the flux that reaches a floor under h m of water is
+J = P / (0.0238 h + 0.212) (Suess 1980). The part of it that is buried
+depends on the sedimentation rate S of the step (cm/ka) and on the
+oxygen of the bottom water: with oxygen it is
+`burial_max` · S² / (S² + `burial_rate`²), without it
+`anoxic_efficiency` · S / (S + 1), or the oxic part if that is more.
+Floors laid down at less than 0.2 cm/ka keep none. The bottom-water
+oxygen (0 to 1, `OXYGEN_MAP`) is 0 between `omz_top` and `omz_bottom` m
+of water and falls linearly to 0 in water trapped below the spill level
+of its basin: none more than `stagnant_depth` m below it. The buried
+carbon over the dry mass of the step's net deposit (`dry_density`) is
+`TOC_MAP` (0 where nothing was laid down). It runs last in each step and
+changes neither the surface nor the columns: the budget row `organic` is
+zero. Typical values: open-ocean productivity 50–150, upwelling zones
+250–500 gC/m2/a; TOC of oxic shelf muds 0.5–2 %, of anoxic basins 2–15 %.
+
+```toml
+[organic]
+productivity = 250            # gC/m2/a
+stagnant_depth = 100          # m below the sill: anoxic
+```
+
+Example: `44_silled_basin_source_rock`.
+
 ## 5. Results (`.grid`)
 
 ```
@@ -471,6 +640,11 @@ SED1 = ... SEDn = ...
 [WAVE_CUR_VX_MAP, WAVE_CUR_VY_MAP]                          ! with wave currents (m/s)
 [SFLOW_DISCHARGE_MAP, SFLOW_DEPTH_MAP]                      ! with sheet flow (m3/s, m)
 [TURBIDITY_MAP]                                             ! with a clarity_curve (m/ka)
+[PELAGIC_MAP]                                               ! with pelagic rain (m)
+[SLOPE_FAILURE_MAP]                                         ! with slope failure (m, - scar, + lobe)
+[EXPOSURE_MAP, KARST_MAP]                                   ! with karst (ka above the sea, m dissolved)
+[TIDE_VELOCITY_MAP]                                         ! with tides (peak m/s)
+[TOC_MAP, OXYGEN_MAP]                                       ! with organic matter (wt %, 0-1)
 [TECTONICS]                                                 ! when present
 [FAULT_THROW = ...]
 [FLEX_DEFLECTION = ...]         ! with flexure (m, + down, since the first run)

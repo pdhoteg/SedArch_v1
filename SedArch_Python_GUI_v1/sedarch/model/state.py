@@ -59,6 +59,14 @@ class ModelState:
     sheet_discharge: np.ndarray = field(default_factory=_empty_grid)
     sheet_depth: np.ndarray = field(default_factory=_empty_grid)
     turbidity: np.ndarray = field(default_factory=_empty_grid)
+    # deposit (> 0) or scar (< 0) of slope failure in the step (m)
+    slope_failure: np.ndarray = field(default_factory=_empty_grid)
+    tide_velocity: np.ndarray = field(default_factory=_empty_grid)  # m/s
+    pelagic: np.ndarray = field(default_factory=_empty_grid)  # rain (m)
+    exposure: np.ndarray = field(default_factory=_empty_grid)  # ka exposed
+    karst: np.ndarray = field(default_factory=_empty_grid)  # dissolved (m)
+    toc: np.ndarray = field(default_factory=_empty_grid)  # wt %
+    oxygen: np.ndarray = field(default_factory=_empty_grid)  # 0 to 1
     # names of the maps of the last step of the result continued from
     carried: frozenset = frozenset()
     carried_fault_throw: np.ndarray | None = None
@@ -162,6 +170,9 @@ def _check_map_sizes(cfg, top, tectonics):
 
     if tectonics.size and tectonics.shape != top.shape:
         bad('initial_tectonics', tectonics.shape)
+    pm = cfg.organic.productivity_map
+    if pm is not None and pm.size and pm.shape != top.shape:
+        bad('organic productivity_map', pm.shape)
     for what, groups in (('growth map', cfg.growth),
                          ('dispersion map', cfg.dispersion),
                          ('sheet_flow map', cfg.sheet_flow),

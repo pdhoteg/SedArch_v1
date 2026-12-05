@@ -26,6 +26,7 @@ XK, YK = X / 1000.0, Y / 1000.0                          # km
 
 CLASTIC = [2.0, 0.25, 0.02]          # gravel, sand, mud (mm)
 MIXED = [2.0, 0.25, 0.02, 1.0]       # + carbonate grains grown in place
+PELAGIC = [0.25, 0.004, 0.03]        # sand, clay, carbonate ooze (forams)
 
 # Dispersion multiplier vs elevation above sea level: strongest in the
 # surf zone, weak on land and in deep water
@@ -1506,6 +1507,269 @@ def thrust_stack_repeat():
         'footwall\n')
 
 
+def _slope_failure(angles, runout, fine=0, turb=0.5, comment=''):
+    s = (f'[slope_failure]{"  # " + comment if comment else ""}\n'
+         f'critical_angle = [{", ".join(f"{a:g}" for a in angles)}]'
+         '  # degrees, per sediment: steeper ground fails\n'
+         f'runout_angle = {runout:g}  # degrees: debris flows stop on '
+         'gentler ground\n')
+    if fine:
+        s += (f'fine_diameter = {fine:g}  # mm: finer grains run on as '
+              'turbidity currents\n'
+              f'turbidite_angle = {turb:g}  # degrees: where they stop\n')
+    return s
+
+
+@example
+def fan_delta_collapse():
+    # As sheetflood_fan_delta, but the steep coast drops into a deep basin
+    # with a flat floor; the fan-delta front steepens until it fails
+    z = np.interp(XK, [0, 2.0, 4.3, 4.5, 5.0, 7.0, 8.0, 16],
+                  [500, 150, 3, 0, -20, -300, -320, -330])
+    z = smooth(z, 2) + noise(1.0, 40, 6)
+    catch = np.exp(-((YK - 5.0) / 1.2) ** 2) * (XK < 1.8)
+    return dict(
+        title='Fan-delta collapse: slumps, debris lobes and turbidites',
+        process='sheet floods from a steep range build a fan delta over a '
+                'steep coast into a basin 300 m deep; the front fails where '
+                'it is steeper than its critical angle (30 degrees for '
+                'gravel, 20 for sand, 8 for mud); the failed mass runs out '
+                'as debris flows that stop on ground gentler than 2 '
+                'degrees, and the mud runs on as turbidity currents down to '
+                '0.3 degrees',
+        analog='Fan deltas of the Gulf of Corinth (Greece), whose fronts '
+               'fail in slumps that feed debris lobes and turbidites on '
+               'the basin floor',
+        check='The fan delta builds out as in sheetflood_fan_delta, but its '
+              'front does not stay steep: about 0.065 km3 fails in 100 ka '
+              '(SLOPE_FAILURE_MAP, the budget row "slope failure"), most '
+              'of it (0.041 km3) opposite the fan at y = 3-7 km, the rest '
+              'from the upper slope on either side. Scars up to about 50 m '
+              'deep at the top of the slope (x = 5-6 km) feed debris lobes '
+              'up to about 19 m thick at its toe (x = 7-8 km); turbidites '
+              '(0.009 km3 of mud) form a thin sheet beyond them, out to '
+              'about 9 km. The front is gentler than without failure: '
+              'slopes of 7.5 degrees on average and at most about 9 '
+              'degrees, against up to 12 degrees in the same run without '
+              '[slope_failure]. The failed volume per step grows as the '
+              'fan delta reaches the slope.',
+        maps={'bathymetry': ('BATHYMETRY', z),
+              'catchment': ('SOURCES', catch)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.3, 0.5, 0.2]) + _time(2, 50, 0) +
+        _disp(0.02) + _sheet_flow(0.07, 2e6, 2000, 'catchment',
+                                  'rain over the catchment') +
+        _slope_failure([30, 20, 8], 2, 0.05, 0.3, 'delta-front collapse'))
+
+
+def _karst(rate, soluble, cover, comment=''):
+    return (f'[karst]{"  # " + comment if comment else ""}\n'
+            f'rate = {rate:g}  # m of soluble sediment dissolved per ka '
+            'above the sea\n'
+            f'soluble = [{", ".join(str(i) for i in soluble)}]  # sediments '
+            'that dissolve\n'
+            f'cover = {cover:g}  # m of insoluble sediment that seals the '
+            'surface\n')
+
+
+@example
+def karst_cycle_platform():
+    # Flat-topped carbonate platform with a margin at x = 10 km; sea level
+    # swings 20 m in 40 ka cycles while rising slowly, so every lowstand
+    # exposes the platform top
+    z = profile([0, 10.0, 11.0, 16], [-4, -6, -40, -300]) + \
+        noise(0.4, 41, 6)
+    sl = sine_sealevel(200, 2, 0, 10, 40, trend=0.05)
+    return dict(
+        title='Karst cycle platform: exposure surfaces on a carbonate '
+              'platform',
+        process='carbonate growth on a flat-topped platform under glacial '
+                'sea-level cycles (20 m swings every 40 ka, rising 10 m in '
+                '200 ka); each lowstand exposes the platform top, where '
+                'rain dissolves the carbonate at 0.1 m/ka (0.5 m of '
+                'insoluble cover would seal it, but the grown carbonate is '
+                'pure and leaves no residue)',
+        analog='Pleistocene of the Bahamas and Florida Keys (stacked '
+               'highstand units separated by karstified exposure surfaces '
+               'and terra rossa)',
+                check='Five exposure periods of about 30 ka (EXPOSURE_MAP), one '
+              'per lowstand, from 14-44 ka to 172-200 ka; the margin and '
+              'slope (x > 10.5 km) stay under water. Each period dissolves '
+              'about 3 m of the platform top (KARST_MAP), 15 m in all, '
+              '1.7 km3 against 4.5 km3 grown (budget row "karst"). Most of '
+              'it is grown again in the next highstand, so the platform '
+              'ends only about 3 m thinner (20 m of carbonate against 23 m '
+              'without [karst]); in the section each highstand unit is cut '
+              'by an exposure surface where its top was dissolved, with no '
+              'layers from the exposed steps.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves={**_curves('disp_level', 'carb_level'),
+                'sealevel': (sl, 'sea level (time ka, level m)')},
+        toml=_sed(MIXED, [0.0, 0.3, 0.7, 0.0]) +
+        _time(2, 100, sl[0][1], 'sealevel') + _disp(0.02) +
+        _growth(1.0, 4) + _karst(0.1, [4], 0.5, 'dissolution when exposed'))
+
+
+def _tide(rng, factor, uc, comment=''):
+    return (f'[tide]{"  # " + comment if comment else ""}\n'
+            f'range = {rng:g}  # m, tidal range\n'
+            f'factor = {factor:g}  # m/ka, erosion rate scale\n'
+            f'critical_velocity = [{", ".join(f"{u:g}" for u in uc)}]'
+            '  # m/s, per sediment\n')
+
+
+@example
+def macrotidal_estuary():
+    # Coastal plain 2.5-3.5 m above sea level (above high water) cut by a
+    # funnel-shaped embayment
+    # 0.6 km wide at its head (x = 3 km) and 6 km wide at its mouth
+    # (x = 11 km), a few m deep; open shelf beyond
+    z = profile([0, 3.0, 11.0, 13.0, 16], [3.5, 3.0, 2.5, -12, -25])
+    half = np.clip(0.3 + 2.7 * (XK - 3.0) / 8.0, 0.3, 3.0)
+    inside = np.exp(-((YK - 5.0) / half) ** 4) * (XK > 2.6)
+    z = z - inside * (z - profile([0, 3.0, 11.0, 13.0, 16],
+                                  [-1.0, -1.5, -6.0, -12, -25]))
+    z += noise(0.3, 42, 6)
+    src = [_river(5000, 300, 0.0, 0.004, 0.012, x=100)]
+    return dict(
+        title='Macrotidal estuary: tidal channels, sand bars and mud flats',
+        process='a river brings sand and mud to the head of a funnel-shaped '
+                'estuary with a 4 m tidal range; the tidal prism drains '
+                'through the estuary, its currents scour the channels where '
+                'they are faster than the critical velocity of the grains '
+                '(sand 0.35 m/s, mud 0.2 m/s) and the load settles where '
+                'the water is quiet',
+        analog='Severn estuary and Bristol Channel (UK); Cobequid Bay - '
+               'Salmon River estuary, Bay of Fundy (Canada)',
+        check='Peak tidal currents (TIDE_VELOCITY_MAP) reach 2.5 m/s in '
+              'the first step and settle at 1.2-1.5 m/s as the channels '
+              'deepen to fit the prism; they stay near 0.2 m/s on the '
+              'flats. Two channels, 300-400 m wide, cut along the estuary '
+              'and deepen seaward (thalweg 5 m at x = 6 km, 8 m at 8 km, '
+              '11-12 m at the mouth, 1-6 m below the start) around a sand '
+              'bar up to 7 m thick at x = 9-12 km. The rest of the estuary '
+              'fills with mud flats, 1.8 m on average, and the intertidal '
+              'area grows from 17 % to 49 % of the estuary. The channels '
+              'keep 80 % sand, the flats 17 %. Without [tide] the river '
+              'sand spreads over the estuary floor (64 % sand), there are '
+              'no channels deeper than 3 m and the intertidal area stays '
+              'near 20 %.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(2, 50, 0) +
+        _disp(0.02) + _channel(src, rework=0.1, comment='river') +
+        _tide(4, 0.02, [1.0, 0.35, 0.2], 'semidiurnal tide'))
+
+
+def _pelagic(rate, comp, hemi, hcomp, shore, mind, fulld, carb, lyso, ccd,
+             comment=''):
+    return (f'[pelagic]{"  # " + comment if comment else ""}\n'
+            f'rate = {rate:g}  # m/ka, pelagic rain\n'
+            f'composition = [{", ".join(f"{v:g}" for v in comp)}]'
+            '  # parts per sediment\n'
+            f'hemipelagic = {hemi:g}  # m/ka at the shore\n'
+            'hemipelagic_composition = '
+            f'[{", ".join(f"{v:g}" for v in hcomp)}]\n'
+            f'shore_length = {shore:g}  # m, decay away from the shore\n'
+            f'min_depth = {mind:g}  # m, no rain in shallower water\n'
+            f'full_depth = {fulld:g}  # m, full rain below\n' +
+            (f'carbonate = [{", ".join(str(c) for c in carb)}]'
+             '  # dissolves below the lysocline\n'
+             f'lysocline = {lyso:g}  # m\n'
+             f'ccd = {ccd:g}  # m, carbonate compensation depth\n'
+             if ccd else ''))
+
+
+@example
+def pelagic_drape_ccd():
+    # Coastal plain, shelf to x = 5 km, slope to a basin floor 1.4-1.8 km
+    # deep; no river: the shelf, slope and basin get only the rain, moved
+    # on by slope dispersion
+    z = profile([0, 2.0, 5.0, 9.0, 16], [40, 0, -60, -1400, -1800]) + \
+        noise(0.5, 43, 6)
+    return dict(
+        title='Pelagic drape and CCD: hemipelagic mud, carbonate ooze and '
+              'a condensed basin floor',
+        process='a sediment-starved margin where only rain arrives: '
+                'hemipelagic mud, 0.3 '
+                'm/ka at the shore falling off over 2.5 km, and pelagic '
+                'carbonate ooze (80 % carbonate, 20 % clay) at 0.03 m/ka; '
+                'the carbonate dissolves below the lysocline (900 m) and '
+                'none reaches the floor below the CCD (1400 m)',
+        analog='Pleistocene hemipelagic drape of the northern Gulf of '
+               'Mexico slope; carbonate ooze above the CCD and red clay '
+               'below it on the flanks of the Ontong Java Plateau',
+        check='The rain (PELAGIC_MAP, budget row "pelagic", 2.0 km3) '
+              'drapes the whole margin below 20 m of water: up to 57 m on '
+              'the upper slope (x = 5-6 km, 0.11 m/ka), 30 m at 1 km '
+              'depth and only 4-6 m on the basin floor in 500 ka, a '
+              'condensed section of 8-12 m/Ma; the inner shelf gets '
+              'little (the rain ramps up from 20 to 100 m of water). The '
+              'ooze in the top layer rises offshore as the hemipelagic '
+              'clay thins, from 10 % on the outer shelf to 40-45 % at '
+              '0.9-1.2 km depth, and vanishes below the CCD (x > 9 km, '
+              'deeper than 1.4 km), where only clay is laid down (the '
+              'composition map shows the carbonate belt on the slope). '
+              'Without [pelagic] the slope and basin get nothing.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(PELAGIC, [0.4, 0.6, 0.0]) + _time(10, 50, 0) +
+        _disp(0.005) +
+        _pelagic(0.03, [0, 0.2, 0.8], 0.3, [0, 1, 0], 2500, 20, 100,
+                 [3], 900, 1400, 'rain from the water column'))
+
+
+def _organic(prod, stagnant=0, omz=None, comment=''):
+    s = (f'[organic]{"  # " + comment if comment else ""}\n'
+         f'productivity = {prod:g}  # gC/m2/a, primary production\n')
+    if stagnant:
+        s += (f'stagnant_depth = {stagnant:g}  # m of water trapped below '
+              'the sill: anoxic\n')
+    if omz:
+        s += (f'omz_top = {omz[0]:g}  # m, oxygen-minimum zone\n'
+              f'omz_bottom = {omz[1]:g}  # m\n')
+    return s
+
+
+@example
+def silled_basin_source_rock():
+    # Shelf deepening gently to 150 m at the east edge, with an enclosed
+    # basin 600 m deep behind sills 100-150 m deep; only rain reaches it
+    zb = profile([0, 1.5, 4.0, 16], [20, 0, -80, -150])
+    bowl = np.clip(1 - ((XK - 9.0) / 4.0) ** 2 - ((YK - 5.0) / 3.5) ** 2,
+                   0, None)
+    z = zb - 470 * np.sqrt(bowl) + noise(0.5, 44, 6)
+    return dict(
+        title='Silled basin source rock: organic-rich mud under stagnant '
+              'water',
+        process='hemipelagic clay and pelagic ooze rain on a shelf and '
+                'into an enclosed basin; the '
+                'water below its sills is stagnant and anoxic, so more of '
+                'the organic carbon of the surface production (250 '
+                'gC/m2/a) is buried there than on the oxic shelf',
+        analog='Cariaco Basin (Venezuela) and the Black Sea (laminated '
+               'organic-rich muds); Kimmeridge Clay of the North Sea',
+        check='The water below the sills (more than 100 m of it in the '
+              'basin) holds no oxygen (OXYGEN_MAP 0 from x = 5 to 12 '
+              'km) all through the run, while the shelf and the open '
+              'water beyond the eastern sill stay oxic (1). The basin '
+              'floor aggrades 18-25 m of clay and ooze in 500 ka (4-5 '
+              'cm/ka) and its TOC (TOC_MAP) is 7-9 %, rising to 12-13 % '
+              'on its flanks, where less mud dilutes the carbon; the '
+              'oxic shelf has 1-2 % and the water outside the sill '
+              '0.6 %. The run buries 159 Mt of organic carbon; with '
+              'stagnant_depth = 0 (no stagnation) the same basin gets '
+              '0.3-0.6 % TOC and the run buries 35 Mt. A few nodes on '
+              'starved sills reach 20-35 % (0.5 % of the deposits).',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(PELAGIC, [0.4, 0.6, 0.0]) + _time(10, 50, 0) +
+        _disp(0.005) +
+        _pelagic(0.02, [0, 0.3, 0.7], 0.1, [0, 1, 0], 3000, 20, 100, [3],
+                 0, 0, 'rain from the water column') +
+        _organic(250, 100, comment='organic carbon (TOC)'))
+
+
 # ---------------------------------------------------------------- writing
 
 ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
@@ -1523,7 +1787,9 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'detachment_fold_growth', 'thrust_range_foreland',
          'thrust_load_foredeep', 'orographic_range_rain',
          'critical_taper_wedge', 'trishear_folded_layers',
-         'thrust_stack_repeat']
+         'thrust_stack_repeat', 'fan_delta_collapse',
+         'karst_cycle_platform', 'macrotidal_estuary',
+         'pelagic_drape_ccd', 'silled_basin_source_rock']
 
 
 def folder(i, name):
