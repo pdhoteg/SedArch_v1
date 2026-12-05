@@ -78,7 +78,8 @@ whole set takes about 30 min on four cores. Each result (`output/result.gridb`) 
 python examples/check_examples.py 10_lagoon_ring
 ```
 
-prints measures to compare with the analog: deposit volume and area, maximum thickness,
+prints measures to compare with the analog (the same as the GUI's Check tab, from
+`sedarch_check.py`): deposit volume and area, maximum thickness,
 net erosion, composition, shoreline advance or retreat, and slope on the deposit. It also
 writes `output/summary.png` with:
 
@@ -87,7 +88,9 @@ writes `output/summary.png` with:
 - west–east and south–north sections coloured by composition, with time lines every
   10 ka
 
-Without names it checks every example that has a result.
+Without names it checks every example that has a result. In the GUI, open the run file,
+run it, and the Check tab shows these measures next to the example's `NOTE.md`; the Batch
+Run tab runs several examples at a time.
 
 ## Rebuilding the inputs
 

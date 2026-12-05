@@ -51,7 +51,8 @@ from matplotlib.ticker import MaxNLocator
 from PySide6.QtCore import (Qt, QThread, Signal, QTimer, QSize, QSettings,
                              QMutex, QMutexLocker)
 from PySide6.QtGui import (QColor, QPalette, QFont, QIcon, QPixmap,
-                            QAction, QKeySequence, QPainter, QBrush)
+                            QAction, QKeySequence, QPainter, QBrush,
+                            QTextCursor)
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QTabWidget, QVBoxLayout, QHBoxLayout,
     QGridLayout, QFormLayout, QSplitter, QLabel, QPushButton, QLineEdit,
@@ -1853,6 +1854,794 @@ class RunWidget(QWidget):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# COPY A RUN AS A NEW PROJECT
+# ─────────────────────────────────────────────────────────────────────────────
+
+_PROJECT_SUBDIR = {".grid": "maps", ".gridb": "maps", ".toml": "curves"}
+
+
+def _toml_string_spans(line: str):
+    """(start, end, text) of each "..." string before a comment"""
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if c == "#":
+            return
+        if c == '"':
+            j = i + 1
+            while j < n and line[j] != '"':
+                j += 2 if line[j] == "\\" else 1
+            if j >= n:
+                return
+            yield i, j + 1, line[i + 1:j]
+            i = j + 1
+        elif c == "'":
+            j = line.find("'", i + 1)
+            if j < 0:
+                return
+            yield i, j + 1, line[i + 1:j]
+            i = j + 1
+        else:
+            i += 1
+
+
+def copy_run_project(src: str, dest_dir: str, name: str = "run.toml"):
+    """Copy run file src with every file it names (maps, curves, included
+    files, a continue_from result) and its NOTE.md into dest_dir: maps in
+    maps/, curves in curves/, other files in data/, the result in output/.
+    The paths in the copies are rewritten for the new run folder.
+    Returns (new run file, copied files, paths not found)."""
+    src = os.path.abspath(src)
+    dest_dir = os.path.abspath(dest_dir)
+    base = run_dir_for(src)
+    dest_run = os.path.join(dest_dir, name)
+    new_base = run_dir_for(dest_run)
+    placed: Dict[str, str] = {}       # source file -> copy
+    missing: List[str] = []
+
+    def rel(p):
+        return os.path.relpath(p, new_base).replace(os.sep, "/")
+
+    def place(p):
+        p = os.path.realpath(p)
+        if p in placed:
+            return placed[p]
+        ext = os.path.splitext(p)[1].lower()
+        sub = os.path.join(dest_dir, _PROJECT_SUBDIR.get(ext, "data"))
+        os.makedirs(sub, exist_ok=True)
+        stem, e = os.path.splitext(os.path.basename(p))
+        target, k = os.path.join(sub, stem + e), 2
+        while target in placed.values():
+            target = os.path.join(sub, f"{stem}_{k}{e}")
+            k += 1
+        placed[p] = target
+        if ext == ".toml":
+            text = rewrite(Path(p).read_text(encoding="utf-8"), False)
+            Path(target).write_text(text, encoding="utf-8")
+        else:
+            import shutil
+            shutil.copyfile(p, target)
+        return target
+
+    def rewrite(text, is_run):
+        out = []
+        for line in text.splitlines(keepends=True):
+            key = line.split("=", 1)[0].strip() if "=" in line else ""
+            pieces, last = [], 0
+            for a, b, s in _toml_string_spans(line):
+                new = None
+                if is_run and key == "output":
+                    new = rel(os.path.join(dest_dir, "output",
+                                           os.path.basename(s)))
+                elif s:
+                    p = s if os.path.isabs(s) else os.path.join(base, s)
+                    if os.path.isfile(p):
+                        new = rel(place(p))
+                    elif ("/" in s or "\\" in s or os.path.splitext(s)[1]
+                          .lower() in (".grid", ".gridb", ".toml", ".xyz",
+                                       ".txt", ".dat", ".irap", ".evg")):
+                        missing.append(s)
+                if new is not None:
+                    pieces.append(line[last:a] + '"' + new + '"')
+                    last = b
+            pieces.append(line[last:])
+            out.append("".join(pieces))
+        return "".join(out)
+
+    os.makedirs(dest_dir, exist_ok=True)
+    text = rewrite(Path(src).read_text(encoding="utf-8"), True)
+    # Comments naming the old run file or run folder
+    old_rel = os.path.relpath(src, base).replace(os.sep, "/")
+    new_rel = rel(dest_run)
+    text = "".join(
+        ln.replace(old_rel, new_rel).replace(
+            f"the {os.path.basename(base)} folder",
+            f"the {os.path.basename(new_base)} folder")
+        if ln.lstrip().startswith("#") else ln
+        for ln in text.splitlines(keepends=True))
+    Path(dest_run).write_text(text, encoding="utf-8")
+    note = os.path.join(os.path.dirname(src), "NOTE.md")
+    if os.path.isfile(note) and not os.path.exists(
+            os.path.join(dest_dir, "NOTE.md")):
+        import shutil
+        shutil.copyfile(note, os.path.join(dest_dir, "NOTE.md"))
+    return dest_run, sorted(placed.values()), missing
+
+
+def result_path_for(run_file: str, run_dir: Optional[str] = None) -> str:
+    """The result file a run file writes (its output key)"""
+    from sedarch.io.toml import parse_file
+    v = parse_file(run_file).find("output")
+    if v is None:
+        return ""
+    p = v.text
+    return p if os.path.isabs(p) else os.path.normpath(
+        os.path.join(run_dir or run_dir_for(run_file), p))
+
+
+def summary_png_for(result: str) -> str:
+    """Summary figure beside a result: summary.png for result.*, else
+    <name>_summary.png"""
+    d, stem = os.path.split(os.path.splitext(result)[0])
+    return os.path.join(d, "summary.png" if stem == "result"
+                        else stem + "_summary.png")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CHECK WIDGET — measures, expected result (NOTE.md) and summary figure
+# ─────────────────────────────────────────────────────────────────────────────
+
+_NOTE_HINT = (
+    "No NOTE.md beside the run file.\n\n"
+    "Use **Edit Note** to write the setting, the nearest real-world analog "
+    "and what you expect to see (thickness, composition, shoreline "
+    "movement). It is kept as NOTE.md beside the run file, so the measures "
+    "can be compared with it after every run.")
+
+_NOTE_TEMPLATE = (
+    "# {title}\n\n**Setting.** \n\n**Nearest analog.** \n\n"
+    "**What to check.** \n")
+
+
+class CheckWidget(QWidget):
+    """Measures of a result next to the expected result written in the
+    NOTE.md beside its run file, and the summary figure: maps, thickness,
+    composition and two sections."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._result = None
+        self._build_ui()
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(6, 6, 6, 6)
+        root.setSpacing(6)
+
+        bar = QGridLayout()
+        bar.setHorizontalSpacing(6)
+        self.res_edit = QLineEdit()
+        self.res_edit.setPlaceholderText("result file (.grid or .gridb)")
+        b1 = QPushButton("…"); b1.setFixedWidth(30)
+        b1.clicked.connect(self._browse_result)
+        self.run_edit = QLineEdit()
+        self.run_edit.setPlaceholderText(
+            "run file (optional: its NOTE.md holds the expected result)")
+        b2 = QPushButton("…"); b2.setFixedWidth(30)
+        b2.clicked.connect(self._browse_run)
+        bar.addWidget(QLabel("Result"), 0, 0)
+        bar.addWidget(self.res_edit, 0, 1)
+        bar.addWidget(b1, 0, 2)
+        bar.addWidget(QLabel("Run file"), 1, 0)
+        bar.addWidget(self.run_edit, 1, 1)
+        bar.addWidget(b2, 1, 2)
+
+        self.ysec = QDoubleSpinBox(); self.xsec = QDoubleSpinBox()
+        for s in (self.ysec, self.xsec):
+            s.setDecimals(2); s.setSingleStep(0.5); s.setRange(0, 1e4)
+            s.setSuffix(" km"); s.setFixedWidth(95)
+        self.check_btn = QPushButton("🔎  Check")
+        self.check_btn.setObjectName("primary")
+        self.check_btn.clicked.connect(self._on_check)
+        self.save_btn = QPushButton("Save Figure…")
+        self.save_btn.clicked.connect(self._save_figure)
+        sec = QHBoxLayout()
+        sec.addWidget(QLabel("W–E section at y"))
+        sec.addWidget(self.ysec)
+        sec.addWidget(QLabel("S–N section at x"))
+        sec.addWidget(self.xsec)
+        sec.addStretch(1)
+        sec.addWidget(self.check_btn)
+        sec.addWidget(self.save_btn)
+        bar.addLayout(sec, 2, 0, 1, 3)
+        root.addLayout(bar)
+
+        split = QSplitter(Qt.Horizontal)
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        gb_m = QGroupBox("Measures")
+        mv = QVBoxLayout(gb_m)
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["Measure", "Value"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setWordWrap(True)
+        mv.addWidget(self.table)
+        lv.addWidget(gb_m, 3)
+
+        gb_n = QGroupBox("Expected result (NOTE.md beside the run file)")
+        nv = QVBoxLayout(gb_n)
+        from PySide6.QtWidgets import QTextBrowser
+        self.note_view = QTextBrowser()
+        self.note_view.setOpenExternalLinks(True)
+        nv.addWidget(self.note_view)
+        self.note_btn = QPushButton("Edit Note…")
+        self.note_btn.clicked.connect(self._edit_note)
+        nv.addWidget(self.note_btn)
+        lv.addWidget(gb_n, 2)
+        split.addWidget(left)
+
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        self.fig = Figure(figsize=(14, 9.5), facecolor="white")
+        self.canvas = FigureCanvas(self.fig)
+        self.canvas.setSizePolicy(QSizePolicy.Expanding,
+                                  QSizePolicy.Expanding)
+        rv.addWidget(NavToolbar(self.canvas, self))
+        rv.addWidget(self.canvas)
+        split.addWidget(right)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([420, 9999])
+        root.addWidget(split, 1)
+        self._show_note()
+
+    # ── Loading ──────────────────────────────────────────────────────────────
+
+    def check(self, result: str, run_file: str = ""):
+        """Check a result (run_file: the run file that wrote it)"""
+        self.res_edit.setText(result)
+        self.run_edit.setText(run_file or "")
+        self._result = None
+        self._on_check()
+
+    def _browse_result(self):
+        p, _ = QFileDialog.getOpenFileName(
+            self, "Result file", self.res_edit.text() or str(_samples_dir()),
+            "SedArch results (*.grid *.gridb);;All files (*)")
+        if p:
+            self.res_edit.setText(p)
+            self._result = None
+
+    def _browse_run(self):
+        p, _ = QFileDialog.getOpenFileName(
+            self, "Run file", self.run_edit.text() or str(_samples_dir()),
+            "TOML run files (*.toml);;All files (*)")
+        if p:
+            self.run_edit.setText(p)
+            self._show_note()
+
+    def _on_check(self):
+        path = self.res_edit.text().strip()
+        if not path or not os.path.isfile(path):
+            QMessageBox.warning(self, "Check", "Choose a result file "
+                                "(.grid or .gridb).")
+            return
+        import sedarch_check as SC
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            new = self._result is None or self._result.path != path
+            if new:
+                self._result = SC.Result(path)
+                y, x = self._result.default_sections()
+                cs = self._result.cellside / 1000
+                self.ysec.setRange(0, (self._result.ny - 1) * cs)
+                self.xsec.setRange(0, (self._result.nx - 1) * cs)
+                self.ysec.setValue(y)
+                self.xsec.setValue(x)
+            r = self._result
+            m = SC.measures(r)
+            self.table.setRowCount(len(m))
+            for i, (k, v) in enumerate(m.items()):
+                self.table.setItem(i, 0, QTableWidgetItem(k))
+                self.table.setItem(i, 1, QTableWidgetItem(v))
+            self.table.resizeRowsToContents()
+            self._show_note()
+            self._draw()
+            QApplication.processEvents()
+            self.table.resizeRowsToContents()
+        except Exception as e:
+            QMessageBox.critical(self, "Check", f"Cannot check the result:"
+                                 f"\n{type(e).__name__}: {e}")
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def _draw(self):
+        import matplotlib
+        import sedarch_check as SC
+        rc = {k: v for k, v in matplotlib.rcParamsDefault.items()
+              if k != "backend"}
+        self.fig.clear()
+        with matplotlib.rc_context(rc):
+            self.fig.set_facecolor("white")
+            title = self._result.title or Path(self._result.path).stem
+            SC.draw_summary(self.fig, self._result, title,
+                            self.ysec.value(), self.xsec.value())
+        self.canvas.draw_idle()
+
+    def _save_figure(self):
+        if self._result is None:
+            QMessageBox.information(self, "Save Figure", "Check a result "
+                                    "first.")
+            return
+        p, _ = QFileDialog.getSaveFileName(
+            self, "Save summary figure", summary_png_for(self._result.path),
+            "PNG (*.png);;PDF (*.pdf);;SVG (*.svg)")
+        if p:
+            self.fig.savefig(p, dpi=110, facecolor="white")
+
+    # ── Note ─────────────────────────────────────────────────────────────────
+
+    def _note_file(self) -> str:
+        run = self.run_edit.text().strip()
+        if run:
+            return os.path.join(os.path.dirname(os.path.abspath(run)),
+                                "NOTE.md")
+        return ""
+
+    def _show_note(self):
+        p = self._note_file()
+        self.note_btn.setEnabled(bool(p))
+        if not p:
+            self.note_view.setMarkdown(
+                "Give the run file to see the expected result written in "
+                "its NOTE.md.")
+        elif os.path.isfile(p):
+            self.note_view.setMarkdown(
+                Path(p).read_text(encoding="utf-8", errors="replace"))
+        else:
+            self.note_view.setMarkdown(_NOTE_HINT)
+
+    def _edit_note(self):
+        p = self._note_file()
+        if not p:
+            return
+        if os.path.isfile(p):
+            text = Path(p).read_text(encoding="utf-8", errors="replace")
+        else:
+            title = ""
+            try:
+                from sedarch.io.toml import parse_file
+                v = parse_file(self.run_edit.text().strip()).find("title")
+                title = v.text if v is not None else ""
+            except Exception:
+                pass
+            text = _NOTE_TEMPLATE.format(
+                title=title or Path(self.run_edit.text()).stem)
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Edit {p}")
+        dlg.resize(640, 480)
+        v = QVBoxLayout(dlg)
+        ed = QTextEdit()
+        ed.setAcceptRichText(False)
+        ed.setPlainText(text)
+        ed.setFont(QFont("Menlo, Consolas, monospace", 11))
+        v.addWidget(ed)
+        bb = QDialogButtonBox(QDialogButtonBox.Save |
+                              QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if dlg.exec() == QDialog.Accepted:
+            try:
+                Path(p).write_text(ed.toPlainText(), encoding="utf-8")
+            except OSError as e:
+                QMessageBox.critical(self, "Note", f"Cannot save:\n{e}")
+            self._show_note()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# BATCH WIDGET — several runs, in turn or in parallel
+# ─────────────────────────────────────────────────────────────────────────────
+
+class BatchWidget(QWidget):
+    """A list of run files run as separate processes (python -m sedarch),
+    one at a time or several in parallel, each from its own run folder.
+    After each run the summary figure can be written beside its result."""
+
+    check_requested = Signal(str, str)    # result, run file
+    open_requested = Signal(str)          # run file
+
+    COLS = ["Run file", "Status", "Time", "Result"]
+
+    def __init__(self, sedarch_path: str, parent=None):
+        super().__init__(parent)
+        self.sedarch_path = sedarch_path
+        self._jobs: List[Dict[str, Any]] = []
+        self._running = False
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._build_ui()
+
+    def _build_ui(self):
+        from PySide6.QtCore import QProcess  # noqa: F401
+        root = QVBoxLayout(self)
+        root.setContentsMargins(6, 6, 6, 6)
+        root.setSpacing(6)
+
+        row = QHBoxLayout()
+        for text, fn in (("Add Files…", self._add_files),
+                         ("Add Folder…", self._add_folder),
+                         ("Remove", self._remove),
+                         ("▲", lambda: self._move(-1)),
+                         ("▼", lambda: self._move(1)),
+                         ("Clear", self._clear)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            if text in ("▲", "▼"):
+                b.setFixedWidth(34)
+            row.addWidget(b)
+        row.addStretch(1)
+        row.addWidget(QLabel("Runs at a time"))
+        self.jobs_spin = QSpinBox()
+        self.jobs_spin.setRange(1, max(1, os.cpu_count() or 1))
+        self.jobs_spin.setValue(1)
+        self.jobs_spin.setToolTip(
+            "1 runs the files in turn, in list order (needed when a run "
+            "continues from the result of the one before); more runs them "
+            "in parallel")
+        row.addWidget(self.jobs_spin)
+        self.fig_chk = QCheckBox("Write summary figure")
+        self.fig_chk.setChecked(True)
+        self.fig_chk.setToolTip(
+            "After each run write the summary figure beside the result "
+            "(summary.png, or <result>_summary.png)")
+        row.addWidget(self.fig_chk)
+        self.run_btn = QPushButton("▶  Run All")
+        self.run_btn.setObjectName("primary")
+        self.run_btn.clicked.connect(self._run_all)
+        self.stop_btn = QPushButton("⬛  Stop")
+        self.stop_btn.setObjectName("danger")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.clicked.connect(self._stop)
+        row.addWidget(self.run_btn)
+        row.addWidget(self.stop_btn)
+        root.addLayout(row)
+
+        split = QSplitter(Qt.Vertical)
+        self.table = QTableWidget(0, len(self.COLS))
+        self.table.setHorizontalHeaderLabels(self.COLS)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        for c in (1, 2):
+            hh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.setTextElideMode(Qt.ElideMiddle)
+        self.table.itemSelectionChanged.connect(self._show_log)
+        self.table.cellDoubleClicked.connect(lambda r, c: self._check(r))
+        split.addWidget(self.table)
+
+        bottom = QWidget()
+        bv = QVBoxLayout(bottom)
+        bv.setContentsMargins(0, 0, 0, 0)
+        brow = QHBoxLayout()
+        self.summary_lbl = QLabel("No runs")
+        self.summary_lbl.setObjectName("subheading")
+        brow.addWidget(self.summary_lbl)
+        brow.addStretch(1)
+        b = QPushButton("🔎  Check Selected")
+        b.clicked.connect(lambda: self._check(self.table.currentRow()))
+        brow.addWidget(b)
+        b = QPushButton("Open in Editor")
+        b.clicked.connect(self._open)
+        brow.addWidget(b)
+        bv.addLayout(brow)
+        self.log = QTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setFont(QFont("Menlo, Consolas, monospace", 10))
+        bv.addWidget(self.log)
+        split.addWidget(bottom)
+        split.setSizes([300, 250])
+        root.addWidget(split, 1)
+
+    # ── List ─────────────────────────────────────────────────────────────────
+
+    def add_files(self, paths):
+        known = {j["file"] for j in self._jobs}
+        for p in paths:
+            p = os.path.abspath(p)
+            if p in known:
+                continue
+            known.add(p)
+            self._jobs.append({"file": p, "status": "waiting", "log": "",
+                               "result": "", "t0": 0.0, "dt": 0.0,
+                               "proc": None})
+        self._refresh()
+
+    def _add_files(self):
+        ps, _ = QFileDialog.getOpenFileNames(
+            self, "Run files", str(_samples_dir()),
+            "TOML run files (*.toml);;All files (*)")
+        if ps:
+            self.add_files(ps)
+
+    def _add_folder(self):
+        d = QFileDialog.getExistingDirectory(
+            self, "Folder with run files (searched with its subfolders)",
+            str(_samples_dir()))
+        if not d:
+            return
+        from sedarch.io.toml import parse_file
+        found = []
+        for dirpath, dirs, files in os.walk(d):
+            dirs.sort()
+            for f in sorted(files):
+                if not f.lower().endswith(".toml"):
+                    continue
+                p = os.path.join(dirpath, f)
+                try:            # run files have an output; curves do not
+                    if parse_file(p).find("output") is not None:
+                        found.append(p)
+                except Exception:
+                    pass
+        if not found:
+            QMessageBox.information(self, "Batch", "No run files (TOML "
+                                    "files with an output) in that folder.")
+        self.add_files(found)
+
+    def _selected_rows(self):
+        return sorted({i.row() for i in self.table.selectedIndexes()})
+
+    def _remove(self):
+        for r in reversed(self._selected_rows()):
+            if self._jobs[r]["status"] != "running":
+                del self._jobs[r]
+        self._refresh()
+
+    def _move(self, d):
+        rows = self._selected_rows()
+        if len(rows) != 1 or self._running:
+            return
+        r = rows[0]
+        s = r + d
+        if 0 <= s < len(self._jobs):
+            self._jobs[r], self._jobs[s] = self._jobs[s], self._jobs[r]
+            self._refresh()
+            self.table.selectRow(s)
+
+    def _clear(self):
+        if self._running:
+            return
+        self._jobs.clear()
+        self._refresh()
+        self.log.clear()
+
+    def _refresh(self):
+        colors = {"done": SUCCESS, "failed": DANGER, "stopped": WARNING,
+                  "running": ACCENT, "checking": ACCENT}
+        self.table.setRowCount(len(self._jobs))
+        for r, j in enumerate(self._jobs):
+            dt = j["dt"] if j["status"] not in ("running", "checking") \
+                else time.time() - j["t0"]
+            status = j["status"]
+            if status == "running" and j.get("step"):
+                status = f"running  {j['step']}"
+            vals = [self._short(j["file"]), status,
+                    f"{int(dt) // 60:02d}:{int(dt) % 60:02d}" if dt else "",
+                    self._short(j["result"])]
+            for c, v in enumerate(vals):
+                it = self.table.item(r, c)
+                if it is None:
+                    it = QTableWidgetItem()
+                    self.table.setItem(r, c, it)
+                it.setText(v)
+                it.setToolTip(v)
+                if c == 1:
+                    it.setForeground(QColor(colors.get(j["status"],
+                                                       TEXT_SEC)))
+        n = len(self._jobs)
+        cnt = {s: sum(j["status"] == s for j in self._jobs)
+               for s in ("done", "failed", "stopped", "running",
+                         "checking", "waiting")}
+        self.summary_lbl.setText(
+            f"{n} run files  ·  {cnt['done']} done  ·  "
+            f"{cnt['running'] + cnt['checking']} running  ·  "
+            f"{cnt['waiting']} waiting"
+            + (f"  ·  {cnt['failed']} failed" if cnt["failed"] else "")
+            + (f"  ·  {cnt['stopped']} stopped" if cnt["stopped"] else "")
+            if n else "No runs")
+
+    @staticmethod
+    def _short(p: str) -> str:
+        """Path relative to the project folder when inside it"""
+        if not p:
+            return ""
+        here = str(Path(__file__).parent.resolve())
+        a = os.path.abspath(p)
+        return os.path.relpath(a, here) if a.startswith(here + os.sep) else a
+
+    def _show_log(self):
+        r = self.table.currentRow()
+        if 0 <= r < len(self._jobs):
+            self.log.setPlainText(self._jobs[r]["log"])
+            self.log.moveCursor(QTextCursor.End)
+
+    # ── Running ──────────────────────────────────────────────────────────────
+
+    def _env(self):
+        from PySide6.QtCore import QProcessEnvironment
+        env = QProcessEnvironment.systemEnvironment()
+        paths = [self.sedarch_path, str(Path(__file__).parent)]
+        old = env.value("PYTHONPATH", "")
+        env.insert("PYTHONPATH", os.pathsep.join(
+            [p for p in paths if p] + ([old] if old else [])))
+        env.insert("PYTHONUNBUFFERED", "1")
+        env.remove("WSC_RP")      # paths are taken from the run folder
+        return env
+
+    def _run_all(self):
+        if self._running:
+            return
+        if not self._jobs:
+            QMessageBox.information(self, "Batch", "Add run files first.")
+            return
+        # Run the files not done yet; when all are done, run them all again
+        todo = [j for j in self._jobs if j["status"] != "done"] or self._jobs
+        for j in todo:
+            j.update(status="waiting", log="", dt=0.0, result="")
+        self._running = True
+        self.run_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self._timer.start(1000)
+        self._refresh()
+        self._fill_slots()
+
+    def _fill_slots(self):
+        busy = sum(j["status"] in ("running", "checking")
+                   for j in self._jobs)
+        for j in self._jobs:
+            if not self._running or busy >= self.jobs_spin.value():
+                break
+            if j["status"] == "waiting" and self._start(j):
+                busy += 1
+        if busy == 0:
+            self._finish()
+
+    def _start(self, j):
+        from PySide6.QtCore import QProcess
+        run_dir = run_dir_for(j["file"])
+        try:
+            j["result"] = result_path_for(j["file"], run_dir)
+        except Exception as e:
+            j.update(status="failed", log=f"Cannot read the run file:\n{e}")
+            self._refresh()
+            return False
+        p = QProcess(self)
+        p.setProcessEnvironment(self._env())
+        p.setWorkingDirectory(run_dir)
+        p.setProcessChannelMode(QProcess.MergedChannels)
+        p.readyReadStandardOutput.connect(lambda: self._read(j))
+        p.finished.connect(lambda code, st: self._run_done(j, code))
+        j.update(status="running", proc=p, t0=time.time(), dt=0.0, step="",
+                 log=f"$ python -m sedarch {j['file']}\n"
+                     f"  (run folder {run_dir})\n")
+        p.start(sys.executable, ["-m", "sedarch", j["file"]])
+        self._refresh()
+        return True
+
+    def _read(self, j):
+        p = j["proc"]
+        if p is None:
+            return
+        j["log"] += bytes(p.readAllStandardOutput()).decode(
+            "utf-8", "replace")
+        m = re.findall(r"cycle = (\d+) of (\d+)", j["log"][-2000:])
+        if m and j["status"] == "running":
+            j["step"] = f"{m[-1][0]}/{m[-1][1]}"
+        r = self._jobs.index(j) if j in self._jobs else -1
+        if r == self.table.currentRow():
+            self._show_log()
+
+    def _run_done(self, j, code):
+        self._read(j)
+        j["proc"] = None
+        j["dt"] = time.time() - j["t0"]
+        if j["status"] == "stopped":
+            pass
+        elif code != 0 or "Run completed normally" not in j["log"]:
+            j["status"] = "failed"
+        elif self.fig_chk.isChecked() and os.path.isfile(j["result"]):
+            self._start_check(j)
+            return
+        else:
+            j["status"] = "done"
+        self._refresh()
+        self._show_log()
+        self._fill_slots()
+
+    def _start_check(self, j):
+        from PySide6.QtCore import QProcess
+        png = summary_png_for(j["result"])
+        p = QProcess(self)
+        p.setProcessEnvironment(self._env())
+        p.setProcessChannelMode(QProcess.MergedChannels)
+        p.readyReadStandardOutput.connect(lambda: self._read(j))
+        p.finished.connect(lambda code, st: self._check_done(j, code))
+        j.update(status="checking", proc=p)
+        j["log"] += f"\nMeasures ({os.path.basename(j['result'])}):\n"
+        p.start(sys.executable, [str(Path(__file__).parent /
+                                     "sedarch_check.py"),
+                                 j["result"], "--png", png])
+        self._refresh()
+
+    def _check_done(self, j, code):
+        self._read(j)
+        j["proc"] = None
+        j["dt"] = time.time() - j["t0"]
+        if j["status"] != "stopped":
+            j["status"] = "done"
+            if code == 0:
+                j["log"] += f"Summary figure: {summary_png_for(j['result'])}\n"
+            else:
+                j["log"] += "(the summary figure could not be written)\n"
+        self._refresh()
+        self._show_log()
+        self._fill_slots()
+
+    def _stop(self):
+        self._running = False
+        for j in self._jobs:
+            if j["proc"] is not None:
+                j["status"] = "stopped"
+                j["proc"].kill()
+        self._finish()
+
+    def _finish(self):
+        self._running = False
+        self._timer.stop()
+        self.run_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        self._refresh()
+
+    def _tick(self):
+        self._refresh()
+
+    def is_running(self) -> bool:
+        return self._running
+
+    # ── Selected row ─────────────────────────────────────────────────────────
+
+    def _check(self, r):
+        if not (0 <= r < len(self._jobs)):
+            return
+        j = self._jobs[r]
+        res = j["result"]
+        if not res:
+            try:
+                res = result_path_for(j["file"])
+            except Exception:
+                res = ""
+        if not res or not os.path.isfile(res):
+            QMessageBox.information(self, "Check", "That run has no result "
+                                    "yet.")
+            return
+        self.check_requested.emit(res, j["file"])
+
+    def _open(self):
+        r = self.table.currentRow()
+        if 0 <= r < len(self._jobs):
+            self.open_requested.emit(self._jobs[r]["file"])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # VISUALIZATION WIDGET
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -2655,6 +3444,8 @@ class MainWindow(QMainWindow):
         self.runner  = RunWidget(self._sedarch_path)
         self.viz     = VizWidget()
         self.compare = CompareWidget()
+        self.checker = CheckWidget()
+        self.batch   = BatchWidget(self._sedarch_path)
 
         # Menu (built after widgets so signal connections work)
         self._build_menu()
@@ -2663,10 +3454,14 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.runner,  "▶  Run")
         self.tabs.addTab(self.viz,     "📊  Visualize")
         self.tabs.addTab(self.compare, "⚖  Compare")
+        self.tabs.addTab(self.checker, "🔎  Check")
+        self.tabs.addTab(self.batch,   "⏩  Batch Run")
 
         # Wire signals
         self.editor.file_saved.connect(self._on_file_saved)
         self.runner.run_complete.connect(self._on_run_complete)
+        self.batch.check_requested.connect(self._check_result)
+        self.batch.open_requested.connect(self._open_in_editor)
 
         # Quick-send input path from editor → runner
         self.editor.save_btn.clicked.connect(
@@ -2687,6 +3482,14 @@ class MainWindow(QMainWindow):
         act_open = QAction("Open Input…", self)
         act_save = QAction("Save",        self)
         act_load_out = QAction("Load Output…", self)
+        act_copy = QAction("Copy Run as New Project…", self)
+        act_copy.setToolTip("Copy the run file with its maps, curves and "
+                            "note into a new folder")
+        act_copy.triggered.connect(self._copy_project)
+        act_check = QAction("Check Result…", self)
+        act_check.triggered.connect(lambda: (
+            self.tabs.setCurrentWidget(self.checker),
+            self.checker._browse_result()))
         act_quit = QAction("Quit",        self)
         act_new.setShortcut(QKeySequence.New)
         act_open.setShortcut(QKeySequence.Open)
@@ -2699,8 +3502,8 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentIndex(2),
             self.viz._on_load()))
         act_quit.triggered.connect(self.close)
-        for a in [act_new, act_open, act_save, act_load_out,
-                  None, act_quit]:
+        for a in [act_new, act_open, act_save, act_copy, None,
+                  act_load_out, act_check, None, act_quit]:
             if a is None:
                 file_menu.addSeparator()
             else:
@@ -2717,6 +3520,14 @@ class MainWindow(QMainWindow):
         act_stop.triggered.connect(self.runner._stop_run)
         run_menu.addAction(act_run)
         run_menu.addAction(act_stop)
+        run_menu.addSeparator()
+        act_batch_add = QAction("Add Current Run File to Batch", self)
+        act_batch_add.triggered.connect(self._add_to_batch)
+        act_batch = QAction("Batch Run…", self)
+        act_batch.triggered.connect(
+            lambda: self.tabs.setCurrentWidget(self.batch))
+        run_menu.addAction(act_batch_add)
+        run_menu.addAction(act_batch)
 
         # Settings
         set_menu = mb.addMenu("Settings")
@@ -2739,14 +3550,77 @@ class MainWindow(QMainWindow):
     def _on_run_complete(self, output_path: str):
         self.status.showMessage(f"✓ Run complete  ·  Output: {output_path}")
         if output_path and os.path.exists(output_path):
-            reply = QMessageBox.question(
-                self, "Run Complete",
-                f"Simulation finished!\n\nOutput: {output_path}\n\n"
-                "Load result in Visualizer?",
-                QMessageBox.Yes | QMessageBox.No)
-            if reply == QMessageBox.Yes:
-                self.viz.load_result(output_path)
-                self.tabs.setCurrentIndex(2)
+            # Load the result in the viewer and show its check: measures,
+            # expected result and summary figure
+            self.viz.load_result(output_path)
+            self._check_result(output_path,
+                               self.runner.input_edit.text().strip())
+
+    def _check_result(self, result: str, run_file: str = ""):
+        self.tabs.setCurrentWidget(self.checker)
+        QApplication.processEvents()
+        self.checker.check(result, run_file)
+
+    def _open_in_editor(self, path: str):
+        self.editor.load_file(path)
+        self.runner.set_input(path)
+        self.tabs.setCurrentWidget(self.editor)
+
+    def _add_to_batch(self):
+        p = self.editor.get_input_path() or \
+            self.runner.input_edit.text().strip()
+        if not p or not os.path.isfile(p):
+            QMessageBox.information(self, "Batch", "Open or save a run file "
+                                    "first.")
+            return
+        self.batch.add_files([p])
+        self.tabs.setCurrentWidget(self.batch)
+
+    def _copy_project(self):
+        src = self.editor.get_input_path()
+        if not src or not os.path.isfile(src):
+            QMessageBox.information(self, "Copy Run", "Open or save a run "
+                                    "file first.")
+            return
+        try:
+            on_disk = Path(src).read_text(encoding="utf-8")
+        except OSError:
+            on_disk = ""
+        if on_disk != self.editor.raw_edit.toPlainText():
+            r = QMessageBox.question(
+                self, "Copy Run", "The run file has unsaved changes. Save "
+                "it first?", QMessageBox.Save | QMessageBox.Cancel)
+            if r != QMessageBox.Save:
+                return
+            self.editor._on_save()
+        dest = QFileDialog.getExistingDirectory(
+            self, "Folder for the new project (create a new one here)",
+            str(Path(src).parent.parent))
+        if not dest:
+            return
+        if os.path.abspath(dest) == os.path.dirname(os.path.abspath(src)):
+            QMessageBox.warning(self, "Copy Run", "Choose a folder other "
+                                "than the one of the run file.")
+            return
+        if os.path.exists(os.path.join(dest, "run.toml")) and \
+                QMessageBox.question(
+                    self, "Copy Run", f"{dest} already holds a run.toml. "
+                    "Replace it (and files of the same name in maps/ and "
+                    "curves/)?") != QMessageBox.Yes:
+            return
+        try:
+            new, files, missing = copy_run_project(src, dest)
+        except Exception as e:
+            QMessageBox.critical(self, "Copy Run", f"Cannot copy:\n{e}")
+            return
+        self._open_in_editor(new)
+        msg = (f"New run file:\n{new}\n\n{len(files)} files copied "
+               "(maps/, curves/, data/); the result goes to output/.")
+        if missing:
+            msg += ("\n\nNot found, left as they were:\n  " +
+                    "\n  ".join(missing))
+        QMessageBox.information(self, "Copy Run", msg)
+        self.status.showMessage(f"New project: {new}")
 
     def _set_sedarch_path(self):
         d = QFileDialog.getExistingDirectory(
@@ -2756,6 +3630,7 @@ class MainWindow(QMainWindow):
             self._sedarch_path = d
             self.runner.sedarch_path = d
             self.runner.sedarch_edit.setText(d)
+            self.batch.sedarch_path = d
             self._settings.setValue("sedarch_path", d)
 
     def _about(self):

@@ -4,7 +4,7 @@
 
 **Nearest analog.** Sao Francisco delta, Brazil.
 
-**What to check.** Smooth arcuate to cuspate shoreline, sand concentrated in a belt along the coast, shoreline advancing about 2 km at the river mouth, mud pushed offshore. Waves breaking on the steep shelf break also build a sand ridge there (a model effect).
+**What to check.** Smooth arcuate to cuspate shoreline, sand concentrated in a belt along the coast, shoreline advancing about 2 km at the river mouth, mud pushed offshore; sand that escapes the coast collects at the foot of the shelf break.
 
 Run (from `SedArch_Python_GUI_v1`):
 

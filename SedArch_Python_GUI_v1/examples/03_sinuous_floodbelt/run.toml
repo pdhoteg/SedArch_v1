@@ -31,9 +31,9 @@ level_curve = { include = "examples/03_sinuous_floodbelt/curves/disp_level.toml"
 factor = 1
 rework_factor = 0.05
 sources = [  # x (m), y (m), water (m3/s), sediment of each type (m3/s)
-  [100, 5000, 300, 0.0002, 0.004, 0.012],
+  [100, 5000, 2000, 0.0008, 0.016, 0.048],
 ]
 
 [[tectonics]]
-factor = -0.1  # m/ka, slow subsidence stacks the belts
+factor = -0.3  # m/ka, subsidence stacks the belts
 map = "examples/03_sinuous_floodbelt/maps/subsidence.grid"

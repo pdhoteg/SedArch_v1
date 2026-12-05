@@ -38,5 +38,5 @@ sources = [  # x (m), y (m), water (m3/s), sediment of each type (m3/s)
 factor = 1
 sed_factor = 0.3  # waves move sediment
 sources = [  # azimuth (deg), amplitude (m), period (s)
-  [90, 2, 10],
+  [90, 1.5, 8],
 ]

@@ -1,10 +1,10 @@
 # Sinuous floodbelt: a suspended-load river on a low plain
 
-**Setting.** One mud-rich river, weak reworking, slow subsidence.
+**Setting.** One large mud-rich river, weak reworking, subsidence.
 
 **Nearest analog.** Lower Mississippi alluvial valley, USA.
 
-**What to check.** Thin (1-2 m) meander belt with scroll-like loops, sand ribbons in floodplain mud, mud > 50 % of the fill, the belt shifting by avulsion.
+**What to check.** Meander belt about 1-2 km wide and 2-3 m thick, sand ribbons and point-bar sands in floodplain mud, mud > 50 % of the fill, the belt aggrading and shifting by avulsion.
 
 Run (from `SedArch_Python_GUI_v1`):
 

@@ -35,7 +35,7 @@ to build, run, visualise and compare simulations.
 | **Processes** | Dispersion · Channels (rework, sub-basins) · Growth · Waves · Sea level · Tectonics · Faults |
 | **Input** | TOML run files; maps as `.grid`; bathymetry import from X Y Z points or IRAP grids |
 | **Output** | `.grid` (text) or `.gridb` (binary) results; PNG export at 200 dpi |
-| **GUI** | PySide6 (Qt 6): TOML editor with curve editors, runner with live preview, viewer, run comparison |
+| **GUI** | PySide6 (Qt 6): TOML editor with curve editors, runner with live preview, batch runs, result check against the expected result, viewer, run comparison |
 | **Visualisation** | 9 plot types: maps, cross-sections, time series, strat columns, net-change maps |
 | **Speed** | Optional numba compilation: the 160 × 100-node examples run in seconds to a few minutes |
 | **Reproducible** | float32 arithmetic in a fixed order: the same input gives the same output file, with or without numba |
@@ -94,6 +94,7 @@ python -m sedarch examples/04_birdsfoot_lobes/run.toml
 ```
 SedArch_Python_GUI_v1/
 ├── sedarch_gui.py          # GUI application
+├── sedarch_check.py        # measures and summary figure of a result
 ├── sedarch/                # simulation engine
 │   ├── cli.py, __main__.py # command line: python -m sedarch run.toml
 │   ├── model/              # Simulation (step loop), ModelInput (parameters)
@@ -157,10 +158,60 @@ Execute the simulation and watch it progress in real time.
 3. The **progress bar** and **elapsed timer** update every step.
 4. The **live topography preview** (right panel) refreshes after every step — shoreline contour dashed.
 5. All simulation output is captured in the **Log** panel.
-6. On completion a dialog offers to load the output directly into the Visualizer.
+6. On completion the result is loaded in the Visualizer and checked in the **Check** tab.
 7. **⬛ Stop** stops after the current step; the steps written so far stay in the output file.
 
 A run in the GUI writes the same output file as `python -m sedarch` run from the run folder.
+
+---
+
+### Copy a run as a new project
+
+**File → Copy Run as New Project…** copies the run file open in the editor into a folder
+you choose, with every file it names: maps go to `maps/`, curves and included files to
+`curves/`, other files (a `continue_from` result, imported surfaces) to `data/`, and its
+`NOTE.md`. The paths in the copies are rewritten for the new folder and the result goes to
+`output/`. The new run file opens in the editor, ready to change and run — an easy way to
+start from an example or from any earlier run.
+
+---
+
+### 🔎 Check tab
+
+Judge a result against what it should show. After every run from the Run tab (or with
+**File → Check Result…**, or *Check Selected* in Batch Run) the tab shows:
+
+| Panel | Content |
+|---|---|
+| **Measures** | time span, sea level, deposit volume, net erosion, area with > 1 m deposit, maximum thickness, composition, shoreline position and its advance or retreat, slope on the deposit |
+| **Expected result** | the `NOTE.md` beside the run file: setting, nearest real-world analog and what to check. **Edit Note…** writes or changes it for any run |
+| **Summary figure** | initial and final surface with the shorelines, net deposit thickness, deposit composition, and a west–east and a south–north section coloured by composition with time lines |
+
+The section lines can be moved (in km) and the figure saved as PNG, PDF or SVG. The same
+measures and figure are available on the command line:
+
+```bash
+python sedarch_check.py examples/08_ooid_ramp/output/result.gridb --png summary.png
+```
+
+---
+
+### ⏩ Batch Run tab
+
+Run several run files, one after another or in parallel.
+
+1. **Add Files…** or **Add Folder…** (every TOML file with an `output` in the folder and its
+   subfolders); **Run → Add Current Run File to Batch** adds the file open in the editor.
+2. Order them with ▲ ▼ and set **Runs at a time**: 1 runs them in turn, in list order (use
+   it when a run continues from the result of the one before); more run them in parallel.
+3. **▶ Run All** — each file runs as `python -m sedarch` from its own run folder. The table
+   shows each run's status, step and time; the log of the selected run is shown below.
+4. With **Write summary figure** on, each result gets its measures (in the log) and a
+   summary figure beside it (`summary.png`, or `<result>_summary.png`).
+5. Double-click a run (or *Check Selected*) to open it in the Check tab; *Open in Editor*
+   opens its run file. **⬛ Stop** stops the runs in progress.
+
+Run All runs the files not done yet; when all are done it runs them all again.
 
 ---
 
@@ -305,6 +356,7 @@ sim.run()
 | `Ctrl+N` | New run file |
 | `Ctrl+O` | Open TOML run file |
 | `Ctrl+S` | Save current file |
+| `Ctrl+Q` | Quit |
 | `F5` | Start simulation |
 
 ---

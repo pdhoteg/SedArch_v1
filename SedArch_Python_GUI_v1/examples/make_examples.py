@@ -220,20 +220,20 @@ def braided_gravel_sheet():
 def sinuous_floodbelt():
     z = profile([0, 16], [12, 2]) + noise(0.25, 3, 6)  # 0.06 % slope
     z += valley(5.0, 1.5, 1.2)                          # broad valley axis
-    src = [[100, 5000, 300, 0.0002, 0.004, 0.012]]
+    src = [[100, 5000, 2000, 0.0008, 0.016, 0.048]]
     return dict(
         title='Sinuous floodbelt: a suspended-load river on a low plain',
-        process='one mud-rich river, weak reworking, slow subsidence',
+        process='one large mud-rich river, weak reworking, subsidence',
         analog='Lower Mississippi alluvial valley, USA',
-        check='Thin (1-2 m) meander belt with scroll-like loops, sand '
-              'ribbons in floodplain mud, mud > 50 % of the fill, the belt '
-              'shifting by avulsion.',
+        check='Meander belt about 1-2 km wide and 2-3 m thick, sand '
+              'ribbons and point-bar sands in floodplain mud, mud > 50 % '
+              'of the fill, the belt aggrading and shifting by avulsion.',
         maps={'bathymetry': ('BATHYMETRY', z),
               'subsidence': ('TECTONICS', np.ones_like(z))},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.0, 0.3, 0.7]) + _time(2, 50, -100) +
         _disp(0.02) + _channel(src, rework=0.05, comment='meandering river')
-        + '[[tectonics]]\nfactor = -0.1  # m/ka, slow subsidence stacks the '
+        + '[[tectonics]]\nfactor = -0.3  # m/ka, subsidence stacks the '
         'belts\nmap = "{D}/maps/subsidence.grid"\n')
 
 
@@ -280,13 +280,13 @@ def cuspate_wavefront():
         analog='Sao Francisco delta, Brazil',
         check='Smooth arcuate to cuspate shoreline, sand concentrated in a '
               'belt along the coast, shoreline advancing about 2 km at the '
-              'river mouth, mud pushed offshore. Waves breaking on the steep '
-              'shelf break also build a sand ridge there (a model effect).',
+              'river mouth, mud pushed offshore; sand that escapes the coast '
+              'collects at the foot of the shelf break.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(2, 50, 0) +
         _disp(0.04) + _channel(src, rework=0.05, comment='trunk river') +
-        _wave(90, 2.0, 10, 1.0, 0.3))
+        _wave(90, 1.5, 8, 1.0, 0.3))
 
 
 @example
@@ -636,18 +636,26 @@ def cyclothem_stack():
 
 @example
 def incised_valley_fill():
-    sl = [[0, 0], [20, -60], [70, -60], [100, 5]]
+    sl = [[0, 0], [20, -75], [70, -75], [100, 5]]
     z, toml, curves = _delta_run(21, sl, 0, 'sea level (time ka, m): fall, '
                                  'lowstand, rise', water=600,
                                  waves=False)
+    # Steeper shelf (25 m deep at the edge) and stronger channel erosion:
+    # the river cuts one valley across the exposed shelf
+    z = profile([0, 4, 11, 13, 16], [40, 0, -25, -70, -90]) + \
+        noise(0.3, 21, 6)
+    toml = toml.replace('[[channel]]  # trunk river\nfactor = 1\n',
+                        '[[channel]]  # trunk river\nfactor = 3\n')
     return dict(
         title='Incised valley fill: cut at lowstand, filled at rise',
-        process='60 m fall, long lowstand, 65 m rise',
+        process='75 m fall, long lowstand, 80 m rise',
         analog='Gironde estuary incised valley, France',
-        check='River cuts valleys (here a few m deep) across the exposed '
-              'shelf during the fall and feeds a lowstand wedge at the shelf '
-              'edge; the valleys fill with sand at the base and estuarine to '
-              'marine mud above as sea level rises.',
+        check='During the fall the river cuts a valley about 1 km wide and '
+              '5-8 m deep across the exposed shelf and feeds a thick sandy '
+              'lowstand wedge (up to 25-30 m) below the shelf edge; as sea '
+              'level rises the valley fills with sand at the base and '
+              'estuarine to marine mud above, partly filled as in the '
+              'Gironde today.',
         maps={'bathymetry': ('BATHYMETRY', z)}, curves=curves, toml=toml)
 
 

@@ -28,7 +28,7 @@ factor = 0.04  # m2/ka
 level_curve = { include = "examples/21_incised_valley_fill/curves/disp_level.toml" }
 
 [[channel]]  # trunk river
-factor = 1
+factor = 3
 rework_factor = 0.08
 sources = [  # x (m), y (m), water (m3/s), sediment of each type (m3/s)
   [100, 5000, 600, 0.002, 0.006, 0.009],
