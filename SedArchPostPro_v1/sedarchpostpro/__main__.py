@@ -20,7 +20,11 @@ TOOLS = [
     ('regrid', 'Regularize (rasterize) one property of a grid file'),
     ('rockprops', 'Thickness, depth of deposition, burial, porosity and '
      'other rock properties'),
+    ('sedfault', 'Fault throw, throw rate and growth strata along fault '
+     'traces'),
+    ('structure', 'Folds, thrusts and erosion along a west-east row'),
     ('wells', 'Extract virtual vertical wells from a result'),
+    ('wheeler', 'Wheeler diagram and systems tracts along a section'),
 ]
 
 

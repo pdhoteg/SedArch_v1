@@ -5,8 +5,8 @@ SedArchPostPro is a desktop application and a set of command-line tools for
 surfaces through time, cross-sections, sea-level curve, colour by lithology,
 thickness or any property) and runs the post-processing tools: present-day
 depth, porosity and permeability, virtual wells, sub-models, average maps,
-regridding, Monte Carlo statistics and export to GPM, ParaView, NetCDF, QGIS
-and CSV.
+regridding, Monte Carlo statistics, Wheeler diagrams and systems tracts, fault
+throw and growth strata, and export to GPM, ParaView, NetCDF, QGIS and CSV.
 
 It reads SedArch results (`.grid`, `.gridb`) and run files (`.toml`), and
 surfaces and models from other programs (X Y Z points, IRAP, Surfer, ESRI
@@ -28,7 +28,8 @@ The window has two tabs:
 - **Post-Processing** — a form for every tool (files, options and the parameters the tool
   reads from its TOML file), the command it runs, a log, and a viewer for the
   outputs: maps of `.grid` / `.gridb` files with a time-step slider, wells
-  (`.xyz`), HDF5 and NetCDF datasets, and ParaView files (opened in ParaView).
+  (`.xyz`), HDF5 and NetCDF datasets, figures (`.png`), tables (`.csv`) and
+  ParaView files (opened in ParaView).
 
 The two work together:
 
@@ -94,7 +95,7 @@ coloured by, in the 3-D view and the sections:
 | Elevation / the surface value | z of each surface (default for imported surfaces) |
 | Layer thickness | surface minus the surface below it |
 | SED*k* fraction | fraction of one sediment, 0 – 1 |
-| Other maps | maps stored with each time step: `ERG_MAP`, `ERG_VX`, `TECTONICS`, ... in `.grid`/`.gridb`; `EROSION`, `DEPODEPTH`, `WAVE_...`, `ERODABILITY...` in HDF5 models |
+| Other maps | maps stored with each time step: `ERG_MAP`, `ERG_VX`, `TECTONICS`, `FAULT_THROW`, `EROSION`, `EXHUMATION`, `FAULT_BURIED`, ... in `.grid`/`.gridb`; `EROSION`, `DEPODEPTH`, `WAVE_...`, `ERODABILITY...` in HDF5 models |
 
 Values are shown with a colour map (Viridis, Turbo, Terrain, Bathymetry,
 Rainbow, Cool–warm, Grey; **Rev.** reverses it) over their range in all
@@ -445,6 +446,9 @@ Choose all steps or the current one.
 | `modelexport` | Exports a model as ParaView grids, a ParaView time series or NetCDF | .vts / .pvd / .nc |
 | `gpmexport`   | Exports a model as an HDF5 file in the GPM layout | HDF5 |
 | `mcstats`     | Combines many model runs into mean and standard-deviation models | grid model |
+| `wheeler`     | Wheeler diagram, shoreline trajectory, systems tracts and key surfaces along a section | figure, CSV |
+| `sedfault`    | Throw, throw rate and growth strata along fault traces | figure, CSV |
+| `structure`   | Folds, thrust slip, exhumation and sediment buried under thrusts along a row | figure, CSV |
 
 ![Workflow](sedarchpostpro/docs_src/figures/workflow.png)
 
@@ -463,6 +467,36 @@ the wrong number of arguments prints its help. Every model file may be
 | `modelexport` | `model.grid out.pvd [out.vts out.nc ...] [--every n]` |
 | `gpmexport`   | `model.grid result.hdf5` |
 | `mcstats`     | `stats.grid run1.grid [run2.grid ...]` |
+| `wheeler`     | `model.grid out [x0 y0 x1 y1] [--min-thickness t] [--smooth n] [--no-figure]` |
+| `sedfault`    | `model.grid traces.toml\|traces.txt out [--offset d] [--tectonics] [--no-figure]` |
+| `structure`   | `model.grid out [--row y] [--x x0 x1] [--no-figure]` |
+
+`wheeler` takes a vertical section (default: west to east through the middle
+row) and classes every cell of it in every time step as hiatus, preserved
+deposit, deposit removed later or erosion; the Wheeler diagram shows them
+against time with the shoreline. The systems tract of each step follows from
+the shoreline move and the relative sea-level change at the shoreline: FSST
+(sea level falling), TST (rising, shoreline moving landward), LST or HST
+(rising, shoreline moving basinward, after a fall or after a transgression);
+the key surfaces (BSFR, SB, MRS, MFS) are where the tract changes. It writes
+`out.png`, `out_tracts.csv` and `out_cells.csv`.
+
+`sedfault` reads fault traces from a run file (its `[[fault]]` traces) or a
+text file (x y rows, one block per fault) and measures the displacement on
+both sides of each trace (from `FAULT_THROW`, or all tectonics with
+`--tectonics`): throw (up side less down side), throw rate, and the thickness
+of each layer on the down and up sides with the expansion index. It writes
+`out.png`, `out_summary.csv` (each fault and step) and `out_profiles.csv`
+(each point along the trace).
+
+`structure` measures a west-east row (default the middle one): for every
+horizon the largest dip (the forelimb of a fold), where it is, the width over
+which the dip is above half of it, the relief and the largest
+`HORIZON_SHIFT`; for every step where the largest `FAULT_THROW` of the row is
+(which thrust slipped); and along the row `EXHUMATION` (with `[maps] erosion =
+true`) and `FAULT_BURIED`, the sediment buried under thrust sheets (with
+`[structure] stack_thrusts`). `--x x0 x1` limits the dips to part of the row.
+It writes `out.png`, `out_horizons.csv`, `out_row.csv` and `out_throw.csv`.
 
 ### Quick start with the example models
 
@@ -483,12 +517,18 @@ python -m sedarchpostpro regrid      $I/dispersion.gridb $I/regrid_parm.toml wor
 python -m sedarchpostpro modelexport work/post.gridb work/model.pvd work/model.vts work/model.nc
 python -m sedarchpostpro gpmexport   $I/dispersion.gridb work/model.hdf5
 python -m sedarchpostpro mcstats     work/stats.gridb $I/dispersion.gridb $I/dispersion_run2.gridb
+python -m sedarchpostpro wheeler     $I/dispersion.gridb work/wheeler
+python -m sedarchpostpro sedfault    $I/relay_ramp_rift.gridb $I/relay_ramp_rift_faults.txt work/faults
+python -m sedarchpostpro structure   $I/thrust_stack.gridb work/structure --x 5000 10000
 ```
 
 For another model replace `dispersion` with its name (`aggradation`, `atoll`,
 `carbonate_mound`, `turbidite_fan`, `vertical_tectonics`,
 `fluvial_channels`); models with 3 sediment types use
-`rockprops_3sed_parm.toml`. `sedarchpostpro/input/readme.txt` lists all
+`rockprops_3sed_parm.toml`. `sedfault` uses the relay ramp rift model
+(two overlapping normal faults that link), which is in `input/` with its fault
+traces; `structure` uses the thrust stack model (thrusts that slip in turn,
+with folded layers and the erosion maps). `sedarchpostpro/input/readme.txt` lists all
 files. `sedarchpostpro/docs_src/make_inputs.py` makes the input folder again
 from `Example_output/`.
 
@@ -497,15 +537,16 @@ step through the model as it grows.
 
 ### Testing
 
-`verify` runs every tool on all seven example models and compares the
-results byte for byte with the reference outputs in `sedarchpostpro/output/`
-(`<model>_<tool>.<ext>`):
+`verify` runs every tool on all seven example models (`wheeler` and `sedfault`
+also on the relay ramp rift model, `structure` on the thrust stack) and compares the results byte for byte
+with the reference outputs in `sedarchpostpro/output/`
+(`<model>_<tool>.<ext>`; for `wheeler`, `sedfault` and `structure` the CSV tables):
 
 ```bash
 python -m sedarchpostpro.verify
 ```
 
-It prints `64 of 64 results identical to output/` and exits with 0 when all match.
+It prints `85 of 85 results identical to output/` and exits with 0 when all match.
 `python -m sedarchpostpro.verify --update` writes the results into
 `sedarchpostpro/output/` instead (after a deliberate change of a tool).
 
@@ -515,7 +556,7 @@ It prints `64 of 64 results identical to output/` and exits with 0 when all matc
 
 The repository includes example results for a range of depositional systems. Each comes
 twice, with the same data: `<name>.grid` (text) and `<name>.gridb` (binary, about 40 % smaller
-and faster to open).
+and faster to open); the relay ramp rift and the thrust stack come as `.gridb` only.
 
 | Model | Description |
 |-------|-------------|
@@ -526,6 +567,8 @@ and faster to open).
 | `Example_Turbite_Fan_&_Channels` | Turbidite fan and channel system |
 | `Example_Verticle_Tectonics_out` | Vertical tectonics sequence |
 | `Fluvial_Channel_Development` | Fluvial channel migration |
+| `Relay_Ramp_Rift` | Two overlapping normal faults that link; growth strata in the relay ramp |
+| `Thrust_Stack` | Thrusts that slip in turn and stack their sheets; folded layers, erosion and exhumation maps |
 
 ---
 
@@ -537,10 +580,13 @@ SedArchPostPro_v1/
 ├── run_sedarchpostpro.command   macOS double-click launcher
 ├── run_sedarchpostpro.bat       Windows launcher
 ├── requirements.txt
-├── Example_output/              seven example results, each as .grid and .gridb
+├── Example_output/              example results (.grid and .gridb; relay ramp rift and thrust stack .gridb only)
 └── sedarchpostpro/
     ├── __main__.py              command-line dispatcher of the tools
     ├── fitdepth.py … mcstats.py one module per tool
+    ├── wheeler.py, sedfault.py  Wheeler diagram / systems tracts, fault throw
+    ├── structure.py             folds, thrusts and erosion along a row
+    ├── strat_analysis.py, strat_model.py   section, Wheeler, tract and fault measures
     ├── gridio.py, result_model.py   grid/TOML reading and writing for the tools
     ├── result_export.py         VTK (.vts/.pvd) and NetCDF export
     ├── verify.py                regression test of the tools

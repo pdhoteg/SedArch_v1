@@ -19,6 +19,12 @@ and, once,
   dispersion_run2.gridb         a second run of the dispersion model for
                                 mcstats: surfaces and sediment fractions
                                 changed by smooth random fields (fixed seed)
+  relay_ramp_rift.gridb         the relay ramp rift result (copied), for
+                                wheeler and sedfault
+  relay_ramp_rift_faults.txt    its two fault traces, for sedfault
+  thrust_stack.gridb            the thrust stack result (copied), with
+                                folded layers and the EROSION, EXHUMATION
+                                and FAULT_BURIED maps, for structure
 The files are the same on every run.
 """
 from __future__ import annotations
@@ -85,6 +91,15 @@ def rockprops_text(nsed: int) -> str:
               f"perm_ratio = {r}  # permeability ratio (hor/vert) after burial\n")
     return s
 
+
+FAULTS = """# Fault traces of the relay_ramp_rift model: x y (m from the grid origin),
+# one fault per block of rows
+5000 500
+5000 6500
+
+7000 4000
+7000 9500
+"""
 
 REGRID = """# Parameters of regrid
 property = "SED2"  # name of the property to regularize
@@ -228,6 +243,11 @@ def main() -> None:
     write(os.path.join(INPUT, "rockprops_3sed_parm.toml"), rockprops_text(3))
     write(os.path.join(INPUT, "regrid_parm.toml"), REGRID)
     second_run("dispersion")
+    shutil.copyfile(os.path.join(EXAMPLES, "Relay_Ramp_Rift.gridb"),
+                    os.path.join(INPUT, "relay_ramp_rift.gridb"))
+    write(os.path.join(INPUT, "relay_ramp_rift_faults.txt"), FAULTS)
+    shutil.copyfile(os.path.join(EXAMPLES, "Thrust_Stack.gridb"),
+                    os.path.join(INPUT, "thrust_stack.gridb"))
 
 
 if __name__ == "__main__":

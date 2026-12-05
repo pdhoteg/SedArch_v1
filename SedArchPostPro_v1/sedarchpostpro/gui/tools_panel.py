@@ -54,7 +54,7 @@ from matplotlib.figure import Figure
 
 from PySide6.QtCore import (QProcess, QProcessEnvironment, QSettings, QSize, Qt,
                             QUrl, Signal)
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtGui import QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QHeaderView,
@@ -1082,6 +1082,183 @@ class RegridPage(ParamPage):
                 "  # plain (grid only), grid or gslib (SGeMS)\n")
 
 
+# ---- stratigraphic analysis (figure + tables)
+
+FIGURE_FILTER = "Figure (*.png);;All files (*)"
+
+
+def strip_png(path: str) -> str:
+    return path[:-4] if path.lower().endswith(".png") else path
+
+
+class WheelerPage(ToolPage):
+    name = "wheeler"
+
+    def build(self):
+        self.inp = self.path_field("Input result", value=self.sample(f"{SAMPLE_IN}/dispersion.gridb"))
+        self.out = self.path_field("Output figure", "save", FIGURE_FILTER,
+                                   value=self.sample_out("dispersion_wheeler.png"),
+                                   tip="Also writes <name>_tracts.csv and <name>_cells.csv")
+        f = self.options_box("Section")
+        self.line = QCheckBox("Section line (m from the grid origin); "
+                              "otherwise west to east through the middle")
+        self.x0, self.y0 = dspin(-1e9, 1e9, 0, 1), dspin(-1e9, 1e9, 0, 1)
+        self.x1, self.y1 = dspin(-1e9, 1e9, 0, 1), dspin(-1e9, 1e9, 0, 1)
+        f.addRow(self.line)
+        f.addRow("Start x, y", hbox(self.x0, self.y0))
+        f.addRow("End x, y", hbox(self.x1, self.y1))
+        g = self.options_box()
+        self.thick = dspin(0, 1e6, 0.01, 3)
+        self.thick.setToolTip("Thinner deposits or erosion in a step count as a hiatus")
+        self.smooth = spin(1, 1000, 1)
+        self.smooth.setToolTip("Running mean of the shoreline over this many steps")
+        g.addRow("Hiatus below (m)", self.thick)
+        g.addRow("Shoreline smoothing (steps)", self.smooth)
+        g.addRow(label("Systems tracts from the shoreline trajectory along the section and "
+                       "the relative sea-level change at the shoreline: FSST (falling), TST "
+                       "(rising, landward), LST and HST (rising, basinward, after a fall or "
+                       "a transgression).", "note", True))
+        self.watch(self.line, self.x0, self.y0, self.x1, self.y1, self.thick, self.smooth)
+        self.line.toggled.connect(self._enable)
+        self.inp.changed.connect(self._from_input)
+        self._enable()
+        self._from_input()
+
+    def _enable(self):
+        for w in (self.x0, self.y0, self.x1, self.y1):
+            w.setEnabled(self.line.isChecked())
+
+    def _from_input(self):
+        res = self.win.cached_result(self.inp.text())
+        if res is None or self.line.isChecked():
+            return
+        shape = res.shape
+        if shape is None:
+            return
+        ny, nx = shape
+        cs = res.float_header('CELLSIDE', 1.0)
+        self.x0.setValue(0)
+        self.x1.setValue((nx - 1) * cs)
+        self.y0.setValue((ny // 2) * cs)
+        self.y1.setValue((ny // 2) * cs)
+
+    def args(self):
+        a = [self.need_input(self.inp), strip_png(self.need(self.out, "Output figure"))]
+        if self.line.isChecked():
+            a += [fmt(w.value()) for w in (self.x0, self.y0, self.x1, self.y1)]
+        if self.thick.value() != 0.01:
+            a += ["--min-thickness", fmt(self.thick.value())]
+        if self.smooth.value() > 1:
+            a += ["--smooth", str(self.smooth.value())]
+        return a
+
+    def outputs(self):
+        b = strip_png(self.out.text())
+        return [b + ".png", b + "_tracts.csv", b + "_cells.csv"] if b else []
+
+
+class SedfaultPage(ToolPage):
+    name = "sedfault"
+
+    def build(self):
+        self.inp = self.path_field("Input result",
+                                   value=self.sample(f"{SAMPLE_IN}/relay_ramp_rift.gridb"))
+        self.traces = self.path_field(
+            "Fault traces", filt="Run or trace files (*.toml *.txt);;All files (*)",
+            value=self.sample(f"{SAMPLE_IN}/relay_ramp_rift_faults.txt"),
+            tip="A run file (its [[fault]] traces) or a text file of x y rows, one fault "
+            "per block of rows, blocks separated by blank lines")
+        self.out = self.path_field("Output figure", "save", FIGURE_FILTER,
+                                   value=self.sample_out("relay_ramp_rift_sedfault.png"),
+                                   tip="Also writes <name>_profiles.csv and <name>_summary.csv")
+        f = self.options_box()
+        self.offset = dspin(0, 1e6, 0, 1)
+        self.offset.setSpecialValueText("two cells")
+        self.offset.setToolTip("Distance (m) of the measures on each side of the trace")
+        self.tect = QCheckBox("Throw from TECTONICS (all tectonics) instead of FAULT_THROW")
+        f.addRow("Measure at (m from the trace)", self.offset)
+        f.addRow(self.tect)
+        f.addRow(label("Throw: displacement of the up side less the down side. Growth "
+                       "strata: thickness of each layer on both sides; expansion index = "
+                       "down / up.", "note", True))
+        self.watch(self.offset, self.tect)
+
+    def args(self):
+        a = [self.need_input(self.inp), self.need_input(self.traces, "Fault traces"),
+             strip_png(self.need(self.out, "Output figure"))]
+        if self.offset.value() > 0:
+            a += ["--offset", fmt(self.offset.value())]
+        if self.tect.isChecked():
+            a.append("--tectonics")
+        return a
+
+    def outputs(self):
+        b = strip_png(self.out.text())
+        return [b + ".png", b + "_summary.csv", b + "_profiles.csv"] if b else []
+
+
+class StructurePage(ToolPage):
+    name = "structure"
+
+    def build(self):
+        self.inp = self.path_field("Input result",
+                                   value=self.sample(f"{SAMPLE_IN}/thrust_stack.gridb"))
+        self.out = self.path_field("Output figure", "save", FIGURE_FILTER,
+                                   value=self.sample_out("thrust_stack_structure.png"),
+                                   tip="Also writes <name>_horizons.csv, <name>_row.csv and "
+                                   "<name>_throw.csv")
+        f = self.options_box("Row")
+        self.setrow = QCheckBox("Row y (m from the grid origin); otherwise the middle row")
+        self.row = dspin(-1e9, 1e9, 0, 1)
+        f.addRow(self.setrow)
+        f.addRow("y", self.row)
+        g = self.options_box("Horizon dips")
+        self.setx = QCheckBox("Only from x0 to x1 (m); otherwise the whole row")
+        self.x0, self.x1 = dspin(-1e9, 1e9, 0, 1), dspin(-1e9, 1e9, 0, 1)
+        g.addRow(self.setx)
+        g.addRow("x0, x1", hbox(self.x0, self.x1))
+        g.addRow(label("For every horizon: the largest dip (the forelimb of a fold), where "
+                       "it is, the width over which the dip is above half of it, the relief "
+                       "and HORIZON_SHIFT. Also where the largest FAULT_THROW of each step is "
+                       "(which thrust slipped), EXHUMATION and FAULT_BURIED along the row.",
+                       "note", True))
+        self.watch(self.setrow, self.row, self.setx, self.x0, self.x1)
+        self.setrow.toggled.connect(self._enable)
+        self.setx.toggled.connect(self._enable)
+        self.inp.changed.connect(self._from_input)
+        self._enable()
+        self._from_input()
+
+    def _enable(self):
+        self.row.setEnabled(self.setrow.isChecked())
+        for w in (self.x0, self.x1):
+            w.setEnabled(self.setx.isChecked())
+
+    def _from_input(self):
+        res = self.win.cached_result(self.inp.text())
+        if res is None or res.shape is None:
+            return
+        ny, nx = res.shape
+        cs = res.float_header('CELLSIDE', 1.0)
+        if not self.setrow.isChecked():
+            self.row.setValue((ny // 2) * cs)
+        if not self.setx.isChecked():
+            self.x0.setValue(0)
+            self.x1.setValue((nx - 1) * cs)
+
+    def args(self):
+        a = [self.need_input(self.inp), strip_png(self.need(self.out, "Output figure"))]
+        if self.setrow.isChecked():
+            a += ["--row", fmt(self.row.value())]
+        if self.setx.isChecked():
+            a += ["--x", fmt(self.x0.value()), fmt(self.x1.value())]
+        return a
+
+    def outputs(self):
+        b = strip_png(self.out.text())
+        return [b + ".png", b + "_horizons.csv", b + "_row.csv", b + "_throw.csv"] if b else []
+
+
 TOOLS = [
     ("avgmaps", AvgmapsPage, "Vertical average of the properties over a range of layers"),
     ("crop", CropPage, "Extract the final model of a result, cut to an x/y window"),
@@ -1091,7 +1268,10 @@ TOOLS = [
     ("modelexport", ModelexportPage, "Export a result for ParaView (.pvd, .vts) or as NetCDF (.nc)"),
     ("regrid", RegridPage, "Regularize (rasterize) one property of a grid file"),
     ("rockprops", RockpropsPage, "Thickness, depth of deposition, burial, porosity and other rock properties"),
+    ("sedfault", SedfaultPage, "Fault throw, throw rate and growth strata along fault traces"),
+    ("structure", StructurePage, "Folds, thrusts and erosion along a west-east row"),
     ("wells", WellsPage, "Extract virtual vertical wells from a result"),
+    ("wheeler", WheelerPage, "Wheeler diagram and systems tracts along a section"),
 ]
 
 
@@ -1536,6 +1716,37 @@ class TextView(QWidget):
         self.text.setPlainText(text)
 
 
+class ImageView(QWidget):
+    """A figure (.png), scaled to the panel"""
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.note = label("", "subheading", True)
+        lay.addWidget(self.note)
+        self.image = QLabel()
+        self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image.setMinimumSize(100, 100)
+        lay.addWidget(self.image, 1)
+        self.pix = QPixmap()
+
+    def show_image(self, path: Path):
+        self.pix = QPixmap(str(path))
+        self.note.setText(f"{path.name}: {self.pix.width()} x {self.pix.height()} pixels")
+        self._fit()
+
+    def _fit(self):
+        if not self.pix.isNull():
+            self.image.setPixmap(self.pix.scaled(
+                self.image.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit()
+
+
 class OutputViewer(QWidget):
     """Shows a tool output or any result file."""
 
@@ -1571,13 +1782,14 @@ class OutputViewer(QWidget):
         lay.addWidget(top)
         self.stack = QStackedWidget()
         self.empty = label("Run a tool, or open a result file (.grid, .gridb, .xyz, .hdf5, "
-                           ".nc, .vts, .pvd, .gslib)", "subheading", True)
+                           ".nc, .vts, .pvd, .gslib, .png, .csv)", "subheading", True)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.maps = MapView()
         self.wells = WellsView()
         self.arrays = ArrayView()
         self.text = TextView()
-        for w in (self.empty, self.maps, self.wells, self.arrays, self.text):
+        self.image = ImageView()
+        for w in (self.empty, self.maps, self.wells, self.arrays, self.text, self.image):
             self.stack.addWidget(w)
         lay.addWidget(self.stack, 1)
         self.paraview.setVisible(False)
@@ -1604,7 +1816,8 @@ class OutputViewer(QWidget):
     def _open(self):
         p, _ = QFileDialog.getOpenFileName(
             self, "Open a file", str(self.current.parent if self.current else self.win.workdir()),
-            "Outputs (*.grid *.gridb *.xyz *.hdf5 *.h5 *.nc *.vts *.pvd *.gslib *.toml *.txt);;"
+            "Outputs (*.grid *.gridb *.xyz *.hdf5 *.h5 *.nc *.vts *.pvd *.gslib *.toml *.txt "
+            "*.png *.csv);;"
             "All files (*)")
         if p:
             self.add_file(p)
@@ -1673,6 +1886,9 @@ class OutputViewer(QWidget):
                 self.stack.setCurrentWidget(self.arrays)
             elif ext in (".vts", ".pvd", ".vtk"):
                 self._show_vtk(p)
+            elif ext == ".png":
+                self.image.show_image(p)
+                self.stack.setCurrentWidget(self.image)
             else:
                 self._show_text(p)
         except Exception as e:  # show any file problem instead of failing

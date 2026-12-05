@@ -4,11 +4,12 @@ results byte for byte with the reference outputs (output/).
     python -m sedarchpostpro.verify [--update] [work_dir]
 
 The sample inputs are the seven example models (see input/readme.txt); every
-tool runs on each of them, and mcstats on the two runs of the dispersion
-model. The tools run from the folder that holds the sedarchpostpro package,
-as in the examples of input/readme.txt; results go to work_dir (default: a
-temporary folder). Exit code 0 when every result is identical. --update
-copies the results into output/ as the new references.
+tool runs on each of them, mcstats on the two runs of the dispersion model,
+wheeler and sedfault on the relay ramp rift model too and structure on the
+thrust stack model (their tables are compared, not their figures). The tools run from the folder that holds the
+sedarchpostpro package, as in the examples of input/readme.txt; results go
+to work_dir (default: a temporary folder). Exit code 0 when every result is
+identical. --update copies the results into output/ as the new references.
 """
 from __future__ import annotations
 
@@ -66,6 +67,21 @@ def commands(w):
             (['gpmexport', inp, o(f'{m}_gpmexport.hdf5')],
              [f'{m}_gpmexport.hdf5']),
         ]
+    for m in [mm[0] for mm in MODELS] + ['relay_ramp_rift']:
+        cmds.append((['wheeler', f'{I}/{m}.gridb', o(f'{m}_wheeler'),
+                      '--no-figure'],
+                     [f'{m}_wheeler_tracts.csv', f'{m}_wheeler_cells.csv']))
+    cmds.append((['sedfault', f'{I}/relay_ramp_rift.gridb',
+                  f'{I}/relay_ramp_rift_faults.txt', o('relay_ramp_rift_sedfault'),
+                  '--no-figure'],
+                 ['relay_ramp_rift_sedfault_summary.csv',
+                  'relay_ramp_rift_sedfault_profiles.csv']))
+    cmds.append((['structure', f'{I}/thrust_stack.gridb',
+                  o('thrust_stack_structure'), '--x', '5000', '10000',
+                  '--no-figure'],
+                 ['thrust_stack_structure_horizons.csv',
+                  'thrust_stack_structure_row.csv',
+                  'thrust_stack_structure_throw.csv']))
     cmds.append((['mcstats', o('dispersion_mcstats.gridb'),
                   f'{I}/dispersion.gridb', f'{I}/dispersion_run2.gridb'],
                  ['dispersion_mcstats.gridb']))
@@ -103,12 +119,14 @@ def main(argv=None) -> int:
                     shutil.copyfile(got, os.path.join(ref, name))
                     status = 'written to output/'
                     nsame += 1
+                elif not os.path.exists(os.path.join(ref, name)):
+                    status = 'MISSING in output/'
                 elif filecmp.cmp(got, os.path.join(ref, name), shallow=False):
                     status = 'identical'
                     nsame += 1
                 else:
                     status = 'DIFFERENT'
-                print(f'{args[0]:12s} {name:36s} {status}', flush=True)
+                print(f'{args[0]:12s} {name:40s} {status}', flush=True)
     finally:
         os.chdir(cwd)
     what = 'written to output/' if update else 'identical to output/'

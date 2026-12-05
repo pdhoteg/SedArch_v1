@@ -6,7 +6,8 @@ Default output: ./figures next to this script.
 
 The data figures are drawn from the dispersion model in ../input and the example
 results in ../output (crop and avgmaps are run here with a window and a layer
-range), read with SedArchPostPro's own grid reader. Needs NumPy and matplotlib.
+range), read with SedArchPostPro's own grid reader; those of wheeler (dispersion),
+sedfault (relay ramp rift) and structure (thrust stack) are the tools' own figures. Needs NumPy and matplotlib.
 """
 import os
 import sys
@@ -246,22 +247,28 @@ def fig_workflow():
     arrow(ax, 2.05, 6.3, 2.05, 5.15)
     arrow(ax, 3.5, 4.6, 4.2, 4.6)
 
-    ax.text(9.55, 5.75, "EXTRACT, CONVERT, SUMMARISE", **lab)
+    ax.text(9.55, 5.32, "EXTRACT, CONVERT, SUMMARISE", **lab)
     tools = [("wells", "synthetic wells"), ("crop", "sub-model"), ("avgmaps", "vertical averages"),
              ("regrid", "regular 3-D grid"), ("modelexport", "ParaView, NetCDF"),
              ("gpmexport", "HDF5 export")]
-    dy = 0.86
+    dy, y0 = 0.8, 4.75
     for i, (t, sub_) in enumerate(tools):
-        yy = 5.0 - i * dy
+        yy = y0 - i * dy
         box(ax, 9.6, yy - 0.37, 2.6, 0.74, t, sub=sub_, fs=8.6)
         arrow(ax, 7.1, 4.6, 9.6, yy)
     arrow(ax, 8.3, 7.4, 9.15, 7.4, color="#b9c2c8")
-    ax.plot([9.15, 9.15], [7.4, 5.0 - (len(tools) - 1) * dy], color="#b9c2c8", lw=1.1, zorder=0)
+    ax.plot([9.15, 9.15], [7.75, y0 - (len(tools) - 1) * dy], color="#b9c2c8", lw=1.1, zorder=0)
     for i in range(len(tools)):
-        arrow(ax, 9.15, 5.0 - i * dy, 9.6, 5.0 - i * dy, color="#b9c2c8", lw=1.1)
+        arrow(ax, 9.15, y0 - i * dy, 9.6, y0 - i * dy, color="#b9c2c8", lw=1.1)
+    ax.text(9.55, 8.45, "INTERPRET", **lab)
+    for i, (t, sub_) in enumerate((("wheeler", "systems tracts"), ("sedfault", "fault growth"),
+                                   ("structure", "folds, thrusts"))):
+        yy = 7.75 - i * 0.8
+        box(ax, 9.6, yy - 0.37, 2.6, 0.74, t, sub=sub_, fs=8.6)
+        arrow(ax, 9.15, yy, 9.6, yy, color="#b9c2c8", lw=1.1)
     ax.text(12.45, 2.85, "to other\nsoftware", fontsize=7.5, color=MUTED, va="center")
     for i in range(len(tools)):
-        arrow(ax, 12.2, 5.0 - i * dy, 12.4, 5.0 - i * dy, color="#b9c2c8", lw=0.8)
+        arrow(ax, 12.2, y0 - i * dy, 12.4, y0 - i * dy, color="#b9c2c8", lw=0.8)
 
     ax.text(0.2, 2.75, "MONTE CARLO", **lab)
     for i in range(3):
@@ -708,9 +715,43 @@ def fig_mcstats():
     save(fig, "mcstats.png")
 
 
+def tool_figure(fig_name, tool, inputs):
+    """Run a tool that draws its own figure and keep the figure"""
+    import contextlib
+    import io
+    import shutil
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="sedarchpostpro_fig_")
+    out = os.path.join(tmp, fig_name)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        if run_tool([tool] + inputs + [out]) != 0:
+            raise SystemExit("%s failed" % tool)
+    shutil.copyfile(out + ".png", os.path.join(OUT, fig_name + ".png"))
+    shutil.rmtree(tmp, ignore_errors=True)
+    print("  ", fig_name + ".png")
+
+
+def fig_wheeler():
+    tool_figure("wheeler", "wheeler", [MODEL])
+
+
+def fig_sedfault():
+    inp = os.path.join(PKG, "input")
+    tool_figure("sedfault", "sedfault", [os.path.join(inp, "relay_ramp_rift.gridb"),
+                                         os.path.join(inp, "relay_ramp_rift_faults.txt")])
+
+
+
+def fig_structure():
+    inp = os.path.join(PKG, "input")
+    tool_figure("structure", "structure", [os.path.join(inp, "thrust_stack.gridb"),
+                                           "--x", "5000", "10000"])
+
+
 if __name__ == "__main__":
     print("figures ->", OUT)
     for f in (fig_cover, fig_workflow, fig_model_geometry, fig_model_section, fig_gpmexport, fig_modelexport,
               fig_regrid_result, fig_regrid_concepts, fig_wells, fig_crop,
-              fig_fitdepth, fig_rockprops, fig_avgmaps, fig_mcstats):
+              fig_fitdepth, fig_rockprops, fig_avgmaps, fig_mcstats, fig_wheeler, fig_sedfault,
+              fig_structure):
         f()

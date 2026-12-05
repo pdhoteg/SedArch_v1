@@ -306,9 +306,9 @@ P("SedArchPostPro is a 4D viewer and a set of post-processing tools for SedArch 
   "composition of every layer between them. SedArchPostPro shows that model in 3D through time and takes it "
   "further. It places the model at its "
   "present-day depth, adds porosity and permeability, extracts wells and sub-models, computes averages and "
-  "statistics, and exports the model for ParaView, as NetCDF and in the formats used by other geological and "
+  "statistics, draws Wheeler diagrams with systems tracts, measures fault throw and growth strata, and exports the model for ParaView, as NetCDF and in the formats used by other geological and "
   "geostatistical software.", lead)
-P("None of the tools is needed to run SedArch. All nine are one program; each tool does a single job, reads "
+P("None of the tools is needed to run SedArch. All twelve are one program; each tool does a single job, reads "
   "and writes plain files, and can be combined with the others in scripts. The window (chapter 3) holds the "
   "3D viewer and a form for every tool, so a model can be viewed, processed and exported in one place.")
 
@@ -316,7 +316,9 @@ H2("A typical workflow")
 P("Figure 1 shows how the tools fit together. A SedArch result is usually first placed in depth with fitdepth "
   "and given rock properties with rockprops. The result is then sampled, cut, averaged, regridded or converted "
   "for use elsewhere. When SedArch is run many times with varied input (a Monte Carlo study), mcstats "
-  "summarises the runs. Every tool except mcstats also accepts a SedArch result directly, so the order can "
+  "summarises the runs. wheeler, sedfault and structure interpret the stratigraphy and structure of a "
+  "result: its sequences and systems tracts along a section, the growth of its faults, and its folds, "
+  "thrusts and erosion. Every tool except mcstats also accepts a SedArch result directly, so the order can "
   "be adapted to the data available and the purpose of the study.")
 FIGURE("workflow.png", "How the SedArchPostPro tools are used with SedArch. Grey arrows: every tool on the right "
        "also accepts the SedArch result directly.", w=5.5)
@@ -332,7 +334,12 @@ TABLE([["Tool", "What it does", "Writes"],
        ["regrid", "Resamples one property onto a regular 3-D grid of equal cells.", "GSLIB / grid"],
        ["modelexport", "Exports a model for ParaView (3-D grids, time series) or as NetCDF.", "VTK, NetCDF"],
        ["gpmexport", "Converts a model to an HDF5 file in the GPM layout.", "HDF5"],
-       ["mcstats", "Combines many model runs into mean and standard-deviation models.", "grid model"]],
+       ["mcstats", "Combines many model runs into mean and standard-deviation models.", "grid model"],
+       ["wheeler", "Draws the Wheeler diagram of a section and finds the systems tracts and key surfaces.",
+        "figure, CSV"],
+       ["sedfault", "Measures throw, throw rate and growth strata along fault traces.", "figure, CSV"],
+       ["structure", "Measures folds, thrust slip, exhumation and sediment buried under thrusts along a row.",
+        "figure, CSV"]],
       [1.05, 4.25, 1.1])
 
 # ======================================================================
@@ -375,8 +382,9 @@ B(["<b>Arguments.</b> Each tool accepts a fixed number of arguments, given in it
 
 H2("Quick start with the example models")
 P("The folder " + M("sedarchpostpro/input") + " contains the results of the seven SedArch example models (" +
-  M("&lt;model&gt;.gridb") + "), the parameter files of each tool for each of them, and a second run of the "
-  "dispersion model, " + M("dispersion_run2.gridb") + ", for mcstats. The examples in this guide use the "
+  M("&lt;model&gt;.gridb") + "), the parameter files of each tool for each of them, a second run of the "
+  "dispersion model, " + M("dispersion_run2.gridb") + ", for mcstats, and the relay ramp rift model with its "
+  "fault traces for sedfault, and a thrust stack model, " + M("thrust_stack.gridb") + ", for structure. The examples in this guide use the "
   "dispersion model, " + M("dispersion.gridb") + " (61 × 41 nodes, 100 m apart, 101 time steps, two "
   "sea-level cycles). The commands below run every tool on it and write the results to a new folder " +
   M("work") + ". Run them from the folder that contains " + M("sedarchpostpro") + "; the paths in " +
@@ -393,11 +401,15 @@ CODE('sc() { python3 -m sedarchpostpro "$@"; }      # shorthand for this session
      "sc regrid      $I/dispersion.gridb $I/regrid_parm.toml work/grid.gslib\n"
      "sc modelexport work/post.gridb work/model.pvd work/model.nc\n"
      "sc gpmexport   $I/dispersion.gridb work/model.hdf5\n"
-     "sc mcstats     work/stats.gridb $I/dispersion.gridb $I/dispersion_run2.gridb")
+     "sc mcstats     work/stats.gridb $I/dispersion.gridb $I/dispersion_run2.gridb\n"
+     "sc wheeler     $I/dispersion.gridb work/wheeler\n"
+     "sc sedfault    $I/relay_ramp_rift.gridb $I/relay_ramp_rift_faults.txt work/faults\n"
+     "sc structure   $I/thrust_stack.gridb work/structure --x 5000 10000")
 P("The folder " + M("sedarchpostpro/output") + " holds the results of the commands listed in " +
   M("sedarchpostpro/input/readme.txt") + "; " + M("python3 -m sedarchpostpro.verify") + " runs them again for all seven "
-  "models (64 results) and checks that every result is identical, byte for byte. The figures in this guide "
-  "were made from the dispersion model and its results.")
+  "models, the relay ramp rift and the thrust stack (85 results; for wheeler, sedfault and structure "
+  "the tables) and checks that every result is identical, byte for byte. The figures in this guide "
+  "were made from the dispersion model and its results, those of sedfault from the relay ramp rift and those of structure from the thrust stack.")
 
 # ======================================================================
 CHAP("The SedArchPostPro window")
@@ -453,7 +465,8 @@ B(["<b>Files.</b> Each form has fields for its input and output files, with a bu
    + M("Save to file…") + " saves it elsewhere.",
    "<b>Help in the form.</b> rockprops offers " + M("Match input") + " to give the table one row per "
    "sediment type of the input; {wells} can add wells by clicking on the map in the viewer; mcstats takes a "
-   "list of runs and can start new statistics or add to an existing file.",
+   "list of runs and can start new statistics or add to an existing file; wheeler fills the section with "
+   "the middle row of its input.",
    "<b>Command.</b> Below the form is the command the form gives. It is updated with every change; while "
    "something is missing, it says what, and " + M("Run") + " is disabled."])
 
@@ -470,6 +483,8 @@ TABLE([["File", "Shown as"],
        [".hdf5, .nc", "A tree of the datasets or variables with their attributes, and a plot or table of the "
                       "selected one (needs h5py or SciPy)."],
        [".vts, .pvd", "The XML header; " + M("Open in ParaView") + " opens the file in ParaView."],
+       [".png", "The figure, scaled to the panel."],
+       [".csv", "Text: the table."],
        ["other", "Text."]],
       [1.3, 5.1], mono=(0,))
 P(M("Open…") + " shows any file, " + M("Reload") + " reads the shown file again and " + M("Open outside") +
@@ -957,7 +972,8 @@ TABLE([["Property", "Content at time step t"],
        ["TOP_SLOPE_MAG", "√( TOP_SLOPE_X<super>2</super> + TOP_SLOPE_Y<super>2</super> )."]],
       [1.5, 4.9])
 P("A map called EROSION, DEPODEPTH or TOP_SLOPE_… that already exists in the model is copied instead of "
-  "computed. The other maps of the model (for example waves, POR or PERMH) follow DEPODEPTH, one grid per "
+  "computed; an EROSION map of SedArch (" + M("[maps] erosion = true") + "), the eroded thickness as a "
+  "positive number, is stored with the sign changed. The other maps of the model (for example waves, POR or PERMH) follow DEPODEPTH, one grid per "
   "time step in column 0, so TOP_SLOPE_X, _Y and _MAG are the last properties. Nodes without a value are "
   "written as ZNULL.")
 
@@ -1022,6 +1038,142 @@ NOTE("In this version a merge updates only the first value of each list (SED_DIA
      "statistics only along i = 0, and not those of PERMH and PERMV.")
 
 # ======================================================================
+CHAP("wheeler")
+P("wheeler shows when and where sediment was deposited, kept and removed along a vertical section, and "
+  "reads the systems tracts of sequence stratigraphy from the movement of the shoreline and the change of "
+  "relative sea level.", lead)
+GLANCE([("Command", M("python3 -m sedarchpostpro wheeler model.grid out [x0 y0 x1 y1] [options]")),
+        ("Reads", "A SedArch result."),
+        ("Writes", M("out.png") + " (figure), " + M("out_tracts.csv") + " (each time step) and " +
+         M("out_cells.csv") + " (each time step and point of the section).")])
+FIGURE("wheeler.png", "wheeler on the dispersion model, west to east through the middle row. Top: the section "
+       "coloured by systems tract. Bottom: the Wheeler diagram (time against distance) with the shoreline "
+       "and the key surfaces; at its right the tract of each step and the sea level.", w=6.0)
+
+H2("Command line")
+ARGS([[M("model.grid"), "The SedArch result."],
+      [M("out"), "Name of the outputs, without extension: " + M("out.png") + ", " + M("out_tracts.csv") +
+       " and " + M("out_cells.csv") + "."],
+      [M("x0 y0 x1 y1"), "Ends of the section, in m from the grid origin. Default: west to east through "
+                         "the middle row."],
+      [M("--min-thickness t"), "Changes thinner than t (m) in a step count as a hiatus (default 0.01)."],
+      [M("--smooth n"), "Running mean of the shoreline over n steps before the tracts are read."],
+      [M("--no-figure"), "Write the tables only."]])
+
+H2("How it works")
+P("The section samples the nearest grid node every cell side between its ends; it is turned so that land is "
+  "on the left. In every time step each point is one of four classes, from the net change of the surface "
+  "in the step and from what is left of the layer at the end of the run:")
+B(["<b>hiatus</b>: less than the minimum thickness deposited or eroded;",
+   "<b>preserved</b>: deposited and still present at the end;",
+   "<b>removed later</b>: deposited, but eroded by a later step;",
+   "<b>erosion</b>: the surface was lowered."])
+P("The shoreline is the first point along the section, from the land end, that lies below sea level (none "
+  "when the land end itself is under water). Its move in "
+  "a step and the relative sea-level change at it (sea level less the tectonic movement of the ground) give "
+  "the tract of the step:")
+TABLE([["Relative sea level", "Shoreline", "Tract"],
+       ["falling", "any", "FSST, falling-stage systems tract"],
+       ["rising", "landward (more than half a cell)", "TST, transgressive systems tract"],
+       ["rising", "basinward, after an FSST", "LST, lowstand systems tract"],
+       ["rising", "basinward, otherwise", "HST, highstand systems tract"],
+       ["rising", "still", "the tract of the step before"]],
+      [1.5, 2.3, 2.6], mono=())
+P("Where the tract changes, the base of the new tract is a key surface: BSFR (basal surface of forced "
+  "regression, start of an FSST), SB (sequence boundary, end of an FSST), MRS (maximum regressive surface, "
+  "start of a TST) and MFS (maximum flooding surface, end of a TST); " + M("SB, MRS") + " where an FSST is "
+  "followed directly by a TST. Steps without a shoreline on the section have no tract (" + M("-") + ").")
+
+H2("Output files")
+P(M("out_tracts.csv") + " has one row per time step: step, time (ka), sea level (m), the distance of the "
+  "shoreline from the land end of the section (km), its move (km), the relative sea-level change (m), the "
+  "tract and the key surface at its base. " + M("out_cells.csv") + " has one row per step and point: the "
+  "position (x, y, distance along the section and from the land end), the class, the net change (m), the "
+  "thickness kept at the end (m) and, for preserved deposits, the dominant sediment type.")
+
+# ======================================================================
+CHAP("sedfault")
+P("sedfault measures how faults grow: the throw along each fault trace through time, its rate, and the "
+  "growth strata, the layers that thicken from the up side to the down side of the fault.", lead)
+GLANCE([("Command", M("python3 -m sedarchpostpro sedfault model.grid traces out [options]")),
+        ("Reads", "A SedArch result and the fault traces: a run file (its " + M("[[fault]]") + " traces) or a "
+                  "text file."),
+        ("Writes", M("out.png") + " (figure), " + M("out_summary.csv") + " (each fault and step) and " +
+         M("out_profiles.csv") + " (each step and point of the trace).")])
+FIGURE("sedfault.png", "sedfault on the relay ramp rift: two overlapping normal faults that link after 40 ka. "
+       "Throw and throw rate along each trace at six times, and the mean thickness of the layers on the down "
+       "and up sides.", w=6.2)
+
+H2("Command line")
+ARGS([[M("model.grid"), "The SedArch result."],
+      [M("traces"), "A run file (" + M(".toml") + ") whose " + M("[[fault]]") + " tables give the traces, or a "
+                    "text file of x y rows (m from the grid origin), one block of rows per fault, the blocks "
+                    "separated by blank lines; lines starting with " + M("#") + " are comments."],
+      [M("out"), "Name of the outputs, without extension."],
+      [M("--offset d"), "Distance (m) of the measures on each side of the trace (default two cells)."],
+      [M("--tectonics"), "Throw from TECTONICS, all vertical movement, instead of FAULT_THROW."],
+      [M("--no-figure"), "Write the tables only."]])
+
+H2("How it works")
+P("The trace is followed every cell side. At each point the displacement is read at the given offset on "
+  "both sides, across the trace: from the sum of FAULT_THROW over the steps, or from TECTONICS. The side that "
+  "went down more over the run is the down side (hanging wall). Then, for every step:")
+EQ("throw = displacement of the up side − displacement of the down side")
+EQ("throw rate = change of the throw in the step / step duration")
+EQ("expansion index = layer thickness on the down side / on the up side")
+P("The layer thickness is that of the layer at the end of the run. The expansion index is left out where "
+  "the up side has less than 0.01 m of the layer; where the footwall is nearly bare, the mean thicknesses "
+  "on both sides are the better measure.")
+
+H2("Output files")
+P(M("out_summary.csv") + " has one row per fault and step: time, trace length, maximum and mean throw, "
+  "maximum and mean throw rate, mean layer thickness on the down and up sides, and the expansion index. "
+  + M("out_profiles.csv") + " has the same measures for every point along each trace.")
+
+# ======================================================================
+CHAP("structure")
+P("structure measures the structure of a result along a west-east row: how much each horizon is folded, "
+  "which thrust slipped when, how much was eroded, and how much sediment lies buried under thrust "
+  "sheets.", lead)
+GLANCE([("Command", M("python3 -m sedarchpostpro structure model.grid out [options]")),
+        ("Reads", "A SedArch result; best one with faults, " + M("[structure] fold_layers") + ", " +
+                  M("stack_thrusts") + " and " + M("[maps] erosion = true") + "."),
+        ("Writes", M("out.png") + " (figure), " + M("out_horizons.csv") + " (each horizon), " +
+         M("out_row.csv") + " (each node of the row) and " + M("out_throw.csv") + " (each step).")])
+FIGURE("structure.png", "structure on the thrust stack, row y = 5 km: the horizons every step, folded over "
+       "the thrusts; the exhumation and the sediment buried under the thrust sheets along the row; and the "
+       "fault throw of every step, which shows the thrusts slip in turn.", w=5.0)
+
+H2("Command line")
+ARGS([[M("model.grid"), "The SedArch result."],
+      [M("out"), "Name of the outputs, without extension."],
+      [M("--row y"), "The row, y in m from the grid origin (default the middle row)."],
+      [M("--x x0 x1"), "The part of the row (m) over which the horizon dips are measured (default the "
+                       "whole row)."],
+      [M("--no-figure"), "Write the tables only."]])
+
+H2("How it works")
+P("For every horizon (the surface of each step, as it is at the end of the run) the dip between "
+  "neighbouring nodes of the row is computed:")
+EQ("dip = arctan( |z<sub>i+1</sub> − z<sub>i</sub>| / CELLSIDE )")
+P("The largest dip is that of the forelimb of a fold; the width is the length of the row over which the dip "
+  "is more than half of it, the relief the height range of the horizon. With " + M("fold_layers") +
+  " the older horizons fold more than the growth strata above them, so the dip grows downwards. "
+  "HORIZON_SHIFT gives how far each horizon moved apart from the surface.")
+P("FAULT_THROW of each step shows where the faults moved in that step; the node of the row with the largest "
+  "throw tells which thrust of a sequence slipped. EXHUMATION is the thickness eroded since the start of the "
+  "run, FAULT_BURIED the sediment buried under thrust sheets at each node (" + M("stack_thrusts") +
+  "). Maps the result does not hold are left out of the figure and written as empty fields.")
+
+H2("Output files")
+P(M("out_horizons.csv") + " has one row per horizon: step, time, the largest dip, its x, the width, the "
+  "relief and the largest HORIZON_SHIFT. " + M("out_row.csv") + " has one row per node: x, y, the final "
+  "elevation, EXHUMATION and FAULT_BURIED. " + M("out_throw.csv") + " has one row per step: time, the x of "
+  "the largest throw along the row and that throw.")
+P("The 3D viewer colours a model by these maps too: choose EROSION, EXHUMATION or FAULT_BURIED as the "
+  "colour property.")
+
+# ======================================================================
 CHAP("Reference", appendix="")
 H2("Commands")
 P("All commands start with " + M("python3 -m sedarchpostpro") + ". Square brackets mark optional arguments. "
@@ -1035,7 +1187,10 @@ TABLE([["Tool", "Arguments"],
        ["regrid", "model.grid parameters.toml result.gslib"],
        ["modelexport", "model.grid out.pvd [out.vts out.nc ...] [--every n]"],
        ["gpmexport", "model.grid result.hdf5"],
-       ["mcstats", "stats.grid run1.grid [run2.grid ...]"]],
+       ["mcstats", "stats.grid run1.grid [run2.grid ...]"],
+       ["wheeler", "model.grid out [x0 y0 x1 y1] [--min-thickness t] [--smooth n] [--no-figure]"],
+       ["sedfault", "model.grid traces.toml|traces.txt out [--offset d] [--tectonics] [--no-figure]"],
+       ["structure", "model.grid out [--row y] [--x x0 x1] [--no-figure]"]],
       [1.2, 5.2], mono=(0, 1))
 
 H2("Parameter-file keys")

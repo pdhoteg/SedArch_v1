@@ -356,6 +356,10 @@ def export_gpm(m: GridModel, path, progress: Callable | None = None) -> None:
                 e = prop_map(m, t, "EROSION")
                 if e is None:
                     e = np.minimum(tops[t] - tops[t - 1], 0.0)
+                elif np.any(e > 0):
+                    # SedArch writes the eroded thickness (positive); the
+                    # GPM layout holds erosion as a negative number
+                    e = np.where(e > 0, -e, e)
                 refs["EROSION"][t, 0] = grid(f"erosion_{t}", e)
                 stat("EROSION", t, [e])
                 d = prop_map(m, t, "DEPODEPTH")
