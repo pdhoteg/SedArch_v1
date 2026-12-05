@@ -538,6 +538,29 @@ def move_by_sheet_flow(top, columns, cellside, timebeg, timeend, sealevel,
                                  plume_length)
 
 
+@njit
+def _orographic_rain(top, src, cs, q, sea, grad, windward, wx, wy):
+    nx, ny = top.shape
+    for iy in range(ny):
+        for ix in range(nx):
+            if src[ix, iy] == 0:
+                continue
+            x0, x1 = max(ix - 1, 0), min(ix + 1, nx - 1)
+            y0, y1 = max(iy - 1, 0), min(iy + 1, ny - 1)
+            sx = 0.0
+            if x1 > x0:
+                sx = (np.float64(top[x1, iy]) - np.float64(top[x0, iy])) / \
+                    ((x1 - x0) * cs)
+            sy = 0.0
+            if y1 > y0:
+                sy = (np.float64(top[ix, y1]) - np.float64(top[ix, y0])) / \
+                    ((y1 - y0) * cs)
+            h = np.float64(top[ix, iy]) - sea
+            f = max(0.0, 1.0 + grad * h / 1000.0) * \
+                max(0.0, 1.0 + windward * (sx * wx + sy * wy))
+            src[ix, iy] = q * f
+
+
 def erode_by_stream_power(top, columns, cellside, timebeg, timeend, sealevel,
                           diameters, sp):
     """Stream-power erosion of the land (sp: StreamPowerSettings); returns
@@ -545,6 +568,13 @@ def erode_by_stream_power(top, columns, cellside, timebeg, timeend, sealevel,
     q = float(REAL(sp.runoff)) / SECONDS_PER_YEAR * float(REAL(cellside)) * \
         float(REAL(cellside))
     src = np.where(top >= REAL(sealevel), REAL(q), REAL(0.0)).astype(REAL)
+    if float(sp.rain_gradient) != 0 or float(sp.windward) != 0:
+        # Orographic rain: more with height and on slopes facing the wind
+        az = float(sp.wind_azimuth) * math.pi / 180.0
+        wx, wy = -math.sin(az), -math.cos(az)  # Direction blown to
+        _orographic_rain(top, src, np.float64(cellside), np.float64(q),
+                         np.float64(sealevel), np.float64(sp.rain_gradient),
+                         np.float64(sp.windward), wx, wy)
     discharge, _, lost, to_sea = move_by_overland_flow(
         top, columns, cellside, timebeg, timeend, sealevel, diameters, src,
         sp.transport, sp.plume_length, sp)

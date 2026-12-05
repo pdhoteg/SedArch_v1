@@ -221,6 +221,41 @@ def col_deposit(top, load, equiv, deposmax, trans, nsed):
 
 
 @njit
+def col_erode_thickness(col, nlay, load, thickness, nsed):
+    """SedColumn.erode_thickness on col[0:nlay]: (layers left, thickness
+    left)"""
+    one = REAL(1.0)
+    layer = nlay
+    while layer > 1 and thickness > 0:
+        layer -= 1
+        sed = col[layer]
+        thicklayer = col_sum(sed, nsed)
+        if thicklayer <= 0:
+            nlay -= 1
+        elif thicklayer <= thickness:
+            thickness = thickness - thicklayer
+            for i in range(nsed):
+                load[i] = load[i] + sed[i]
+            nlay -= 1
+        else:
+            frac = thickness / thicklayer
+            for i in range(nsed):
+                load[i] = load[i] + sed[i] * frac
+            f1 = one - frac
+            for i in range(nsed):
+                sed[i] = sed[i] * f1
+            thickness = REAL(0.0)
+    if thickness > 0:
+        sed = col[0]
+        total = col_sum(sed, nsed)
+        if total > 0:
+            for i in range(nsed):
+                load[i] = load[i] + sed[i] / total * thickness
+            thickness = REAL(0.0)
+    return nlay, thickness
+
+
+@njit
 def col_deposit_all(top, load, nsed):
     """SedColumn.deposit_all into the top layer: the thickness deposited"""
     transferred = col_sum(load, nsed)

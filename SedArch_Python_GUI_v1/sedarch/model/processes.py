@@ -29,6 +29,7 @@ from ..processes.base import Process, StepTime
 from ..processes.dispersion import disperse_by_waves, disperse_sediment
 from ..processes.growth import (clastic_thickness, grow_sediment,
                                 growth_uses_clarity, turbidity_map)
+from ..processes.hillslope import diffuse_hillslopes, hillslope_on
 from ..processes.sheet_flow import erode_by_stream_power, move_by_sheet_flow
 from ..processes.wave_currents import (move_by_wave_currents,
                                        wave_current_drive, wave_current_map)
@@ -325,6 +326,10 @@ class StreamPower(Process):
         self.say(f'  stream power: K {g(p.k)}, m {g(p.m)}, n {g(p.n)}, runoff '
                  f'{g(p.runoff)} m/a, transport {g(p.transport)}, sediment '
                  f'erodibility x {g(p.sed_k)}, plume {g(p.plume_length)} m')
+        if p.rain_gradient != 0 or p.windward != 0:
+            self.say(f'  orographic rain: gradient {g(p.rain_gradient)} per '
+                     f'km, wind from {g(p.wind_azimuth)} degrees, windward '
+                     f'factor {g(p.windward)}')
 
     def run(self, t, s) -> bool:
         sea = mean_sea_level(self.cfg.time.sealevel_curve, t.begin, t.end)
@@ -342,6 +347,37 @@ class StreamPower(Process):
         self.say(f'  stream power brought {self.to_sea * 1e-9:g} km3 to the '
                  f'sea and carried {self.lost * 1e-9:g} km3 out over the grid '
                  'edges')
+
+
+# Hillslope diffusion
+
+class Hillslope(Process):
+    name = 'hillslope'
+
+    def __init__(self, cfg, log=sys.stderr):
+        super().__init__(cfg, log)
+        self.moved = 0.0
+        self.to_sea = 0.0
+
+    def describe(self):
+        h = self.cfg.hillslope
+        text = f'  hillslope: diffusivity {format_g(h.diffusivity)} m2/ka'
+        if h.critical_slope > 0:
+            text += f', critical slope {format_g(h.critical_slope)}'
+        self.say(text)
+
+    def run(self, t, s) -> bool:
+        sea = mean_sea_level(self.cfg.time.sealevel_curve, t.begin, t.end)
+        moved, to_sea = diffuse_hillslopes(s.top, s.columns, s.cellside,
+                                           t.duration, sea,
+                                           self.cfg.hillslope)
+        self.moved += moved
+        self.to_sea += to_sea
+        return True
+
+    def report_totals(self):
+        self.say(f'  hillslope moved {self.moved * 1e-9:g} km3, '
+                 f'{self.to_sea * 1e-9:g} km3 of it into the sea')
 
 
 def stream_power_on(p) -> bool:
@@ -417,6 +453,9 @@ def make_transport(cfg, state, log=sys.stderr) -> list[Process]:
     _check_channels(cfg, nx, ny, state.cellside, ndiam)
     if stream_power_on(cfg.stream_power):
         _check_stream_power(cfg.stream_power)
+    if cfg.hillslope.diffusivity < 0 or cfg.hillslope.critical_slope < 0:
+        raise InputError('[hillslope]: diffusivity and critical_slope must '
+                         'be 0 or more')
     channels = _count_active(cfg.channels) > 0
     waves = len(cfg.waves) > 0  # also with zero factors
     out = []
@@ -438,6 +477,8 @@ def make_transport(cfg, state, log=sys.stderr) -> list[Process]:
         out.append(ChannelFlow(cfg, shared, log))
     if _count_active(cfg.sheet_flow) > 0:
         out.append(SheetFlow(cfg, log))
+    if hillslope_on(cfg.hillslope):
+        out.append(Hillslope(cfg, log))
     if stream_power_on(cfg.stream_power):
         out.append(StreamPower(cfg, log))
     if _count_active(cfg.growth) > 0:

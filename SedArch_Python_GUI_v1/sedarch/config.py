@@ -134,6 +134,9 @@ class SheetFlowGroup:
 class StructureSettings:
     order: int = 0  # 0 faults and tectonics at the end of a step, 1 start
     substeps: REAL = REAL(1)
+    fold_layers: bool = False  # buried layers fold with the fault profiles
+    fold_depth_step: REAL = REAL(100)  # m
+    stack_thrusts: bool = False  # thrusts carry their hanging wall over
 
 
 @dataclass
@@ -164,6 +167,23 @@ class StreamPowerSettings:
     transport: REAL = REAL(1e6)
     sed_k: REAL = REAL(1)
     plume_length: REAL = REAL(2000)
+    rain_gradient: REAL = REAL(0)  # rain increase per km of height
+    wind_azimuth: REAL = REAL(0)  # wind from (degrees from north)
+    windward: REAL = REAL(0)  # rain increase per unit of windward slope
+
+
+@dataclass
+class HillslopeSettings:
+    diffusivity: REAL = REAL(0)  # m2/ka; 0: off
+    critical_slope: REAL = REAL(0)  # m/m; 0: linear creep
+
+
+@dataclass
+class ThrustSequenceSettings:
+    faults: np.ndarray = field(default_factory=lambda: np.zeros(0, REAL))
+    rule: int = 0  # 1 slip, 2 taper (0: no sequence)
+    slip: np.ndarray = field(default_factory=lambda: np.zeros(0, REAL))
+    critical_taper: REAL = REAL(0)  # degrees
 
 
 @dataclass
@@ -220,6 +240,10 @@ class RunConfig:
     thermal: ThermalSettings = field(default_factory=ThermalSettings)
     stream_power: StreamPowerSettings = field(
         default_factory=StreamPowerSettings)
+    hillslope: HillslopeSettings = field(default_factory=HillslopeSettings)
+    map_erosion: bool = False  # [maps] erosion: EROSION, EXHUMATION
+    thrust_seq: ThrustSequenceSettings = field(
+        default_factory=ThrustSequenceSettings)
     wave_currents: WaveCurrentSettings = field(
         default_factory=WaveCurrentSettings)
     compaction: CompactionSettings = field(
@@ -247,6 +271,7 @@ FAULT_TAPERS = {'elliptical': 1, 'bell': 2, 'none': 3}
 FAULT_PROFILES = {'decay': 1, 'inclined_shear': 2, 'trishear': 3,
                   'elastic': 4, 'fault_bend': 5, 'detachment_fold': 6}
 STRUCT_ORDERS = {'end': 0, 'start': 1}
+SEQUENCE_RULES = {'slip': 1, 'taper': 2}
 
 # Grid geometry keys and their defaults
 _GEOM_DEFAULTS = {'cellside': '100', 'xorigin': '0', 'yorigin': '0',
@@ -695,7 +720,8 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
     known = {'title', 'output', 'postprocess', 'export', 'export_every',
              'continue_from', 'grid', 'bathymetry', 'sediments', 'time',
              'initial_tectonics', 'structure', 'flexure', 'thermal',
-             'stream_power', 'wave_currents', 'compaction'}
+             'stream_power', 'hillslope', 'maps', 'thrust_sequence',
+             'wave_currents', 'compaction'}
     known.update(g[0] for g in _GROUPS)
     r.check_keys(root, '', known)
 
@@ -840,7 +866,17 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
 def _read_structure(r: _Reader, root: Value, cfg: RunConfig):
     v = root.find('structure')
     if v is not None:
-        t = r.single(v, 'structure', {'order', 'substeps'})
+        t = r.single(v, 'structure', {'order', 'substeps', 'fold_layers',
+                                      'fold_depth_step', 'stack_thrusts'})
+        if t.find('fold_layers') is not None:
+            cfg.structure.fold_layers = r.flag(t.find('fold_layers'),
+                                               'fold_layers')
+        if t.find('fold_depth_step') is not None:
+            cfg.structure.fold_depth_step = r.number(
+                t.find('fold_depth_step'), 'fold_depth_step')
+        if t.find('stack_thrusts') is not None:
+            cfg.structure.stack_thrusts = r.flag(t.find('stack_thrusts'),
+                                                 'stack_thrusts')
         if t.find('order') is not None:
             cfg.structure.order = r.choice(t.find('order'), 'order',
                                            STRUCT_ORDERS)
@@ -882,11 +918,57 @@ def _read_structure(r: _Reader, root: Value, cfg: RunConfig):
             r.fail(t, '[stream_power] needs erodibility above 0')
         keys = {'erodibility': 'k', 'm': 'm', 'n': 'n', 'runoff': 'runoff',
                 'transport': 'transport', 'sediment_erodibility': 'sed_k',
-                'plume_length': 'plume_length'}
+                'plume_length': 'plume_length',
+                'rain_gradient': 'rain_gradient',
+                'wind_azimuth': 'wind_azimuth', 'windward_factor': 'windward'}
         r.check_keys(t, 'stream_power', set(keys))
         for k, a in keys.items():
             if t.find(k) is not None:
                 setattr(cfg.stream_power, a, r.number(t.find(k), k))
+
+    v = root.find('hillslope')
+    if v is not None:
+        t = r.single(v, 'hillslope', {'diffusivity', 'critical_slope'})
+        if t.find('diffusivity') is None:
+            r.fail(t, '[hillslope] needs diffusivity (m2/ka)')
+        h = cfg.hillslope
+        h.diffusivity = r.number(t.find('diffusivity'), 'diffusivity')
+        if t.find('critical_slope') is not None:
+            h.critical_slope = r.number(t.find('critical_slope'),
+                                        'critical_slope')
+
+    v = root.find('maps')
+    if v is not None:
+        t = r.single(v, 'maps', {'erosion'})
+        if t.find('erosion') is not None:
+            cfg.map_erosion = r.flag(t.find('erosion'), 'erosion')
+
+    v = root.find('thrust_sequence')
+    if v is not None:
+        t = r.single(v, 'thrust_sequence', {'faults', 'rule', 'slip',
+                                            'critical_taper'})
+        q = cfg.thrust_seq
+        if t.find('faults') is None:
+            r.fail(t, '[thrust_sequence] needs faults (fault numbers in '
+                   'their order)')
+        q.faults = r.vector(t.find('faults'), 'faults')
+        x = t.find('rule')
+        if x is None:
+            r.fail(t, '[thrust_sequence] needs rule ("slip" or "taper")')
+        q.rule = r.choice(x, 'rule', SEQUENCE_RULES)
+        if q.rule not in (1, 2):
+            r.fail(x, 'rule must be "slip" or "taper"')
+        x = t.find('slip')
+        if x is not None:
+            if x.is_number():
+                q.slip = np.array([r.number(x, 'slip')], REAL)
+            else:
+                q.slip = r.vector(x, 'slip')
+        if q.rule == 1 and not q.slip.size:
+            r.fail(t, 'rule = "slip" needs slip (m)')
+        if t.find('critical_taper') is not None:
+            q.critical_taper = r.number(t.find('critical_taper'),
+                                        'critical_taper')
 
     v = root.find('thermal')
     if v is not None:

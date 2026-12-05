@@ -45,9 +45,9 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | **model/** | |
 | `model/simulation.py` | `Simulation`: settings, initial state, step loop, output of the steps, postprocess |
 | `model/state.py` | `ModelState` (surface, columns, tectonics, process maps); initial state of a new or continued run (carried maps, horizon shifts and offsets); output header |
-| `model/processes.py` | the transport processes in their order (`ChannelRefill`, `Waves`, `WaveCurrents`, `Dispersion`, `ChannelFlow`, `SheetFlow`, `StreamPower`, `Growth`), `make_transport` |
-| `model/structure.py` | `Structure`: tectonics, faults (lateral motion), thermal subsidence, flexure; `[structure]` order and sub-steps |
-| `model/horizons.py` | `Horizons`: written surfaces lowered by compaction and moved with the columns; `HORIZON_SHIFT`, `HORIZON_DX`, `HORIZON_DY` |
+| `model/processes.py` | the transport processes in their order (`ChannelRefill`, `Waves`, `WaveCurrents`, `Dispersion`, `ChannelFlow`, `SheetFlow`, `Hillslope`, `StreamPower`, `Growth`), `make_transport` |
+| `model/structure.py` | `Structure`: tectonics, faults (lateral motion, folding of buried layers, thrust stacking and `FAULT_BURIED`), thermal subsidence, flexure; `[structure]` order and sub-steps |
+| `model/horizons.py` | `Horizons`: written surfaces lowered by compaction, folded with the buried layers and moved with the columns; `HORIZON_SHIFT`, `HORIZON_DX`, `HORIZON_DY` |
 | **io/** | |
 | `io/toml.py` | small TOML reader |
 | `io/grid_file.py` | `.grid` / `.gridb` map files |
@@ -74,10 +74,11 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `processes/basins.py` | sub-basin detection and filling |
 | `processes/growth.py` | in-situ growth (carbonates, aggradation), water clarity (turbidity) |
 | `processes/wave_currents.py` | wave-induced (longshore) currents |
-| `processes/sheet_flow.py` | sheet flow and stream-power erosion (overland flow routing) |
+| `processes/sheet_flow.py` | sheet flow and stream-power erosion (overland flow routing, orographic rain) |
+| `processes/hillslope.py` | hillslope diffusion of the land (linear or non-linear creep) |
 | `processes/compaction.py` | mechanical compaction of the columns and horizons |
 | `processes/tectonics.py` | vertical tectonics |
-| `processes/faults.py` | kinematic faults: profiles, linkage, tip propagation, lateral motion |
+| `processes/faults.py` | kinematic faults: profiles, linkage, tip propagation, lateral motion, thrust sequences, stacking, displacement at depth |
 | `processes/isostasy.py` | flexural isostasy and thermal subsidence |
 | `processes/_dispersion_nb.py`, `_channels_nb.py` | dispersion increments and channel profiles compiled with numba (used when numba is installed) |
 
@@ -103,22 +104,29 @@ when it has groups). Each step:
    5. channel flow (and sub-basin filling where a path ends in a basin),
       rework;
    6. sheet flow (`SFLOW_DISCHARGE_MAP`, `SFLOW_DEPTH_MAP`);
-   7. stream power;
-   8. growth (`TURBIDITY_MAP` with a clarity curve);
+   7. hillslope diffusion;
+   8. stream power (with orographic rain);
+   9. growth (`TURBIDITY_MAP` with a clarity curve);
 3. with `[structure]` order `"start"` or several sub-steps, the structure
    moves before (start) or after (end) the transport of each sub-step, and
    the surface is raised at once; faults with lateral motion move the
    columns and the horizons by whole cells;
 4. compaction, lowering the surfaces written earlier;
-5. by default, the structure moves once: tectonics, faults, thermal
-   subsidence, flexure;
+5. by default, the structure moves once: tectonics, faults (the thrust
+   sequence chooses the fault that slips; with `fold_layers` the buried
+   layers and the horizons fold; with `stack_thrusts` the footwall columns
+   a sheet covers are summed in `FAULT_BURIED`), thermal subsidence,
+   flexure;
 6. writes `TIME`, `SEALEVEL`, `SURFACE_<time>` (without the tectonics),
    `SED1..n` and the maps of the step, `TECTONICS`, `FAULT_THROW`,
-   `FLEX_DEFLECTION`, `THERMAL_SUBS`.
+   `FAULT_BURIED`, `FLEX_DEFLECTION`, `THERMAL_SUBS` and, with `[maps]
+   erosion = true`, `EROSION` (what the transport took off the surface in
+   the step) and `EXHUMATION` (its sum since the start).
 
-After the last step the horizon volumes are written (with compaction or
-lateral motion), the log shows the volume by which each process raised
-and lowered the surface, and the `postprocess` command, if any, is run.
+After the last step the horizon volumes are written (with compaction,
+lateral motion or folding of buried layers), the log shows the volume by
+which each process raised and lowered the surface, and the `postprocess`
+command, if any, is run.
 
 A new transport process is a `Process` subclass in `model/processes.py`
 (`describe`, `prepare`, `run`) with its numerical work in `processes/`, a

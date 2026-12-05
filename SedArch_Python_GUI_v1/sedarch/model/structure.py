@@ -18,7 +18,8 @@ from ..errors import InputError
 from ..io import grid_writer as gw
 from ..io.numbers import format_g
 from ..numerics import REAL
-from ..processes.faults import FaultSet
+from ..core.packed import Packed
+from ..processes.faults import (FaultSet, fold_columns, fold_horizon)
 from ..processes.isostasy import (Flexure, ThermalSubsidence, flexure_on,
                                   thermal_on)
 from ..processes.tectonics import update_tectonics
@@ -36,6 +37,9 @@ class Structure:
         self.flexure_on = self.thermal_on = False
         self.first_ = False
         self.substeps_ = 1
+        self.fold_ = False  # fold_layers
+        self.stack_ = False  # stack_thrusts
+        self.buried = _empty()  # sediment buried under thrusts (m)
         self.flexure = None
         self.thermal = None
         self.step_throw = _empty()
@@ -59,13 +63,33 @@ class Structure:
                 if len(g.time_curve):
                     text += f', {len(g.time_curve)} time curve point(s)'
                 print(text, file=log)
-        if not self.faults.build(cfg.faults, nx, ny, state.cellside, log):
+        if not self.faults.build(cfg.faults, nx, ny, state.cellside, log,
+                                 cfg.thrust_seq):
             raise InputError('invalid [[fault]]')
         if self.faults.size() > 0:
             print(f'Faults: {self.faults.size()}', file=log)
             self.faults.print(log)
         self.faults_on = self.faults.active()
         self.lateral_on = self.faults_on and self.faults.lateral()
+        sc = cfg.structure
+        self.fold_ = bool(sc.fold_layers)
+        self.stack_ = bool(sc.stack_thrusts)
+        if (self.fold_ or self.stack_) and not self.faults_on:
+            raise InputError('[structure]: fold_layers and stack_thrusts '
+                             'need faults ([[fault]] with a slip rate)')
+        if self.stack_ and not self.lateral_on:
+            raise InputError('[structure]: stack_thrusts needs lateral '
+                             'motion (lateral = true on the thrusts)')
+        if self.fold_ and not sc.fold_depth_step > 0:
+            raise InputError('[structure]: fold_depth_step must be above 0')
+        self.faults.set_depth_step(sc.fold_depth_step)
+        self.faults.set_stacking(self.stack_)
+        if self.fold_:
+            print('Structure: buried layers fold with the fault profiles '
+                  f'(depth step {format_g(sc.fold_depth_step)} m)', file=log)
+        if self.stack_:
+            print('Structure: thrusts carry their hanging wall over the '
+                  'footwall (FAULT_BURIED)', file=log)
         order = cfg.structure.order
         nsub = REAL(cfg.structure.substeps)
         if order not in (0, 1) or nsub < 1 or nsub != np.floor(nsub):
@@ -128,6 +152,9 @@ class Structure:
     def lateral(self) -> bool:
         return self.lateral_on
 
+    def fold_layers(self) -> bool:
+        return self.fold_
+
     def begin_step(self):
         self.step_throw = _empty()
 
@@ -144,9 +171,51 @@ class Structure:
             names.append('flexure')
         return names
 
-    def run(self, t, s, log, move) -> bool:
+    def fold(self, s, horizons, log) -> bool:
+        """Fold the buried layers (and the horizons) by the slip of the
+        last interval"""
+        fs = self.faults
+        slip = fs.last_slip
+        active = [i for i in range(len(slip))
+                  if slip[i] != 0 and fs.depth_dependent(i)]
+        if not active:
+            return True
+        nx, ny = s.top.shape
+        p = Packed(s.columns)
+        # Deepest depth asked for: the columns and the horizons
+        thick = np.zeros(p.sed.shape[0])
+        for c in range(p.sed.shape[0]):
+            lay = p.sed[c, 1:p.nlay[c]].sum(axis=1, dtype=np.float64)
+            thick[c] = lay[lay > 0].sum()
+        maxdepth = float(thick.max()) if thick.size else 0.0
+        for k in range(len(horizons.surfaces)):
+            d = s.top.astype(np.float64) - \
+                horizons.surfaces[k].astype(np.float64) + \
+                horizons.shifts[k].astype(np.float64)
+            maxdepth = max(maxdepth, float(d.max()))
+        levels = []
+        for i in active:
+            lv = fs.depth_levels(i, maxdepth * 1.0001 + fs.depth_step)
+            if lv is None:
+                print('\nERROR: the displacement at depth of a fault could '
+                      'not be computed', file=log)
+                return False
+            levels.append(lv)
+        nlev = min(len(lv) for lv in levels)
+        lv = np.stack([np.stack(x[:nlev]) for x in levels]).astype(REAL)
+        slips = np.array([slip[i] for i in active], REAL)
+        step = float(fs.depth_step)
+        fold_columns(p.sed, p.nlay, p.nsed, nx, ny, lv, slips, step)
+        p.unpack()
+        for k in range(len(horizons.surfaces)):
+            fold_horizon(s.top, horizons.surfaces[k], horizons.shifts[k],
+                         horizons.cut[k], lv, slips, step)
+        return True
+
+    def run(self, t, s, log, move, horizons=None) -> bool:
         """Move the structure over the (sub-)step t: the surface s.top is
-        left without the tectonics. move(src, told) moves the columns"""
+        left without the tectonics. move(src, told) moves the columns;
+        folding of buried layers lowers the horizons"""
         cfg = self.cfg
         out = s.output
         if not s.tectonics.size:  # first step: written as initial state
@@ -154,24 +223,47 @@ class Structure:
             gw.write_grid(out, 'TECTONICS', s.tectonics)
             if self.faults_on:
                 gw.write_grid(out, 'FAULT_THROW', s.tectonics)
+            if self.stack_:
+                gw.write_grid(out, 'FAULT_BURIED', s.tectonics)
             if self.flex_before.size:
                 gw.write_grid(out, 'FLEX_DEFLECTION', self.flex_before)
             if self.thermal_before.size:
                 gw.write_grid(out, 'THERMAL_SUBS', self.thermal_before)
+        surface = None  # surface at the start (thrust sequence by taper)
+        if self.faults_on and self.faults.sequence_by_taper():
+            surface = s.top.copy()
         s.top -= s.tectonics
         told = s.tectonics.copy() if self.lateral_on else _empty()
         update_tectonics(s.tectonics, t.begin, t.end, cfg.tectonics)
         if self.faults_on:
             ok, thr = self.faults.add_displacement(s.tectonics, t.begin,
-                                                   t.end, log)
+                                                   t.end, log, surface)
             if not ok:
                 print(f'\nERROR: faults failed in step {t.step + 1}',
                       file=log)
                 return False
             self.step_throw = thr if not self.step_throw.size else \
                 self.step_throw + thr
+            if self.fold_ and not self.fold(s, horizons, log):
+                return False
             if self.lateral_on:
                 moved, src = self.faults.lateral_sources()
+                if self.stack_:
+                    # Footwall columns covered by the hanging wall: their
+                    # sediment is buried under the node
+                    if not self.buried.size:
+                        self.buried = np.zeros(s.top.shape, REAL)
+                    under = self.faults.buried()
+                    bf = self.buried.ravel(order='F').copy()
+                    for q in np.nonzero(under >= 0)[0]:
+                        col = s.columns.cols[q]
+                        h = 0.0
+                        for layer in range(1, len(col.layers)):
+                            h += float(col.thick_at(layer))
+                        u = under[q]
+                        bf[u] = REAL(float(bf[u]) + h)
+                    self.buried[...] = bf.reshape(self.buried.shape,
+                                                  order='F')
                 move(src if moved else np.zeros(0, np.int64), told)
         if self.thermal_on:
             dz = self.thermal.step(t.begin, t.end)
@@ -198,6 +290,10 @@ class Structure:
     def write_maps(self, out):
         if self.faults_on:
             gw.write_grid(out, 'FAULT_THROW', self.step_throw)
+        if self.stack_:
+            gw.write_grid(out, 'FAULT_BURIED', self.buried if
+                          self.buried.size else
+                          np.zeros(self.step_throw.shape, REAL))
         if self.flex_before.size:
             gw.write_grid(out, 'FLEX_DEFLECTION',
                           self.flex_before + self.flex if self.flexure_on

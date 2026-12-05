@@ -617,11 +617,14 @@ def join_traces(a, b):
 # Lateral motion
 
 @njit
-def _lateral_sources(nx, ny, cs, rx_, ry_, sides, src):
+def _lateral_sources(nx, ny, cs, rx_, ry_, sides, src, stack, thrust,
+                     slipping, over, buried):
     n = nx * ny
     nf = sides.shape[0]
-    # Destination of the column of each node (-1: off the grid)
+    # Destination of the column of each node (-1: off the grid, or buried
+    # under a hanging wall: down)
     dst = np.full(n, -1, np.int64)
+    down = np.full(n, -1, np.int64)
     for qy in range(ny):
         for qx in range(nx):
             q = qy * nx + qx
@@ -629,12 +632,23 @@ def _lateral_sources(nx, ny, cs, rx_, ry_, sides, src):
             dy = qy + int(math.floor(np.float64(ry_[qx, qy]) / cs + 0.5))
             if dx < 0 or dx >= nx or dy < 0 or dy >= ny:
                 continue
-            # Never to the other side of a lateral fault
+            # Never to the other side of a lateral fault. Stacking: a
+            # thrust carries its hanging wall over the footwall, and the
+            # footwall moving under the hanging wall is buried there
+            under = False
             for i in range(nf):
                 sq = sides[i, qx, qy]
                 sdd = sides[i, dx, dy]
                 if sq == 0 or sdd == 0 or sdd == sq:
                     continue
+                if stack and thrust[i]:
+                    if not slipping[i]:
+                        continue
+                    if sq == 1:
+                        over[q] = 1
+                        continue
+                    under = True
+                    break
                 m = max(abs(qx - dx), abs(qy - dy))
                 ex = dx
                 ey = dy
@@ -648,6 +662,9 @@ def _lateral_sources(nx, ny, cs, rx_, ry_, sides, src):
                         dx = cx
                         dy = cy
                         break
+            if under:
+                down[q] = dy * nx + dx
+                continue
             dst[q] = dy * nx + dx
     # Each node takes the column arriving closest to it
     best = np.zeros(n)
@@ -658,6 +675,11 @@ def _lateral_sources(nx, ny, cs, rx_, ry_, sides, src):
         ex = (q % nx - p % nx) * cs + np.float64(rx_[q % nx, q // nx])
         ey = (q // nx - p // nx) * cs + np.float64(ry_[q % nx, q // nx])
         e = ex * ex + ey * ey
+        if stack and src[p] >= 0 and over[q] != over[src[p]]:
+            if over[q]:  # The hanging wall covers the footwall
+                src[p] = q
+                best[p] = e
+            continue
         if src[p] < 0 or e < best[p]:
             src[p] = q
             best[p] = e
@@ -687,6 +709,30 @@ def _lateral_sources(nx, ny, cs, rx_, ry_, sides, src):
             same = a == 0 or b == 0 or a == b
         if same:
             src[p] = uy * nx + ux
+    # Overridden columns covered by a hanging wall: the column that took
+    # their node comes from the hanging-wall side of a lateral fault, theirs
+    # from its footwall
+    buried[:] = -1
+    if stack:
+        kept = np.zeros(n, np.bool_)
+        for p in range(n):
+            kept[p if src[p] < 0 else src[p]] = True
+        for q in range(n):
+            if kept[q]:
+                continue
+            if down[q] >= 0:
+                buried[q] = down[q]
+                continue
+            p = dst[q]
+            if p < 0 or src[p] < 0:
+                continue
+            w = src[p]
+            for i in range(nf):
+                if slipping[i] and (sides[i, w % nx, w // nx] == 1 or
+                                    over[w]) and \
+                        sides[i, q % nx, q // nx] == -1:
+                    buried[q] = p
+                    break
     # The rest of the motion moves with the column
     rx = rx_.copy()
     ry = ry_.copy()
@@ -710,6 +756,72 @@ def _lateral_sources(nx, ny, cs, rx_, ry_, sides, src):
 
 
 # ---------------------------------------------------------------------------
+# Displacement below the surface (folding of buried layers)
+
+MAX_LEVELS = 400
+
+
+@njit
+def disp_at(lv, slips, step, ix, iy, depth):
+    """Displacement (m) of the ground at depth below node (ix, iy): the sum
+    over the faults a of slips[a] times the response at that depth, linear
+    between the levels lv[a, k] (depth k * step)"""
+    x = max(0.0, depth) / step
+    k = min(int(x), MAX_LEVELS - 2)
+    f = min(x - k, 1.0)
+    u = 0.0
+    for a in range(lv.shape[0]):
+        r = (1.0 - f) * np.float64(lv[a, k, ix, iy]) + \
+            f * np.float64(lv[a, k + 1, ix, iy])
+        u += np.float64(slips[a]) * r
+    return u
+
+
+@njit
+def fold_columns(sed, nlay, nsed, nx, ny, lv, slips, step):
+    """Each buried layer thickens or thins by the difference of the
+    displacements at its top and base"""
+    for iy in range(ny):
+        for ix in range(nx):
+            c = iy * nx + ix
+            depth = 0.0
+            utop = disp_at(lv, slips, step, ix, iy, 0.0)
+            for layer in range(nlay[c] - 1, 0, -1):
+                lay = sed[c, layer]
+                hs = REAL(0.0)
+                for i in range(nsed):
+                    hs = hs + lay[i]
+                h = np.float64(hs)
+                if h <= 0:
+                    continue
+                ubase = disp_at(lv, slips, step, ix, iy, depth + h)
+                hnew = max(0.0, h + utop - ubase)
+                fct = REAL(hnew / h)
+                for i in range(nsed):
+                    lay[i] = lay[i] * fct
+                depth += h
+                utop = ubase
+
+
+@njit
+def fold_horizon(top, surface, shift, cut, lv, slips, step):
+    """Lower a horizon (not where cut) by the displacement at the surface
+    less that at its depth"""
+    nx, ny = top.shape
+    for iy in range(ny):
+        for ix in range(nx):
+            if cut[ix, iy]:
+                continue
+            depth = np.float64(top[ix, iy]) - np.float64(surface[ix, iy]) + \
+                np.float64(shift[ix, iy])
+            if depth <= 0:
+                continue
+            down = disp_at(lv, slips, step, ix, iy, 0.0) - \
+                disp_at(lv, slips, step, ix, iy, depth)
+            shift[ix, iy] = REAL(np.float64(shift[ix, iy]) + down)
+
+
+# ---------------------------------------------------------------------------
 
 class FaultSet:
     def __init__(self):
@@ -720,13 +832,36 @@ class FaultSet:
         self.nx = self.ny = 0
         self.cellside = REAL(0)
         self.rx = self.ry = None  # lateral motion not yet moved (m)
+        self.last_slip = []  # slip of the last interval (m)
+        self.buried_ = np.zeros(0, np.int64)  # node an overridden column
+        # lies under, or -1
+        self.stack = False
+        # Stacking: horizontal motion per m of slip of fault i of the
+        # footwall nodes that hold columns of its hanging wall (None: none)
+        self.carried_x = []
+        self.carried_y = []
+        # Displacement below the surface: grids every depth_step m
+        self.depth_step = 100.0
+        self.depth_resp = []
+        # Thrust sequence
+        self.seq_rule = 0  # 0 none, 1 slip, 2 taper
+        self.seq = []  # fault indices in their order
+        self.seq_slip = []  # slip of each entry (rule slip)
+        self.seq_taper = 0.0  # critical taper (degrees)
+        self.in_seq = []
+        self.seq_pos = 0  # entry under way (slip) or front (taper)
+        self.seq_acc = 0.0  # slip of the entry under way (m)
+        self.seq_active = -1  # fault that slips
+        self.seq_back = []  # fault has slipped out of sequence
 
     def size(self):
         return len(self.faults)
 
-    def build(self, groups, nx, ny, cellside, ostr=sys.stderr) -> bool:
+    def build(self, groups, nx, ny, cellside, ostr=sys.stderr,
+              seq=None) -> bool:
         """The faults of the fault groups (config.FaultGroup) and their
-        response on an nx x ny grid; False on an invalid group"""
+        response on an nx x ny grid, and the thrust sequence seq
+        (config.ThrustSequenceSettings); False on an invalid group"""
         self.__init__()
         self.nx, self.ny = nx, ny
         self.cellside = REAL(cellside)
@@ -842,6 +977,58 @@ class FaultSet:
         self.slip = [0.0] * nf
         self.linked = [False] * nf
         self.absorbed = [False] * nf
+        self.last_slip = [REAL(0)] * nf
+        self.depth_resp = [[] for _ in range(nf)]
+        self.carried_x = [None] * nf
+        self.carried_y = [None] * nf
+
+        # Thrust sequence
+        self.in_seq = [False] * nf
+        self.seq_back = [False] * nf
+        if seq is not None and seq.rule != 0:
+            eid = 'ERROR: [thrust_sequence]: '
+            m = len(seq.faults)
+            if m < 2:
+                print(eid + 'faults needs two faults or more', file=ostr)
+                return False
+            for k in range(m):
+                x = REAL(seq.faults[k])
+                if x != math.floor(x) or x < 1 or x > nf:
+                    print(f'{eid}fault {format_g(x)} is not a fault (1 to '
+                          f'{nf})', file=ostr)
+                    return False
+                fi = int(x) - 1
+                if self.faults[fi].link >= 0:
+                    print(f'{eid}fault {fi + 1} has link_to; a fault of the '
+                          'sequence cannot link', file=ostr)
+                    return False
+                if seq.rule == 2 and self.in_seq[fi]:
+                    print(eid + 'with rule = "taper" each fault comes once',
+                          file=ostr)
+                    return False
+                self.in_seq[fi] = True
+                self.seq.append(fi)
+            if seq.rule == 1:
+                ns = len(seq.slip)
+                if ns != 1 and ns != m:
+                    print(eid + 'slip needs one value or one per fault '
+                          'listed', file=ostr)
+                    return False
+                for k in range(m):
+                    v = float(REAL(seq.slip[0 if ns == 1 else k]))
+                    if not v > 0:
+                        print(eid + 'slip must be above 0', file=ostr)
+                        return False
+                    self.seq_slip.append(v)
+            elif not (0 < seq.critical_taper < 90):
+                print(eid + 'rule = "taper" needs critical_taper (degrees, '
+                      'above 0 and below 90)', file=ostr)
+                return False
+            self.seq_rule = int(seq.rule)
+            self.seq_taper = float(REAL(seq.critical_taper))
+            self.seq_pos = 0
+            self.seq_acc = 0.0
+            self.seq_active = self.seq[0]
         if self.lateral():
             self.rx = np.zeros((nx, ny), REAL)
             self.ry = np.zeros((nx, ny), REAL)
@@ -858,6 +1045,8 @@ class FaultSet:
         if not fault_response(f, self.nx, self.ny, self.cellside):
             return False
         self.faults[i] = f
+        if i < len(self.depth_resp):
+            self.depth_resp[i] = []
         self.faults[f.link].factor = REAL(0)
         self.linked[i] = True
         self.absorbed[f.link] = True
@@ -869,9 +1058,82 @@ class FaultSet:
     def lateral(self) -> bool:
         return any(f.lateral for f in self.faults)
 
-    def add_displacement(self, tectonics, timebeg, timeend, log=sys.stdout):
+    def update_sequence(self, time, surface, log):
+        """The fault of the thrust sequence that slips from time on"""
+        m = len(self.seq)
+        g = format_g
+        if self.seq_rule == 1:
+            while self.seq_pos < m - 1 and \
+                    self.seq_acc >= self.seq_slip[self.seq_pos]:
+                self.seq_pos += 1
+                self.seq_acc = 0.0
+                print(f'\n  Thrust sequence: fault '
+                      f'{self.seq[self.seq_pos] + 1} takes the slip at '
+                      f'{g(time)} ka', file=log)
+            self.seq_active = self.seq[self.seq_pos]
+            return
+        # Crest of each thrust: height (mean surface) and centre
+        h = [0.0] * m
+        cx = [0.0] * m
+        cy = [0.0] * m
+        cs = float(self.cellside)
+        for k in range(m):
+            r = self.faults[self.seq[k]].response
+            top = float(np.abs(r).max()) if r.size else 0.0
+            if not top > 0:
+                continue
+            mask = np.abs(r.astype(np.float64)) >= 0.5 * top
+            idx = np.argwhere(mask.T)  # (j, i) in the order j, then i
+            n = len(idx)
+            if n > 0:
+                tot = sx = sy = 0.0
+                for j, i in idx:
+                    tot += float(surface[i, j])
+                    sx += i * cs
+                    sy += j * cs
+                h[k] = tot / n
+                cx[k] = sx / n
+                cy[k] = sy / n
+
+        def slope(a, b):  # degrees, from crest a down to b
+            d = math.hypot(cx[b] - cx[a], cy[b] - cy[a])
+            return math.atan2(h[a] - h[b], d) * 180.0 / PI if d > 0 else 0.0
+
+        front = self.seq_pos
+        hi = 0
+        for k in range(1, front + 1):
+            if h[k] > h[hi]:
+                hi = k
+        if front < m - 1 and slope(hi, front + 1) >= self.seq_taper:
+            front += 1
+            self.seq_pos = front
+            self.seq_active = self.seq[front]
+            print(f'\n  Thrust sequence: fault {self.seq_active + 1} starts '
+                  f'at {g(time)} ka (wedge taper {g(slope(hi, front))} '
+                  'degrees)', file=log)
+            return
+        if front > 0 and (hi == front or slope(hi, front) < self.seq_taper):
+            low = 0
+            for k in range(1, front):
+                if h[k] < h[low]:
+                    low = k
+            self.seq_active = self.seq[low]
+            if not self.seq_back[self.seq_active]:
+                self.seq_back[self.seq_active] = True
+                print(f'\n  Thrust sequence: fault {self.seq_active + 1} '
+                      f'slips out of sequence from {g(time)} ka (wedge below '
+                      'its critical taper)', file=log)
+            return
+        self.seq_active = self.seq[front]
+
+    def sequence_by_taper(self) -> bool:
+        return self.seq_rule == 2
+
+    def add_displacement(self, tectonics, timebeg, timeend, log=sys.stdout,
+                         surface=None):
         """Adds the vertical displacement between timebeg and timeend to
-        tectonics in place; returns (ok, throw increment)"""
+        tectonics in place; returns (ok, throw increment). surface: the
+        surface at timebeg (thrust sequence by taper)"""
         g = format_g
         for i, f in enumerate(self.faults):
             if f.link < 0 or self.linked[i] or self.absorbed[i] or \
@@ -885,6 +1147,9 @@ class FaultSet:
                   f'{g(timebeg)} ka (accumulated slip = {g(self.slip[i])} '
                   f'm), joined length = {g(self.faults[i].length)} m',
                   file=log)
+        if self.seq_rule != 0:
+            self.update_sequence(REAL(timebeg), surface, log)
+        self.last_slip = [REAL(0)] * len(self.faults)
         throwinc = np.zeros(tectonics.shape, REAL)
         timebeg = REAL(timebeg)
         timeend = REAL(timeend)
@@ -895,8 +1160,14 @@ class FaultSet:
                 return False, throwinc
             slip = REAL(f.factor * duration) * \
                 interpolate_value(f.time_curve, time, 1.0)
+            if self.seq_rule != 0 and self.in_seq[i] and \
+                    i != self.seq_active:
+                slip = REAL(0)
+            self.last_slip[i] = REAL(slip)
             if slip == 0:
                 continue
+            if self.seq_rule == 1 and i == self.seq_active:
+                self.seq_acc += abs(float(slip))
             # Blind fault: the tip rises by propagation x slip along the dip
             if f.propagation > 0 and f.tip0 > 0 and \
                     f.profile in (TRISHEAR, ELASTIC):
@@ -908,13 +1179,87 @@ class FaultSet:
                     if not fault_response(f, self.nx, self.ny,
                                           self.cellside):
                         return False, throwinc
+                    self.depth_resp[i] = []
             self.slip[i] += abs(float(slip))
             throwinc += slip * f.response
             if f.lateral:
                 self.rx += slip * f.ux
                 self.ry += slip * f.uy
+                if self.carried_x[i] is not None:
+                    self.rx += slip * self.carried_x[i]
+                    self.ry += slip * self.carried_y[i]
         tectonics += throwinc
         return True, throwinc
+
+    def depth_dependent(self, i) -> bool:
+        """Whether the profile of fault i moves buried ground differently
+        from the surface"""
+        return self.faults[i].profile in (INCLINED_SHEAR, TRISHEAR,
+                                          FAULT_BEND, DETACHMENT_FOLD)
+
+    def set_depth_step(self, step):
+        self.depth_step = float(REAL(step))
+
+    def set_stacking(self, on):
+        self.stack = bool(on)
+
+    def _build_depth(self, i, level):
+        """Displacement per m of slip of fault i at depth level *
+        depth_step (None if it could not be computed)"""
+        g = copy.copy(self.faults[i])
+        d = level * self.depth_step
+        g.lateral = False
+        if g.profile != TRISHEAR:
+            if d >= float(g.detach):  # below the detachment: no motion
+                return np.zeros((self.nx, self.ny), REAL)
+            g.detach = REAL(float(g.detach) - d)
+        g.flat = REAL(max(0.0, float(g.flat) - d))
+        g.tip = REAL(max(0.0, float(g.tip) - d))
+        if g.profile != DETACHMENT_FOLD and d > 0:
+            # The trace down the dip, towards the hanging wall
+            dip = float(g.dip) * PI / 180.0
+            shift = d * math.cos(dip) / math.sin(dip)
+            tr = g.trace
+            npt = len(tr)
+            moved = tr.copy()
+            for k in range(npt):
+                rx = ry = 0.0
+                if k > 0:
+                    ax, ay = _unit(float(tr[k].real) - float(tr[k - 1].real),
+                                   float(tr[k].imag) - float(tr[k - 1].imag))
+                    rx, ry = rx + ax, ry + ay
+                if k + 1 < npt:
+                    ax, ay = _unit(float(tr[k + 1].real) - float(tr[k].real),
+                                   float(tr[k + 1].imag) - float(tr[k].imag))
+                    rx, ry = rx + ax, ry + ay
+                nx_, ny_ = _hw_normal(*_unit(rx, ry), g.hwside)
+                moved[k] = complex(REAL(float(tr[k].real) + shift * nx_),
+                                   REAL(float(tr[k].imag) + shift * ny_))
+            g.trace = moved
+        if not fault_response(g, self.nx, self.ny, self.cellside):
+            return None
+        return g.response
+
+    def depth_levels(self, i, maxdepth):
+        """The response grids of fault i at the depths 0, depth_step, ...
+        enough for depths up to maxdepth (a list; None on failure)"""
+        lv = self.depth_resp[i]
+        if not lv:
+            lv.append(self.faults[i].response)
+        x = max(0.0, maxdepth) / self.depth_step
+        k = min(int(x), MAX_LEVELS - 2)
+        while len(lv) < k + 2:
+            r = self._build_depth(i, len(lv))
+            if r is None:
+                return None
+            lv.append(r)
+        return lv
+
+    def buried(self):
+        """Columns overridden by the lateral motion of the last
+        lateral_sources call that a hanging wall now covers: the node each
+        lies under, -1 for the others"""
+        return self.buried_
 
     def lateral_sources(self):
         """(moved, src): the source node (iy * nx + ix) of every node for
@@ -925,13 +1270,57 @@ class FaultSet:
         n = nx * ny
         if self.rx is None:
             return False, np.arange(n, dtype=np.int64)
-        sides = [f.side for i, f in enumerate(self.faults)
-                 if f.lateral and f.side.shape == (nx, ny) and
-                 not self.absorbed[i]]
-        sides = np.array(sides, np.int8).reshape(len(sides), nx, ny)
+        idx = [i for i, f in enumerate(self.faults)
+               if f.lateral and f.side.shape == (nx, ny) and
+               not self.absorbed[i]]
+        sides = np.array([self.faults[i].side for i in idx],
+                         np.int8).reshape(len(idx), nx, ny)
+        thrust = np.array([math.sin(float(self.faults[i].rake) * PI / 180.0)
+                           > 0 for i in idx], np.bool_)
+        slipping = np.array([self.last_slip[i] != 0 for i in idx], np.bool_)
+        over = np.zeros(n, np.uint8)
+        if self.stack:
+            # Part of a sheet on the footwall
+            for i in range(len(self.faults)):
+                cx = self.carried_x[i]
+                if cx is None or self.last_slip[i] == 0:
+                    continue
+                cy = self.carried_y[i]
+                c = ((cx != 0) | (cy != 0)).ravel(order='F')
+                over[c] = 1
         src = np.full(n, -1, np.int64)
+        self.buried_ = np.full(n, -1, np.int64)
         moved = _lateral_sources(nx, ny, float(self.cellside), self.rx,
-                                 self.ry, sides, src)
+                                 self.ry, sides, src, self.stack,
+                                 thrust.reshape(len(idx)),
+                                 slipping.reshape(len(idx)), over,
+                                 self.buried_)
+        if self.stack and moved:
+            # A column of the hanging wall of a thrust now on its footwall
+            # keeps the motion of the sheet
+            for a, i in enumerate(idx):
+                if not thrust[a]:
+                    continue
+                f = self.faults[i]
+                side = f.side.ravel(order='F')
+                sq = side[src]
+                ox, oy = self.carried_x[i], self.carried_y[i]
+                ux = f.ux.ravel(order='F')[src]
+                uy = f.uy.ravel(order='F')[src]
+                if ox is not None:
+                    vx = np.where(sq == 1, ux, ox.ravel(order='F')[src])
+                    vy = np.where(sq == 1, uy, oy.ravel(order='F')[src])
+                else:
+                    vx = np.where(sq == 1, ux, REAL(0))
+                    vy = np.where(sq == 1, uy, REAL(0))
+                foot = side == -1
+                vx = np.where(foot, vx, REAL(0)).astype(REAL)
+                vy = np.where(foot, vy, REAL(0)).astype(REAL)
+                if np.any((vx != 0) | (vy != 0)):
+                    self.carried_x[i] = vx.reshape((nx, ny), order='F')
+                    self.carried_y[i] = vy.reshape((nx, ny), order='F')
+                else:
+                    self.carried_x[i] = self.carried_y[i] = None
         return moved, src
 
     def print(self, ostr=sys.stderr):
@@ -983,3 +1372,13 @@ class FaultSet:
                 print(f'    Per m of slip: max subsidence = '
                       f'{g(-f.response.min())} m, max uplift = '
                       f'{g(f.response.max())} m', file=ostr)
+        if self.seq_rule != 0:
+            text = ('  Thrust sequence (' +
+                    ('slip' if self.seq_rule == 1 else 'taper') +
+                    '): faults' + ''.join(f' {k + 1}' for k in self.seq))
+            if self.seq_rule == 1:
+                text += ', slip (m)' + ''.join(f' {g(v)}'
+                                               for v in self.seq_slip)
+            else:
+                text += f', critical taper {g(self.seq_taper)} degrees'
+            print(text, file=ostr)

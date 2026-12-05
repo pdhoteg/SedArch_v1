@@ -1291,6 +1291,221 @@ def thrust_load_foredeep():
         'tectonic_density = 2600  # the thrust sheet loads the plate\n')
 
 
+_RANGE_DISP = ([[-200, 0.5], [-60, 1], [-30, 2], [-15, 4], [-5, 8], [0, 10],
+                [5, 0.2], [400, 0.2]],
+               'dispersion multiplier vs elevation above sea level (m): '
+               'weak on land, where rivers and hillslopes shape the range')
+
+
+def _hillslope(k, sc=0, comment=''):
+    s = (f'[hillslope]{"  # " + comment if comment else ""}\n'
+         f'diffusivity = {k:g}  # m2/ka: soil creep on land\n')
+    if sc:
+        s += f'critical_slope = {sc:g}  # non-linear creep near this slope\n'
+    return s
+
+
+@example
+def orographic_range_rain():
+    z = profile([0, 6, 9, 16], [120, 20, 0, -40]) + noise(3.0, 36, 4)
+    trace = [[6500, 8500], [6500, 1500]]        # runs south: hanging wall west
+    return dict(
+        title='Orographic range: rain on the windward front, hillslope creep',
+        process='the thrust range of example 34 (dip 30, 1 m/ka of slip, '
+                'fault-bend fold) rises in a wind from the sea in the east; '
+                'the rain (0.6 m/a of runoff at sea level) doubles every km '
+                'of height and grows on slopes facing the wind, so the '
+                'eastern front is wetter than the western back slope; '
+                'rivers cut it by stream power and soil creep (hillslope '
+                'diffusion, non-linear near a slope of 0.6) rounds the '
+                'valley sides; the erosion and exhumation of each step are '
+                'written as maps',
+        analog='ranges with a windward-lee rainfall contrast, such as the '
+               'Southern Alps of New Zealand and the Olympic Mountains '
+               '(Washington), at a small scale',
+        check='The log lists the orographic rain (gradient 1 per km, wind '
+              'from 90 degrees, windward factor 20) and the hillslope '
+              'diffusivity. Over 500 ka the EXHUMATION map (eroded '
+              'thickness summed since the start; structure_analysis.py '
+              'gives its mean along y = 5 km per km) is about twice as '
+              'large on '
+              'the eastern, windward front of the range (x = 5-6.5 km, mean '
+              'about 85 m) as on its western back slope (x = 2.5-4 km, about '
+              '35 m); without the orographic rain the two are close (about '
+              '55 and 45 m). Hillslope creep moves about 0.3 km3 of ground '
+              'into the valleys and onto the plains at the foot of the '
+              'range (the hillslope row of the surface budget) and the fans '
+              'at the foot of the eastern front (up to about 90 m) are '
+              'thicker than the fill of the trough behind the range (up to '
+              'about 75 m).',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves={'disp_level': _RANGE_DISP},
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(10, 50, 0) +
+        _disp(0.04) +
+        _fault(1.0, trace, 'thrust ramp under the range', type='"reverse"',
+               dip=30, hw_side='1  # hanging wall west of the trace',
+               taper='"elliptical"  # the range plunges at its ends',
+               profile='"fault_bend"', detachment_depth='2000  # m') +
+        _stream_power(100, 0.6, 1e8, comment='rivers cutting the range') +
+        'rain_gradient = 1  # rain doubles every km of height\n'
+        'wind_azimuth = 90  # wind from the east (the sea)\n'
+        'windward_factor = 20  # more rain on slopes facing the wind\n' +
+        _hillslope(20, 0.6, 'soil creep on the slopes') +
+        '[maps]\nerosion = true  # EROSION and EXHUMATION of every step\n')
+
+
+@example
+def critical_taper_wedge():
+    z = profile([0, 9, 12, 16], [100, 10, 0, -30]) + noise(2.0, 37, 4)
+    traces = [[[3500, 10500], [3500, -500]], [[6000, 10500], [6000, -500]],
+              [[8500, 10500], [8500, -500]]]
+    kw = dict(type='"reverse"', dip=30, hw_side=1,
+              taper='"none"  # continues off the grid',
+              profile='"fault_bend"', detachment_depth='1500  # m')
+    return dict(
+        title='Critical-taper wedge: thrusts that break forward in turn',
+        process='three thrusts 2.5 km apart over a detachment at 1.5 km '
+                'depth (dip 30, 2 m/ka of slip each when active) take the '
+                'shortening one at a time: a new thrust starts in front of '
+                'the wedge when its surface slopes at the critical taper '
+                '(3 degrees) from its highest crest to the next thrust, an '
+                'inner thrust slips out of sequence when the wedge is below '
+                'it; rivers erode the wedge and fill the foreland',
+        analog='forward-breaking thrust wedges with out-of-sequence '
+               'thrusting, such as the Taiwan foothills and the sub-Andean '
+               'belt of Bolivia, at a small scale',
+        check='The log reports when each thrust starts (in sequence, from '
+              'west to east: the middle one at 150 ka and the eastern one '
+              'at 360 ka, each once the wedge reaches the critical taper of '
+              '3 degrees) and when an inner one slips out of sequence to '
+              'build the wedge back up (the western one from 160 ka, the '
+              'middle one from 370 ka). The crests rise in turn, the inner '
+              'ones highest (about 330-410 m at the end, the frontal one '
+              'about 150 m), and the surface of the wedge from x = 3 to 9 '
+              'km keeps close to the critical taper (about 3 degrees). The '
+              'FAULT_THROW of each step shows which thrust slipped '
+              '(structure_analysis.py lists where the largest throw is '
+              'through time). The '
+              'rivers cut the crests (EXHUMATION up to about 350 m) and the '
+              'debris fills the lows between the sheets and the foreland '
+              'in front of the active thrust.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves={'disp_level': _RANGE_DISP},
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(10, 60, 0) +
+        _disp(0.04) +
+        ''.join(_fault(2.0, t, f'thrust {i + 1}', **kw)
+                for i, t in enumerate(traces)) +
+        '[thrust_sequence]  # one thrust at a time\n'
+        'faults = [1, 2, 3]  # hinterland to foreland\n'
+        'rule = "taper"\n'
+        'critical_taper = 3  # degrees\n' +
+        _stream_power(50, 0.5, 1e8, comment='rivers cutting the wedge') +
+        _hillslope(10, comment='soil creep on the slopes') +
+        '[maps]\nerosion = true  # EROSION and EXHUMATION of every step\n')
+
+
+@example
+def trishear_folded_layers():
+    z = profile([0, 16], [-3, -12]) + noise(0.5, 38, 6)
+    trace = [[9000, 10500], [9000, -500]]       # hanging wall west
+    sl = [[0, 0], [150, 150], [250, 180]]
+    return dict(
+        title='Trishear folded layers: a blind thrust folds a carbonate '
+              'platform',
+        process='a carbonate platform keeps up with a fast sea-level rise '
+                'for 150 ka (pre-growth beds, about 150 m); then a blind '
+                'thrust (dip 30, 2 m/ka, upper tip 400 m deep, apex 60 '
+                'degrees, P/S 1) folds it by trishear for 100 ka while the '
+                'platform keeps growing over the fold; the buried layers '
+                'move with the displacement at their own depth '
+                '(fold_layers), so the older beds, nearer the tip, fold '
+                'more tightly than the surface and the growth strata',
+        analog='fault-propagation folds with growth strata such as the '
+               'Sant Llorenc de Morunys fold (south Pyrenees) and the '
+               'folded carbonate platforms of the Zagros',
+        check='The log reports the folding of buried layers. The platform '
+              'keeps up with the sea-level rise: about 150 m of pre-growth '
+              'beds (0-150 ka). In the west-east section at y = 5 km the '
+              'horizons are folded over the tip, and the older the horizon '
+              'the steeper and narrower its forelimb: about 23.5 degrees '
+              'over 100 m for the oldest, 15 degrees over 200 m in the '
+              'middle of the pre-growth beds, about 10 degrees in the '
+              'growth strata and 8.4 degrees at the surface (structure_'
+              'analysis.py with --x 6 12). With fold_layers = false all '
+              'pre-growth horizons keep one forelimb (14 degrees over 200 '
+              'm). The growth strata (150-250 ka) thin from about 30 m off '
+              'the fold to 0-2 m over the crest, which grows up to sea '
+              'level. HORIZON_SHIFT holds how far each horizon moved apart '
+              'from the surface: up to about 40 m on the forelimb.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves={**_curves('carb_level'),
+                'sea_level': (sl, 'sea level (time ka, level m)')},
+        toml=_sed(MIXED, [0.1, 0.4, 0.4, 0.1]) +
+        _time(2.5, 100, 0, 'sea_level') +
+        '[[dispersion]]\nfactor = 0.02  # m2/ka\n' +
+        _growth(1.2, 4) +
+        _fault(2.0, trace, 'blind thrust', type='"reverse"', dip=30,
+               hw_side='1  # hanging wall west of the trace',
+               fw_ratio='-1  # foreland not uplifted',
+               taper='"elliptical"  # the fold plunges at both ends',
+               profile='"trishear"',
+               tip_depth='400  # m below the surface',
+               trishear_angle=60, propagation=1,
+               time_curve='[[0, 0], [150, 0], [150.5, 1], [250, 1]]  '
+                          '# starts at 150 ka') +
+        '[structure]\nfold_layers = true  # buried layers fold at their '
+        'own depth\nfold_depth_step = 10  # m\n')
+
+
+@example
+def thrust_stack_repeat():
+    z = profile([0, 4, 7, 16], [40, 5, -15, -30]) + noise(0.5, 39, 6)
+    traces = [[[6000, 10500], [6000, -500]], [[9000, 10500], [9000, -500]]]
+    src = [_river(3000, 300, 0.01, 0.03, 0.03),
+           _river(7000, 300, 0.01, 0.03, 0.03)]
+    kw = dict(type='"reverse"', dip=30, hw_side=1,
+              taper='"none"  # continues off the grid',
+              profile='"fault_bend"', detachment_depth='1500  # m',
+              lateral='true  # the sheet carries its columns',
+              lateral_decay=0)
+    return dict(
+        title='Thrust stack: imbricates carry their hanging wall over the '
+              'basin fill',
+        process='deltas fill a basin for 100 ka; then two emergent thrusts '
+                '(dip 30, 10 m/ka) break forward one after the other '
+                '(thrust sequence by slip: 600 m on the western one, then '
+                'the eastern one); each carries its hanging wall east over '
+                'the footwall (stack_thrusts), so the basin fill in front '
+                'of it is overridden and buried under the sheet: a repeated '
+                'section, summed in FAULT_BURIED',
+        analog='imbricate thrust stacks with repeated sections, such as '
+               'the foothills of the Canadian Rockies and the Moine thrust '
+               'belt (Scotland), at a small scale',
+        check='The log lists the thrust sequence and reports when the '
+              'eastern thrust takes the slip (after 600 m on the western '
+              'one, at 160 ka). Each sheet moves east over its footwall by '
+              'its heave: FAULT_BURIED shows a strip east of each trace '
+              'where the basin fill of the footwall now lies under the '
+              'sheet, about 0.5 km wide and 5-25 m thick (thicker towards '
+              'the basin) at x = 6 km, about 0.3 km wide and 10-20 m thick '
+              'at x = 9 km, about 0.12 km3 in all (structure_analysis.py). '
+              'Without stack_thrusts the sheet stops at the trace and the '
+              'overridden columns are lost.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 100, 0) +
+        _disp(0.04) + _channel(src, rework=0.2, comment='delta rivers') +
+        ''.join(_fault(10.0, t, f'thrust {i + 1}',
+                       time_curve='[[0, 0], [100, 0], [100.5, 1], [200, 1]]'
+                                  '  # starts at 100 ka', **kw)
+                for i, t in enumerate(traces)) +
+        '[thrust_sequence]  # forward-breaking\n'
+        'faults = [1, 2]\nrule = "slip"\nslip = 600  # m on each before the '
+        'next\n' +
+        '[structure]\nstack_thrusts = true  # hanging wall over the '
+        'footwall\n')
+
+
 # ---------------------------------------------------------------- writing
 
 ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
@@ -1306,7 +1521,9 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'listric_rollover_delta', 'blind_thrust_fold',
          'footwall_uplift_gulf', 'fault_bend_piggyback',
          'detachment_fold_growth', 'thrust_range_foreland',
-         'thrust_load_foredeep']
+         'thrust_load_foredeep', 'orographic_range_rain',
+         'critical_taper_wedge', 'trishear_folded_layers',
+         'thrust_stack_repeat']
 
 
 def folder(i, name):

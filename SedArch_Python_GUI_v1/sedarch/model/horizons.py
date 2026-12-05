@@ -34,6 +34,7 @@ class Horizons:
     def __init__(self):
         self.compaction = False
         self.lateral = False
+        self.fold_ = False
         self.surfaces = []   # each written surface, lowered and moved
         self.shifts = []     # lowering of each surface by compaction
         self.cut = []        # 1 where a surface was cut by erosion
@@ -44,11 +45,12 @@ class Horizons:
         self.lowest = np.zeros((0, 0), REAL)
 
     def on(self) -> bool:
-        return self.compaction or self.lateral
+        return self.compaction or self.lateral or self.fold_
 
-    def start(self, written, compaction, lateral, top):
+    def start(self, written, compaction, lateral, fold, top):
         self.compaction = compaction
         self.lateral = lateral
+        self.fold_ = fold
         if not self.on():
             return
         self.surfaces = [np.array(g, REAL) for g in written]
@@ -100,6 +102,24 @@ class Horizons:
                 move_with_columns(off, src, told, False)
                 f = off.ravel(order='F').astype(np.float64) + d * cs
                 off[...] = f.astype(off.dtype).reshape(off.shape, order='F')
+
+    def fold(self, top, down):
+        """Folding: lower each horizon (not cut by erosion) by
+        down(ix, iy, depth), depth its depth below top (both without the
+        tectonics)"""
+        nx, ny = top.shape
+        for k in range(len(self.surfaces)):
+            sk, hk, ck = self.surfaces[k], self.shifts[k], self.cut[k]
+            for iy in range(ny):
+                for ix in range(nx):
+                    if ck[ix, iy]:
+                        continue
+                    depth = float(top[ix, iy]) - float(sk[ix, iy]) + \
+                        float(hk[ix, iy])
+                    if depth <= 0:
+                        continue
+                    hk[ix, iy] = REAL(float(hk[ix, iy]) +
+                                      down(ix, iy, depth))
 
     def add(self, surface):
         if not self.on():

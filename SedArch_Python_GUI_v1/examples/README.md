@@ -1,6 +1,6 @@
 # Depositional-system examples
 
-Thirty-five runs, each a classic depositional setting, from alluvial fans to atolls,
+Thirty-nine runs, each a classic depositional setting, from alluvial fans to atolls,
 rift lakes, sinking margins and sea-level cycles. Each one names its nearest real-world analog and
 says what to look for in the result, so you can check the model against geology
 you know.
@@ -10,7 +10,7 @@ All examples use the same grid and time span:
 | | |
 |---|---|
 | Grid | 160 × 100 nodes, 100 m cells (16 km west–east × 10 km south–north) |
-| Time | 50 steps of 2 ka (100 ka); example 27: 40 steps of 5 ka (200 ka); examples 34–35: 50 steps of 10 ka (500 ka) |
+| Time | 50 steps of 2 ka (100 ka); example 27: 40 steps of 5 ka (200 ka); examples 34–36: 50 steps of 10 ka (500 ka); example 37: 60 steps of 10 ka (600 ka); example 38: 100 steps of 2.5 ka (250 ka); example 39: 100 steps of 2 ka (200 ka) |
 | Orientation | x west → east, y south → north; land in the west unless stated |
 | Sediments | gravel 2 mm, sand 0.25 mm, mud 0.02 mm, plus carbonate (1 mm) grown in place |
 
@@ -53,6 +53,10 @@ All examples use the same grid and time span:
 | [33_detachment_fold_growth](33_detachment_fold_growth/NOTE.md) | **Detachment fold growth strata**: a fold rising in a delta front | Dispersion · Channels · Faults (detachment-fold profile) | Niger Delta toe; Zagros (Dezful embayment) |
 | [34_thrust_range_foreland](34_thrust_range_foreland/NOTE.md) | **Thrust range and foreland**: a rising range cut by rivers | Dispersion · Stream power · Faults (fault-bend profile) | Siwalik front of the Himalaya; foothills of western Taiwan |
 | [35_thrust_load_foredeep](35_thrust_load_foredeep/NOTE.md) | **Thrust-load foredeep**: a flexural foreland basin | Dispersion · Stream power · Faults (fault-bend profile) · Flexure (thrust load) | Ebro basin, Swiss Molasse, Ganges foredeep (at a small scale) |
+| [36_orographic_range_rain](36_orographic_range_rain/NOTE.md) | **Orographic range rain**: a range eroded faster on its windward side | Dispersion · Stream power (orographic rain) · Hillslope diffusion · Faults · Erosion maps | Olympic Mountains, Washington; Southern Alps, New Zealand |
+| [37_critical_taper_wedge](37_critical_taper_wedge/NOTE.md) | **Critical-taper wedge**: thrusts that break forward and slip out of sequence | Dispersion · Stream power · Hillslope diffusion · Faults (fault-bend profile, thrust sequence by taper) · Erosion maps | Taiwan foothills; sub-Andean belt of Bolivia |
+| [38_trishear_folded_layers](38_trishear_folded_layers/NOTE.md) | **Trishear folded layers**: a blind thrust folds a carbonate platform | Dispersion · Growth · Sea-level curve · Faults (trishear profile, folding of buried layers) | Sant Llorenc de Morunys, south Pyrenees; folded platforms of the Zagros |
+| [39_thrust_stack_repeat](39_thrust_stack_repeat/NOTE.md) | **Thrust stack**: imbricates carry their hanging wall over the basin fill | Dispersion · Channels · Faults (fault-bend profile, lateral motion, thrust sequence by slip, thrust stacking) | foothills of the Canadian Rockies; Moine thrust belt |
 
 Each folder holds:
 
@@ -84,7 +88,7 @@ python examples/run_examples.py -j 2 10_lagoon_ring 15_halfgraben_lake
 
 With numba, carbonate-only runs take 7–90 s and runs with channels, faults or stream power
 1–6 min each; the whole set takes about 45 min on four cores. Each result
-(`output/result.gridb`) is 13–28 MB, about 700 MB for all 35.
+(`output/result.gridb`) is 13–65 MB, about 900 MB for all 39.
 
 ## Checking the results
 
@@ -109,6 +113,21 @@ Without names it checks every example that has a result. In the GUI, open the ru
 run it, and the Check tab shows these measures next to the example's `NOTE.md`; the Batch
 Run tab runs several examples at a time.
 
+## Structure analysis
+
+```bash
+python examples/structure_analysis.py 38_trishear_folded_layers --x 6 12
+```
+
+`structure_analysis.py` measures folds, thrusts and erosion along a west–east row
+(default: the middle of the grid; `--row y` in m): the largest dip of horizons from
+the start to the end of the run (the forelimb), its width and the relief (within
+`--x x0 x1` km), the largest `HORIZON_SHIFT`, where the largest throw of each step is
+(which thrust slipped), `EXHUMATION` in 1 km bins and the strips of `FAULT_BURIED`. It
+writes `output/structure.png` (not stored with the examples). On
+`38_trishear_folded_layers` the oldest horizon has a forelimb of about 23.5° over
+100 m and the surface about 8.4° over 300 m.
+
 ## Rebuilding the inputs
 
 The inputs are made by `make_examples.py`. Edit the example there and rebuild:
@@ -117,7 +136,7 @@ The inputs are made by `make_examples.py`. Edit the example there and rebuild:
 python examples/make_examples.py 05_cuspate_wavefront
 ```
 
-Without names it rebuilds all 35.
+Without names it rebuilds all 39.
 
 ## Modelling notes
 
@@ -137,10 +156,12 @@ Without names it rebuilds all 35.
 - Lateral motion of faults moves whole cells: `28_offset_fan_belt` slips 20 m/ka
   (2 km in 100 ka) so that the offset spans many 100 m cells. The scripts take the
   composition of each layer from where it was written (`HORIZON_DX`, `HORIZON_DY`).
-- Fault profiles (29–35) shape the ground motion across a fault; the layers of a
-  column still move together (no folding of buried beds within a column), so a fold
-  shows in the growth strata deposited over it, not in the older layers.
-- Stream power (34–35) cuts valleys only where dispersion on land is weak, so these
+- Fault profiles (29–35) shape the ground motion across a fault; by default the
+  layers of a column move together, so a fold shows in the growth strata deposited
+  over it, not in the older layers. `[structure] fold_layers = true`
+  (`38_trishear_folded_layers`) moves each buried layer by the displacement at its
+  depth, so the older beds fold more tightly.
+- Stream power (34–37) cuts valleys only where dispersion on land is weak, so these
   examples give dispersion a small multiplier above sea level; they run 500 ka in
   10 ka steps so that the rivers have time to cut back into the rising range.
 - The thrust load of `35_thrust_load_foredeep` bends a thin plate (Te 500 m,

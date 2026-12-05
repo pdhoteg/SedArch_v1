@@ -77,6 +77,8 @@ class Simulation:
         self.transport_row = []
         self.compaction_row = self.structure_row = self.lateral_row = 0
         self.top_before = None
+        self.step_change = np.zeros((0, 0), REAL)  # transport change
+        self.exhumation = np.zeros((0, 0), REAL)  # eroded since the start
         self.last_top = None
         self.sealevel_last = REAL(0)
         self.timelast = REAL(-HUGE)
@@ -162,7 +164,8 @@ class Simulation:
                         '0 or more and below 1, decay length above 0')
         self.structure.setup(cfg, state, state.numlayers > 1, self.err)
         self.horizons.start(state.surfaces_written, self.compaction,
-                            self.structure.lateral(), state.top)
+                            self.structure.lateral(),
+                            self.structure.fold_layers(), state.top)
         for p in self.transport:
             p.describe()
         if self.compaction:
@@ -209,6 +212,12 @@ class Simulation:
         self.horizons.begin_step(s.top)
         st = self.structure
         st.begin_step()
+        if self.cfg.map_erosion:
+            self.step_change = np.zeros(s.top.shape, REAL)
+            if not self.exhumation.size:  # first step: initial state
+                self.exhumation = np.zeros(s.top.shape, REAL)
+                gw.write_grid(s.output, 'EROSION', self.exhumation)
+                gw.write_grid(s.output, 'EXHUMATION', self.exhumation)
         tect = st.on()
         if not st.split():
             if not self.run_transport(t):
@@ -233,7 +242,8 @@ class Simulation:
                 return False
         if not st.split() and tect:
             before = s.tectonics.copy()
-            if not st.run(t, s, self.err, self.move_columns):
+            if not st.run(t, s, self.err, self.move_columns,
+                          self.horizons):
                 return False
             dz = s.tectonics if not before.size else s.tectonics - before
             if not self.after_process(self.structure_row, istep, dz):
@@ -242,6 +252,7 @@ class Simulation:
 
     def run_transport(self, t) -> bool:
         s = self.state
+        before = s.top.copy() if self.cfg.map_erosion else None
         for p in self.transport:
             p.prepare(t, s)
         for i, p in enumerate(self.transport):
@@ -249,12 +260,15 @@ class Simulation:
                 return False
             if not self.after_process(self.transport_row[i], t.step):
                 return False
+        if before is not None:
+            self.step_change += s.top - before
         return True
 
     def move_structure(self, t) -> bool:
         s = self.state
         before = s.tectonics.copy()
-        if not self.structure.run(t, s, self.err, self.move_columns):
+        if not self.structure.run(t, s, self.err, self.move_columns,
+                                  self.horizons):
             return False
         s.top += s.tectonics
         dz = s.tectonics.copy() if not before.size else s.tectonics - before
@@ -298,6 +312,10 @@ class Simulation:
         b.raised += float(d[d > 0].sum()) * cs * cs
         b.lowered -= float(d[d < 0].sum()) * cs * cs
         self.horizons.move(src, told, cs, s.top.shape[0])
+        if self.step_change.size:
+            move_with_columns(self.step_change, src, told, False)
+        if self.exhumation.size:
+            move_with_columns(self.exhumation, src, told, False)
 
     def write_step(self, sealevel_end) -> bool:
         s = self.state
@@ -337,6 +355,12 @@ class Simulation:
             if m.size:
                 gw.write_grid(out, name, m)
         st.write_maps(out)
+        if self.cfg.map_erosion:
+            eroded = np.clip(-self.step_change, REAL(0),
+                             np.finfo(REAL).max).astype(REAL)
+            self.exhumation += eroded
+            gw.write_grid(out, 'EROSION', eroded)
+            gw.write_grid(out, 'EXHUMATION', self.exhumation)
         return True
 
     def report_budget(self):
