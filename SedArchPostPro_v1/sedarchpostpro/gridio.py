@@ -19,14 +19,14 @@ from sedarch.io.grid_reader import GridReader
 from sedarch.io.grid_data import rank_used_data, append_data
 from sedarch.io import grid_writer as _gw
 from sedarch.io import gridb as _gridb
-from sedarch.io.cnum import fmt_g
+from sedarch.io.numbers import format_g
 from sedarch.io.surface_names import (  # noqa: F401
     SURFACE_KEYWORD, SURFACE_STDV_KEYWORD, BATHYMETRY_NAME, surface_name,
     layer_surface_name)
 from sedarch.io import toml as _toml
-from sedarch.io.toml_input import (
-    _Writer, _copy, InputError, has_extension, NUM, STR, TABLE_K, GRID,
-    BOOL01, ENUM, HEADERS)
+from .param_text import (
+    ParamWriter, copy_value, InputError, has_extension, NUM, STR, TABLE_K,
+    GRID, BOOL01, ENUM, HEADERS)
 
 F32 = np.float32
 VERSION = 'Rev. 1.0'
@@ -299,8 +299,7 @@ def toml_params_to_keywords(path, kind) -> str:
         root = _toml.parse_file(path)
     except _toml.TomlError as e:
         raise InputError(str(e))
-    w = _Writer('')
-    w.check_geom = False  # Parameter grids are checked by the tools
+    w = ParamWriter()
     w.merge_includes(root)
     if kind == ROCKPROPS:
         w.check_keys(root, '', {'sediment'})
@@ -316,7 +315,7 @@ def toml_params_to_keywords(path, kind) -> str:
                      ('perm_ratio', '', NUM, None)]
             kws = ['POR' + n + '_0', 'POR' + n + '_1000', 'PERM' + n + '_0',
                    'PERM' + n + '_1000', 'PERMRATIO' + n]
-            t = _copy(item)
+            t = copy_value(item)
             w.merge_includes(t)
             w.check_keys(t, 'sediment', {sp[0] for sp in specs})
             for sp, kw in zip(specs, kws):
@@ -363,4 +362,4 @@ def param_file_text(path, kind):
 
 def fmt_stream(v) -> str:
     """A float in the default stream format (%g, 6 digits)"""
-    return fmt_g(F32(v))
+    return format_g(F32(v))

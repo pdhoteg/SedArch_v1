@@ -2,32 +2,23 @@
 
 from __future__ import annotations
 
-import numpy as np
-
 from ..core.grid_ops import add_multiply, interpolate_value
+from ..numerics import REAL
 
-F32 = np.float32
 
-
-def update_tectonics(tectonics, timebeg, timeend, tect_factor, tect_map,
-                     time_tect_curve) -> bool:
-    """Add the uplift of this step to tectonics (in place)"""
-    if len(tect_factor) != tect_map.shape[2]:
-        return False
-    if len(tect_factor) != len(time_tect_curve):
-        return False
-    timebeg = F32(timebeg)
-    timeend = F32(timeend)
-    time = (timebeg + timeend) / F32(2.0)
+def update_tectonics(tectonics, timebeg, timeend, groups):
+    """Add the uplift of this step of the tectonics groups
+    (config.TectonicsGroup) to tectonics (in place)"""
+    timebeg = REAL(timebeg)
+    timeend = REAL(timeend)
+    time = (timebeg + timeend) / REAL(2.0)
     timeinc = timeend - timebeg
-    for igroup in range(len(tect_factor)):
-        factor = F32(tect_factor[igroup]) * timeinc * \
-            interpolate_value(time_tect_curve[igroup], time, 1.0)
+    for g in groups:
+        factor = REAL(g.factor) * timeinc * \
+            interpolate_value(g.time_curve, time, 1.0)
         if factor == 0:
             continue
-        sl = tect_map[:, :, igroup]
-        if sl.size:
-            add_multiply(tectonics, sl, factor)
+        if g.map is not None:
+            add_multiply(tectonics, g.map, factor)
         else:
             tectonics += factor
-    return True

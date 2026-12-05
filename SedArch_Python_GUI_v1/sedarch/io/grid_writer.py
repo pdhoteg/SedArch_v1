@@ -12,24 +12,24 @@ import sys
 import numpy as np
 
 from . import gridb
-from .cnum import fmt_g
+from .numbers import format_g
+from ..numerics import FILE_FLOAT
 
-F32 = np.float32
 
 
 def fmt_float(val) -> str:
-    v = F32(val)
+    v = FILE_FLOAT(val)
     if abs(float(v)) >= 1.0e6 and math.isfinite(float(v)):
-        return fmt_g(v, 9)
-    return fmt_g(v)
+        return format_g(v, 9)
+    return format_g(v)
 
 
 def fmt_matrix(m: np.ndarray) -> str:
     """m as text, one row per line"""
-    m = np.asarray(m, F32)
+    m = np.asarray(m, FILE_FLOAT)
     if m.size == 0:
         return '[matrix size: %dx%d]\n' % m.shape
-    f = F32
+    f = FILE_FLOAT
     v = m[np.isfinite(m)]
     big = (v >= f(100)) | (v <= f(-100))
     tiny = ((v > 0) & (v <= f(1e-4))) | ((v < 0) & (v >= f(-1e-4)))
@@ -64,24 +64,24 @@ def text_float(keyword, val):
 def text_vec(keyword, vec):
     if not keyword:
         return ''
-    return f'{keyword} = ' + ''.join(' ' + fmt_g(x) for x in
-                                     np.asarray(vec, F32)) + '\n'
+    return f'{keyword} = ' + ''.join(' ' + format_g(x) for x in
+                                     np.asarray(vec, FILE_FLOAT)) + '\n'
 
 
 def text_grid(keyword, lay):
     if not keyword:
         return ''
-    return f'{keyword} =\n' + fmt_matrix(np.asarray(lay, F32).T)
+    return f'{keyword} =\n' + fmt_matrix(np.asarray(lay, FILE_FLOAT).T)
 
 
 def text_volume(keyword, vol, ascolumn=False):
     s = f'{keyword} =\n' if keyword else ''
-    vol = np.asarray(vol, F32)
+    vol = np.asarray(vol, FILE_FLOAT)
     if not ascolumn:
         s += ''.join(fmt_matrix(vol[:, :, iz].T) + '\n'
                      for iz in range(vol.shape[2]))
     else:
-        s += ''.join(fmt_g(x) + '\n' for x in vol.ravel(order='F'))
+        s += ''.join(format_g(x) + '\n' for x in vol.ravel(order='F'))
     return s
 
 
@@ -92,7 +92,7 @@ def text_curve(keyword, cur):
         s = f'{keyword} = '
         if cur.size > 1:
             s += '\n'
-    s += ''.join(f'{fmt_g(c.real)} {fmt_g(c.imag)}\n' for c in cur)
+    s += ''.join(f'{format_g(c.real)} {format_g(c.imag)}\n' for c in cur)
     return s + '\n'
 
 
@@ -131,7 +131,7 @@ def clear_file(filename) -> bool:
 
 def write_float(filename, keyword, val):
     if gridb.is_gridb_path(filename):
-        return gridb.write_number(filename, keyword, F32(val))
+        return gridb.write_number(filename, keyword, FILE_FLOAT(val))
     return _append(filename, text_float(keyword, val))
 
 

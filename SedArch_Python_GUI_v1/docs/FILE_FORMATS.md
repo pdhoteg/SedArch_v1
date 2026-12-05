@@ -94,7 +94,7 @@ and `nan` are not supported. A key given twice is an error.
 - **Maps** (`map`, `base_fractions` entries): a `.grid` file or
   `{ values = [[...], ...] }`. All maps must have the size of the bathymetry.
 - **Paths** are relative to the current folder (the run folder), or to the run
-  file's folder when the environment variable `WSC_RP` is set.
+  file's folder when the environment variable `SEDARCH_RUN_RELATIVE` is set.
 - **Checks.** The run stops with `file:line` and a message on an unknown key,
   a wrong type or value name, a missing `factor`, several bathymetry sources,
   maps of the wrong size, or `.grid` header values that disagree with `[grid]`.

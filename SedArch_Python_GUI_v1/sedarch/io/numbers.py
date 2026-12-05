@@ -1,4 +1,8 @@
-"""C number conversion (strtod, strtof, atoi) and %g number output."""
+"""Numbers in the text formats: parsing and %g output.
+
+A number is read the longest valid prefix of a token: decimal (1, -2.5,
+3e4, .5), hexadecimal (0x1p3), inf or nan, after optional leading space.
+"""
 
 from __future__ import annotations
 
@@ -16,8 +20,9 @@ _DEC = re.compile(r'[ \t\n\v\f\r]*([+-]?)(?:'
 _EXP_ONLY = re.compile(r'[eE][+-]?[0-9]+')
 
 
-def strtod_prefix(s: str):
-    """C strtod: (value, number of characters used); (0.0, 0) if none"""
+def parse_prefix(s: str):
+    """(value, number of characters used) of the number s starts with;
+    (0.0, 0) if none"""
     m = _DEC.match(s)
     if not m:
         return 0.0, 0
@@ -36,13 +41,13 @@ def strtod_prefix(s: str):
     return sign * v, m.end()
 
 
-def strtod(s: str) -> float:
-    return strtod_prefix(s)[0]
+def parse_float(s: str) -> float:
+    return parse_prefix(s)[0]
 
 
-def strtof(s: str) -> np.float32:
-    """C strtof (correctly rounded to float)"""
-    v, n = strtod_prefix(s)
+def parse_float32(s: str) -> np.float32:
+    """The number s starts with, correctly rounded to float32"""
+    v, n = parse_prefix(s)
     return _round_to_float(s, v, n)
 
 
@@ -75,12 +80,13 @@ def _round_to_float(s, v, n):
     return np.float32(best)
 
 
-def atoi(s: str) -> int:
+def parse_int(s: str) -> int:
+    """The integer s starts with (0 if none)"""
     m = re.match(r'[ \t\n\v\f\r]*([+-]?[0-9]+)', s)
     return int(m.group(1)) if m else 0
 
 
-def fmt_g(val, prec=6) -> str:
+def format_g(val, prec=6) -> str:
     """A float in the default %g format (6 digits)"""
     v = float(val)
     if math.isnan(v):
@@ -91,6 +97,17 @@ def fmt_g(val, prec=6) -> str:
 
 
 def is_number(s: str) -> bool:
-    """GridReader isNumber: strtod consumes the whole string"""
-    v, n = strtod_prefix(s)
+    """Whether all of s is a number"""
+    v, n = parse_prefix(s)
     return n == len(s)
+
+
+def parse_real(s: str):
+    """The number s starts with, as the engine's float type"""
+    from ..numerics import SINGLE, REAL
+    return parse_float32(s) if SINGLE else REAL(parse_float(s))
+
+
+def same_real(a: str, b: str) -> bool:
+    """Whether two number texts give the same engine float"""
+    return parse_real(a) == parse_real(b)

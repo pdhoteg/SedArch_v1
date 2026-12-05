@@ -1,6 +1,6 @@
 """Rank and conversion of raw grid-file values.
 
-Types (as core/types.h):
+Types of values:
   Vec       1-D float32 array
   Grid      2-D float32 array (n_rows = nx, n_cols = ny), value (ix, iy)
   Volume    3-D float32 array (nx, ny, nz)
@@ -15,25 +15,24 @@ from __future__ import annotations
 import sys
 
 import numpy as np
+from ..numerics import FILE_COMPLEX, FILE_FLOAT
 
-F32 = np.float32
-C64 = np.complex64
 
 
 def empty_vec():
-    return np.zeros(0, F32)
+    return np.zeros(0, FILE_FLOAT)
 
 
 def empty_grid():
-    return np.zeros((0, 0), F32)
+    return np.zeros((0, 0), FILE_FLOAT)
 
 
 def empty_volume():
-    return np.zeros((0, 0, 0), F32)
+    return np.zeros((0, 0, 0), FILE_FLOAT)
 
 
 def empty_curve():
-    return np.zeros(0, C64)
+    return np.zeros(0, FILE_COMPLEX)
 
 
 def resize(a: np.ndarray, shape) -> np.ndarray:
@@ -85,7 +84,7 @@ def convert_value(mod):
         return None
     if rank_used_data(mod)[0] > 0:
         return None
-    return F32(mod[0][0, 0, 0])
+    return FILE_FLOAT(mod[0][0, 0, 0])
 
 
 def convert_vec(mod):
@@ -104,7 +103,7 @@ def convert_grid(mod):
     if r <= 2:
         return mod[0][:, :, 0].copy()
     if nz == 1 and ny == 1:
-        lay = np.zeros((nx, nw), F32)
+        lay = np.zeros((nx, nw), FILE_FLOAT)
         for i in range(nw):
             lay[:, i] = mod[i][:, 0, 0]
         return lay
@@ -118,7 +117,7 @@ def convert_volume(mod):
     if r <= 3:
         return mod[0].copy()
     if nz == 1:
-        vol = np.zeros((nx, ny, nw), F32)
+        vol = np.zeros((nx, ny, nw), FILE_FLOAT)
         for i in range(nw):
             vol[:, :, i] = mod[i][:, :, 0]
         return vol
@@ -132,7 +131,7 @@ def convert_curve(mod):
     if r > 2 or nx != 2:
         return None
     s = mod[0][:, :, 0]
-    cur = np.zeros(ny, C64)
+    cur = np.zeros(ny, FILE_COMPLEX)
     cur.real = s[0, :]
     cur.imag = s[1, :]
     return cur
@@ -147,7 +146,7 @@ def convert_curve_list(mod):
     out = []
     for _ in range(nz):
         s = mod[0][:, :, 0]
-        cur = np.zeros(ny, C64)
+        cur = np.zeros(ny, FILE_COMPLEX)
         cur.real = s[0, :]
         cur.imag = s[1, :]
         out.append(cur)

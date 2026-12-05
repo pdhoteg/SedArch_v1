@@ -571,8 +571,8 @@ class SimulationWorker(QThread):
             os.chdir(self.run_dir)
             sim = Simulation(self.input_file, err=tee, step_callback=callback)
             ran = sim.run()
-            self.output_path = os.path.abspath(sim.v.outfile) \
-                if sim.v.outfile else ""
+            self.output_path = os.path.abspath(sim.output) \
+                if sim.output else ""
             tee.write("\n")
             if not ran or not sim.ok:
                 self.finished.emit(False, "Run failed (see log).")
@@ -2484,7 +2484,7 @@ class BatchWidget(QWidget):
         env.insert("PYTHONPATH", os.pathsep.join(
             [p for p in paths if p] + ([old] if old else [])))
         env.insert("PYTHONUNBUFFERED", "1")
-        env.remove("WSC_RP")      # paths are taken from the run folder
+        env.remove("SEDARCH_RUN_RELATIVE")      # paths are taken from the run folder
         return env
 
     def _run_all(self):

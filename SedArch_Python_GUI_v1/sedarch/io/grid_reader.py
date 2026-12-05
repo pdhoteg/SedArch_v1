@@ -6,10 +6,10 @@ import sys
 
 import numpy as np
 
-from .cnum import strtod_prefix, is_number
+from .numbers import parse_prefix, is_number
 from .surface_names import canonical_keyword
+from ..numerics import FILE_FLOAT
 
-F32 = np.float32
 
 
 def trim_comment(line: str) -> str:
@@ -173,7 +173,7 @@ class GridReader:
             if not words:
                 nblines += 1
             for word in words:
-                val, n = strtod_prefix(word)
+                val, n = parse_prefix(word)
                 if n != len(word):  # A non number
                     self.linenum -= 1
                     done = True
@@ -221,7 +221,7 @@ class GridReader:
                             ny = iy + 1
                             iy = 0
                     nblines = 0
-                vecs[-1].append(F32(val))
+                vecs[-1].append(FILE_FLOAT(val))
                 nx = ix + 1
                 ix += 1
             if done:
@@ -258,7 +258,7 @@ class GridReader:
         for vec in vecs:
             if len(vec) != nx * ny * nz:
                 break
-            a = np.array(vec, F32).reshape(nz, ny, nx)  # x fastest
+            a = np.array(vec, FILE_FLOAT).reshape(nz, ny, nx)  # x fastest
             mod.append(np.ascontiguousarray(a.transpose(2, 1, 0)))
         return mod
 

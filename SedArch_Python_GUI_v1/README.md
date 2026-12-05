@@ -38,7 +38,7 @@ to build, run, visualise and compare simulations.
 | **GUI** | PySide6 (Qt 6): TOML editor with curve editors, runner with live preview, batch runs, result check against the expected result, viewer, run comparison |
 | **Visualisation** | 9 plot types: maps, cross-sections, time series, strat columns, net-change maps |
 | **Speed** | Optional numba compilation: the 160 × 100-node examples run in seconds to a few minutes |
-| **Reproducible** | float32 arithmetic in a fixed order: the same input gives the same output file, with or without numba |
+| **Precision** | Double precision by default; `SEDARCH_PRECISION=32` computes in single precision, bit for bit reproducible, with or without numba |
 
 ---
 
@@ -328,13 +328,10 @@ python -m sedarch examples/10_lagoon_ring/run.toml
 
 # Several in turn (a run with continue_from reads the result of the one before)
 python -m sedarch stage_1.toml stage_2.toml
-
-# Show the keyword text a run file is turned into (no run)
-python -m sedarch --keyword examples/10_lagoon_ring/run.toml
 ```
 
 Each result goes to the `output` file of its run file. Relative paths are taken from the
-current folder (from the run file's folder when the environment variable `WSC_RP` is set).
+current folder (from the run file's folder when the environment variable `SEDARCH_RUN_RELATIVE` is set).
 
 The engine can also be used from Python, with a callback after every step (see
 [`docs/ENGINE.md`](docs/ENGINE.md)):

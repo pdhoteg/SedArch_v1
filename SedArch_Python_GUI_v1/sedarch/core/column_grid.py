@@ -12,9 +12,9 @@ import numpy as np
 
 from ..io import gridb
 from .sediment_column import SedColumn
+from ..numerics import REAL
 
-F32 = np.float32
-_BASEMENT_THICKNESS = F32(1e30)
+_BASEMENT_THICKNESS = REAL(1e30)
 
 
 class ColumnGrid:
@@ -40,14 +40,14 @@ class ColumnGrid:
     def create_basement(self, nx, ny, fracs):
         """Basement of thickness 1E30 with fractions fracs at every node"""
         self._allocate(nx, ny)
-        fr = np.asarray(fracs, F32)
-        total = F32(0.0)
+        fr = np.asarray(fracs, REAL)
+        total = REAL(0.0)
         for x in fr:
             total = total + x
         if total <= 0:
             return
         n = SedColumn.nsed
-        base = (fr[:n] / total * _BASEMENT_THICKNESS).astype(F32)
+        base = (fr[:n] / total * _BASEMENT_THICKNESS).astype(REAL)
         for col in self.cols:
             col.layers[0][:] = base
 
@@ -55,7 +55,7 @@ class ColumnGrid:
         """Basement of thickness 1E30 with fractions sed(ix, iy, is)"""
         self._allocate(nx, ny)
         n = SedColumn.nsed
-        sed = np.asarray(sed, F32)
+        sed = np.asarray(sed, REAL)
         for iy in range(ny):
             for ix in range(nx):
                 self(ix, iy).layers[0][:] = _BASEMENT_THICKNESS * sed[ix, iy, :n]
@@ -71,9 +71,9 @@ class ColumnGrid:
     def add_layer_from_tops(self, oldtop, top, fracs):
         self.add_empty_layer()
         n = SedColumn.nsed
-        oldtop = np.asarray(oldtop, F32)
-        top = np.asarray(top, F32)
-        fracs = np.asarray(fracs, F32)
+        oldtop = np.asarray(oldtop, REAL)
+        top = np.asarray(top, REAL)
+        fracs = np.asarray(fracs, REAL)
         for iy in range(self.ny):
             for ix in range(self.nx):
                 self(ix, iy).new_top(oldtop[ix, iy], top[ix, iy],
@@ -89,7 +89,7 @@ class ColumnGrid:
     def top_fractions(self, ised) -> np.ndarray:
         """Grid (nx, ny) of the fraction of sediment ised in the topmost
         layer with thickness"""
-        frac = np.zeros((self.nx, self.ny), F32)
+        frac = np.zeros((self.nx, self.ny), REAL)
         for iy in range(self.ny):
             for ix in range(self.nx):
                 frac[ix, iy] = self(ix, iy).significant_top_frac(ised)

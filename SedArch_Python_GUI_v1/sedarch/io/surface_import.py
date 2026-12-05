@@ -19,10 +19,10 @@ import sys
 import numpy as np
 
 from ..core.triangulation import Triangulation
-from .cnum import strtod_prefix
-from .grid_writer import fmt_g
+from .numbers import parse_prefix
+from .grid_writer import format_g
+from ..numerics import REAL
 
-F32 = np.float32
 _NULL = 9999900.0
 _PI = 3.14159265358979323846
 _WS = re.compile('[ \t\n\r\v\f]+')
@@ -37,7 +37,7 @@ def _is_null(z):
 
 
 def _number(tok):
-    v, n = strtod_prefix(tok)
+    v, n = parse_prefix(tok)
     if n == 0 or n != len(tok):
         return None
     return v
@@ -89,8 +89,8 @@ def _read_irap(tokens, zfactor, x, y, z, ostr):
         print(f'ERROR: IRAP grid size {nx} x {ny}', file=ostr)
         return False
     c, s = math.cos(rot), math.sin(rot)
-    print(f'IRAP grid: {nx} x {ny} nodes, increments {fmt_g(xinc)} '
-          f'{fmt_g(yinc)}, rotation {fmt_g(head[9])}', file=ostr)
+    print(f'IRAP grid: {nx} x {ny} nodes, increments {format_g(xinc)} '
+          f'{format_g(yinc)}, rotation {format_g(head[9])}', file=ostr)
     nnull = 0
     for iy in range(ny):
         for ix in range(nx):
@@ -164,8 +164,8 @@ def read_surface_points(path, zfactor, ostr=sys.stdout):
     if not x:
         print(f"ERROR: No points found in '{path}'", file=ostr)
         return None
-    print(f'  points read: {len(x)}, z from {fmt_g(min(z))} to '
-          f'{fmt_g(max(z))}', file=ostr)
+    print(f'  points read: {len(x)}, z from {format_g(min(z))} to '
+          f'{format_g(max(z))}', file=ostr)
     return x, y, z
 
 
@@ -213,7 +213,7 @@ def regrid_surface(x, y, z, geom: GridGeometry, ostr=sys.stdout):
     if nused < len(x):
         print(f'  points at the same position skipped: {len(x) - nused}',
               file=ostr)
-    grid = np.zeros((geom.nx, geom.ny), F32)
+    grid = np.zeros((geom.nx, geom.ny), REAL)
     nfill = 0
     for iy in range(geom.ny):
         for ix in range(geom.nx):
@@ -222,11 +222,11 @@ def regrid_surface(x, y, z, geom: GridGeometry, ostr=sys.stdout):
             if val is None:
                 val = tri.nearest(wx, wy)
                 nfill += 1
-            grid[ix, iy] = F32(val)
+            grid[ix, iy] = REAL(val)
     print(f'  grid: {geom.nx} x {geom.ny} nodes, cell side '
-          f'{fmt_g(geom.cellside)}, origin {geom.xorigin:.2f} '
-          f'{geom.yorigin:.2f}, rotation {fmt_g(geom.rotation)}', file=ostr)
-    print(f'  z on grid from {fmt_g(grid.min())} to {fmt_g(grid.max())}',
+          f'{format_g(geom.cellside)}, origin {geom.xorigin:.2f} '
+          f'{geom.yorigin:.2f}, rotation {format_g(geom.rotation)}', file=ostr)
+    print(f'  z on grid from {format_g(grid.min())} to {format_g(grid.max())}',
           file=ostr)
     if nfill > 0:
         print(f'WARNING: {nfill} of {geom.nx * geom.ny} grid nodes lie '

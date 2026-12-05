@@ -1,8 +1,7 @@
 """Channel path geometry: down-slope paths, shifting, resampling.
 
-Points are complex64 (see core/geometry.py), nodes are (ix, iy) tuples.
-Float operations are float32, with double precision functions where
-noted.
+Points are complex numbers (see core/geometry.py), nodes are (ix, iy)
+tuples.
 """
 
 from __future__ import annotations
@@ -13,41 +12,25 @@ import numpy as np
 
 from ..core.geometry import (add, angdif, dist, dist2, distptseg, dot_abs,
                              mul_scalar, point, projpt, rotate, sub,
-                             unit_vec, vec_pro, div_scalar)
+                             unit_vec, cross_product, div_scalar)
 from ..core.grid_ops import (get_adjacent4, get_adjacent8, interpolate_grid,
                              slope_in_cell, slope_in_cell_center,
                              value_in_cell)
+from ..numerics import REAL, HUGE, round_half_away
 
-F32 = np.float32
-_ZERO = F32(0.0)
-_ONE = F32(1.0)
-_HALF = F32(0.5)
-_TWO = F32(2.0)
+_ZERO = REAL(0.0)
+_ONE = REAL(1.0)
+_HALF = REAL(0.5)
+_TWO = REAL(2.0)
 INT_MAX = 2147483647
-FLT_MAX = F32(3.4028234663852886e38)
 
 
 def re(p):
-    return F32(p.real)
+    return REAL(p.real)
 
 
 def im(p):
-    return F32(p.imag)
-
-
-def roundf(x):
-    """C roundf: halves away from zero"""
-    x = float(x)
-    r = math.floor(abs(x) + 0.5)
-    return F32(-r if x < 0 else r)
-
-
-def floorf(x):
-    return F32(math.floor(float(x)))
-
-
-def ceilf(x):
-    return F32(math.ceil(float(x)))
+    return REAL(p.imag)
 
 
 def same_point(a, b):
@@ -60,7 +43,7 @@ class NodeDist:
     def __init__(self, ix=0, iy=0, d2=0.0):
         self.ix = ix
         self.iy = iy
-        self.d2 = F32(d2)
+        self.d2 = REAL(d2)
 
     def key(self):
         return (self.d2, self.iy, self.ix)
@@ -69,23 +52,23 @@ class NodeDist:
 # Interpolation
 
 def linear(t, p0, p1):
-    t = F32(t)
+    t = REAL(t)
     return add(mul_scalar(p0, _ONE - t), mul_scalar(p1, t))
 
 
 def bezier(t, p0, p1, p2, p3):
-    t = F32(t)
+    t = REAL(t)
     u = _ONE - t
     a = mul_scalar(mul_scalar(mul_scalar(p0, u), u), u)
-    b = mul_scalar(mul_scalar(mul_scalar(mul_scalar(p1, u), u), t), F32(3.0))
-    c = mul_scalar(mul_scalar(mul_scalar(mul_scalar(p2, u), t), t), F32(3.0))
+    b = mul_scalar(mul_scalar(mul_scalar(mul_scalar(p1, u), u), t), REAL(3.0))
+    c = mul_scalar(mul_scalar(mul_scalar(mul_scalar(p2, u), t), t), REAL(3.0))
     d = mul_scalar(mul_scalar(mul_scalar(p3, t), t), t)
     return add(add(add(a, b), c), d)
 
 
 def inter_bezier(t, b0, b1, b2, b3):
-    dis = F32(dist(b1, b2))
-    factor = F32(0.333333)
+    dis = REAL(dist(b1, b2))
+    factor = REAL(0.333333)
     q0 = unit_vec(add(unit_vec(b0, b1), unit_vec(b1, b2)))
     q3 = unit_vec(add(unit_vec(b1, b2), unit_vec(b2, b3)))
     r0 = add(b1, mul_scalar(mul_scalar(q0, dis), factor))
@@ -96,30 +79,30 @@ def inter_bezier(t, b0, b1, b2, b3):
 def path_length(path) -> float:
     total = 0.0
     for i in range(len(path) - 1):
-        total += float(F32(dist(path[i], path[i + 1])))
+        total += float(REAL(dist(path[i], path[i + 1])))
     return total
 
 
 def resample_path(path, step, numrows=INT_MAX, numcols=INT_MAX,
                   dobezier=False):
     """Resample in place (path is a list); returns ok"""
-    step = F32(step)
+    step = REAL(step)
     if step <= 0 or len(path) < 2:
         return False
-    total = F32(path_length(path))
+    total = REAL(path_length(path))
     num = int(math.floor(float(total / step))) + 1
-    step = total / F32(num) * F32(1.0001)
+    step = total / REAL(num) * REAL(1.0001)
 
     priordot = sub(path[0], sub(path[1], path[0]))
     afterdot = add(path[-1], sub(path[-1], path[-2]))
     if len(path) >= 3:
         angrad = angdif(path[0], path[1], path[1], path[2])
         p1o = sub(path[2], path[1])
-        p1o = rotate(p1o, F32(-1.5) * angrad)
+        p1o = rotate(p1o, REAL(-1.5) * angrad)
         priordot = sub(path[0], p1o)
         angrad = angdif(path[-1], path[-2], path[-2], path[-3])
         p1o = sub(path[-3], path[-2])
-        p1o = rotate(p1o, F32(-1.5) * angrad)
+        p1o = rotate(p1o, REAL(-1.5) * angrad)
         afterdot = sub(path[-1], p1o)
 
     newpath = [path[0]]
@@ -128,7 +111,7 @@ def resample_path(path, step, numrows=INT_MAX, numcols=INT_MAX,
     for i in range(n - 1):
         b1 = path[i]
         b2 = path[i + 1]
-        dis = F32(dist(b1, b2))
+        dis = REAL(dist(b1, b2))
         segment = segment + dis
         remainder = segment
         b0 = priordot if i <= 0 else path[i - 1]
@@ -141,18 +124,18 @@ def resample_path(path, step, numrows=INT_MAX, numcols=INT_MAX,
             else:
                 newdot = linear(t, b1, b2)
             if numcols != INT_MAX and (re(newdot) < 0 or
-                                       re(newdot) > F32(numcols - 1)):
+                                       re(newdot) > REAL(numcols - 1)):
                 path[:] = newpath
                 return False
             if numrows != INT_MAX and (im(newdot) < 0 or
-                                       im(newdot) > F32(numrows - 1)):
+                                       im(newdot) > REAL(numrows - 1)):
                 path[:] = newpath
                 return False
             newpath.append(newdot)
         segment = remainder
     newdot = path[-1]
-    if (re(newdot) >= 0 and re(newdot) <= F32(numcols - 1) and
-            im(newdot) >= 0 and im(newdot) <= F32(numrows - 1)):
+    if (re(newdot) >= 0 and re(newdot) <= REAL(numcols - 1) and
+            im(newdot) >= 0 and im(newdot) <= REAL(numrows - 1)):
         newpath.append(path[-1])
     path[:] = newpath
     return True
@@ -180,12 +163,12 @@ def smooth_path(path):
 
 
 def round_path(path):
-    eps2 = F32(0.00001) * _TWO
+    eps2 = REAL(0.00001) * _TWO
     for k, d in enumerate(path):
         x = re(d)
         y = im(d)
-        rx = roundf(x)
-        ry = roundf(y)
+        rx = round_half_away(x)
+        ry = round_half_away(y)
         if abs(rx - x) < eps2:
             x = rx
         if abs(ry - y) < eps2:
@@ -195,7 +178,7 @@ def round_path(path):
 
 def dist_to_path(path, ibeg, px):
     """(distance, segment)"""
-    dismin = FLT_MAX
+    dismin = HUGE
     iseg = None
     for i in range(ibeg, len(path) - 1):
         dis = abs(distptseg(path[i], path[i + 1], px))
@@ -214,11 +197,11 @@ def shift_path(path, top, deltxy, sealevel, dfact, afact, sfact,
     dist2_ = _ONE
     if len(path) < 2:
         return
-    deltxy = F32(deltxy)
-    sealevel = F32(sealevel)
-    dfact = F32(dfact)
-    afact = F32(afact)
-    sfact = F32(sfact)
+    deltxy = REAL(deltxy)
+    sealevel = REAL(sealevel)
+    dfact = REAL(dfact)
+    afact = REAL(afact)
+    sfact = REAL(sfact)
     n = len(path)
     newpath = [point(0, 0)] * n
     newpath[0] = path[0]
@@ -226,12 +209,12 @@ def shift_path(path, top, deltxy, sealevel, dfact, afact, sfact,
     csx, csy = slope_in_cell(top, re(path[0]), im(path[0]))
     cumslope = div_scalar(point(csx, csy), deltxy)
 
-    pi = F32(3.1415926)
-    perturbation = F32(0.2)
-    arg = _TWO * pi * F32(_shift_icall) / F32(16.0)
-    devinit = F32(float(perturbation) * math.sin(float(arg)))
+    pi = REAL(3.1415926)
+    perturbation = REAL(0.2)
+    arg = _TWO * pi * REAL(_shift_icall) / REAL(16.0)
+    devinit = REAL(float(perturbation) * math.sin(float(arg)))
     cumcurv = devinit / dist2_
-    cumsfact = F32(0.9)
+    cumsfact = REAL(0.9)
 
     belowsea = False
     ito = n - 1
@@ -241,7 +224,7 @@ def shift_path(path, top, deltxy, sealevel, dfact, afact, sfact,
         if i < n - 1:
             diff0 = sub(path[i], path[i - 1])
             diff1 = sub(path[i + 1], path[i])
-            curv = vec_pro(diff0, div_scalar(diff1, dist2_))
+            curv = cross_product(diff0, div_scalar(diff1, dist2_))
         else:
             curv = _ZERO
         cumcurv = cumcurv * dfact + curv * (_ONE - dfact)
@@ -258,8 +241,8 @@ def shift_path(path, top, deltxy, sealevel, dfact, afact, sfact,
         cumslope = add(mul_scalar(cumslope, cumsfact),
                        mul_scalar(point(sx, sy), _ONE - cumsfact))
         unitvec = unit_vec(cumslope)
-        dis = F32(dot_abs(cumslope)) * sfact
-        mag = F32(-math.log10(float(dis))) if dis > 0 else _ZERO
+        dis = REAL(dot_abs(cumslope)) * sfact
+        mag = REAL(-math.log10(float(dis))) if dis > 0 else _ZERO
         if mag < 1:
             mag = _ONE
         weight = _HALF / mag
@@ -279,7 +262,7 @@ def shift_path(path, top, deltxy, sealevel, dfact, afact, sfact,
 
 
 def avulse_path(path, width) -> int:
-    width = F32(width)
+    width = REAL(width)
     width2 = width * width
     num = 0
     if len(path) < 3:
@@ -289,7 +272,7 @@ def avulse_path(path, width) -> int:
         away = False
         j = i + 1
         while j < len(path):
-            d2 = F32(dist2(path[i], path[j]))
+            d2 = REAL(dist2(path[i], path[j]))
             if d2 < width2 and away:
                 del path[i + 1:j]
                 num += j - i - 1
@@ -325,17 +308,17 @@ def neighbor_node(icol, jrow, iside):
     return icol - 1, jrow
 
 
-def cross(p1, p2, q1, q2):
+def segments_cross(p1, p2, q1, q2):
     """(crosses, fracp, fracq, toleft)"""
     p12 = sub(p2, p1)
     q12 = sub(q2, q1)
     tails = sub(q1, p1)
-    den = vec_pro(p12, q12)
+    den = cross_product(p12, q12)
     toleft = bool(den > 0)
     if den == 0:
-        return False, F32(-1.0), F32(-1.0), toleft
-    deta = vec_pro(tails, q12)
-    detb = vec_pro(tails, p12)
+        return False, REAL(-1.0), REAL(-1.0), toleft
+    deta = cross_product(tails, q12)
+    detb = cross_product(tails, p12)
     fracp = deta / den
     fracq = detb / den
     pc = fracp >= 0 and fracp <= 1
@@ -345,9 +328,9 @@ def cross(p1, p2, q1, q2):
 
 def move_to_edge(dot, sx, sy):
     """(moved, dot)"""
-    eps = F32(0.00001)
-    sx = F32(sx)
-    sy = F32(sy)
+    eps = REAL(0.00001)
+    sx = REAL(sx)
+    sy = REAL(sy)
     icell = int(math.floor(float(re(dot))))
     jcell = int(math.floor(float(im(dot))))
     if abs(sx) < eps and abs(sy) < eps:
@@ -355,32 +338,32 @@ def move_to_edge(dot, sx, sy):
     q2 = add(dot, point(sx, sy))
     for iside in range(4):
         p1, p2 = side_of_cell(icell, jcell, iside)
-        _, fracs, fracq, toleft = cross(p1, p2, dot, q2)
+        _, fracs, fracq, toleft = segments_cross(p1, p2, dot, q2)
         if not toleft and fracq > 0 and fracs >= 0 and fracs <= 1:
             d = add(p1, mul_scalar(sub(p2, p1), fracs))
             x = re(d)
             y = im(d)
             if math.floor(float(x)) < icell:
-                x = F32(icell)
+                x = REAL(icell)
             if math.floor(float(x)) > icell:
-                x = F32(icell) + _ONE - eps * _HALF
+                x = REAL(icell) + _ONE - eps * _HALF
             if math.floor(float(y)) < jcell:
-                y = F32(jcell)
+                y = REAL(jcell)
             if math.floor(float(y)) > jcell:
-                y = F32(jcell) + _ONE - eps * _HALF
+                y = REAL(jcell) + _ONE - eps * _HALF
             return True, point(x, y)
     return False, dot
 
 
 def is_on_edge(dot):
     """(onedge, iwhich, iscorner)"""
-    eps = F32(0.001)
+    eps = REAL(0.001)
     x = re(dot)
     y = im(dot)
     icell = int(math.floor(float(x)))
     jcell = int(math.floor(float(y)))
-    dx = x - F32(icell)
-    dy = y - F32(jcell)
+    dx = x - REAL(icell)
+    dy = y - REAL(jcell)
     ix = iy = 0
     if dx < eps:
         ix = -1
@@ -410,21 +393,21 @@ def is_on_boundary(node, numrows, numcols):
 
 def edge_beside(dot):
     """(ok, dot)"""
-    eps = F32(0.001)
+    eps = REAL(0.001)
     x = re(dot)
     y = im(dot)
     icell = int(math.floor(float(x)))
     jcell = int(math.floor(float(y)))
-    dx = x - F32(icell)
-    dy = y - F32(jcell)
+    dx = x - REAL(icell)
+    dy = y - REAL(jcell)
     if dx < eps:
-        x = F32(icell) - eps
+        x = REAL(icell) - eps
     elif dx > _ONE - eps:
-        x = F32(icell + 1)
+        x = REAL(icell + 1)
     elif dy < eps:
-        y = F32(jcell) - eps
+        y = REAL(jcell) - eps
     elif dy > _ONE - eps:
-        y = F32(jcell + 1)
+        y = REAL(jcell + 1)
     else:
         return False, dot
     return True, point(x, y)
@@ -432,24 +415,24 @@ def edge_beside(dot):
 
 def next_corner(dot):
     """(ok, dot)"""
-    eps = F32(0.001)
-    eps2 = F32(2) * eps
+    eps = REAL(0.001)
+    eps2 = REAL(2) * eps
     x = re(dot)
     y = im(dot)
     icell = int(math.floor(float(x)))
     jcell = int(math.floor(float(y)))
-    dx = x - F32(icell)
-    dy = y - F32(jcell)
+    dx = x - REAL(icell)
+    dy = y - REAL(jcell)
     if dx <= eps2:
         if dy <= eps2:
-            x = F32(icell) - eps
+            x = REAL(icell) - eps
         elif dy >= _ONE - eps2:
-            y = F32(jcell + 1)
+            y = REAL(jcell + 1)
     elif dx >= _ONE - eps2:
         if dy >= _ONE - eps2:
-            x = F32(icell + 1)
+            x = REAL(icell + 1)
         elif dy <= eps2:
-            y = F32(jcell) - eps
+            y = REAL(jcell) - eps
     else:
         return False, dot
     return True, point(x, y)
@@ -457,9 +440,9 @@ def next_corner(dot):
 
 def nearest_node(dot, numcols, numrows):
     """(icol, irow)"""
-    irow = int(roundf(im(dot)))
+    irow = int(round_half_away(im(dot)))
     irow = min(max(irow, 0), numrows - 1)
-    icol = int(roundf(re(dot)))
+    icol = int(round_half_away(re(dot)))
     icol = min(max(icol, 0), numcols - 1)
     return icol, irow
 
@@ -480,8 +463,8 @@ def inward_slope(dot, matrix):
     y = im(dot)
     icellx = int(math.floor(float(x)))
     jcelly = int(math.floor(float(y)))
-    dx = x - F32(icellx)
-    dy = y - F32(jcelly)
+    dx = x - REAL(icellx)
+    dy = y - REAL(jcelly)
     sx, sy = slope_in_cell_center(matrix, icellx, jcelly)
     inx = (dx < _HALF and sx >= 0) or (dx >= _HALF and sx <= 0)
     iny = (dy < _HALF and sy >= 0) or (dy >= _HALF and sy <= 0)
@@ -489,11 +472,11 @@ def inward_slope(dot, matrix):
 
 
 def _on_bound(dot, numcols, numrows):
-    eps = F32(0.00001)
+    eps = REAL(0.00001)
     x = re(dot)
     y = im(dot)
-    return bool(x < eps or x > F32(numcols - 1) - eps or
-                y < eps or y > F32(numrows - 1) - eps)
+    return bool(x < eps or x > REAL(numcols - 1) - eps or
+                y < eps or y > REAL(numrows - 1) - eps)
 
 
 def advance_down(z, dot, state):
@@ -515,14 +498,14 @@ def advance_down(z, dot, state):
 
     if iscorner:
         icol, irow = nearest_node(dot, numcols, numrows)
-        smax2 = F32(-1.0)
+        smax2 = REAL(-1.0)
         dotmax = point(0, 0)
         for _ in range(4):
             _, dot = next_corner(dot)
             x = re(dot)
             y = im(dot)
-            if not (x >= 0 and x <= F32(numcols - 1) and
-                    y >= 0 and y <= F32(numrows - 1)):
+            if not (x >= 0 and x <= REAL(numcols - 1) and
+                    y >= 0 and y <= REAL(numrows - 1)):
                 continue
             inw, sxtry, sytry = inward_slope(dot, z)
             if not inw:
@@ -544,7 +527,7 @@ def advance_down(z, dot, state):
                 return False, dot, onbound, True
         else:
             f4 = get_adjacent4(z, icol, irow)
-            smax = F32(-1.0)
+            smax = REAL(-1.0)
             inext, jnext = icol, irow
             imax = -1
             zc = z[icol, irow]
@@ -604,12 +587,12 @@ def down_slope(z, source, sealevel):
     """Down-slope path from a source to the edge or a local minimum.
     Returns (ok, path, endedatlow)."""
     endedatlow = True
-    eps = F32(0.00001)
+    eps = REAL(0.00001)
     numcols, numrows = z.shape
     path = [source]
     zval = interpolate_grid(z, re(source), im(source))
     ceiling = zval
-    state = {'sxlast': F32(2.0) * eps, 'sylast': _ZERO}
+    state = {'sxlast': REAL(2.0) * eps, 'sylast': _ZERO}
     sx, sy = slope_in_cell(z, re(source), im(source))
     if sx == 0 and sy == 0:
         sx, sy = state['sxlast'], state['sylast']
@@ -665,7 +648,7 @@ def down_slope(z, source, sealevel):
                     continue
                 if (nd.ix, nd.iy) in nodezpath:
                     continue
-                elev = interpolate_grid(z, F32(nd.ix), F32(nd.iy))
+                elev = interpolate_grid(z, REAL(nd.ix), REAL(nd.iy))
                 if elev > ceiling:
                     continue
                 nodezpath.append((nd.ix, nd.iy))
@@ -687,15 +670,15 @@ def down_slope(z, source, sealevel):
 
 
 def build_profile_nodes(z, nodepath):
-    return np.array([z[ix, iy] for ix, iy in nodepath], F32)
+    return np.array([z[ix, iy] for ix, iy in nodepath], REAL)
 
 
 def path_to_node_path(path):
     nodepath = []
     if not path:
         return nodepath
-    icur = int(roundf(re(path[0])))
-    jcur = int(roundf(im(path[0])))
+    icur = int(round_half_away(re(path[0])))
+    jcur = int(round_half_away(im(path[0])))
     nodepath.append((icur, jcur))
     irec = (2, 3, 0, 1)
     isidelast = -1
@@ -733,18 +716,18 @@ def nodes_nearest_path(path, numrows, numcols, dist2max):
     ipath = [[] for _ in path]
     if not path:
         return ipath
-    px = np.array([re(p) for p in path], F32)
-    py = np.array([im(p) for p in path], F32)
-    dist2max = F32(dist2max)
-    icols = np.arange(numcols, dtype=F32)
+    px = np.array([re(p) for p in path], REAL)
+    py = np.array([im(p) for p in path], REAL)
+    dist2max = REAL(dist2max)
+    icols = np.arange(numcols, dtype=REAL)
     for irow in range(numrows):
-        fy = F32(irow)
+        fy = REAL(irow)
         dy = (fy - py)[:, None]  # (npath, 1)
         dx = icols[None, :] - px[:, None]  # (npath, ncols)
-        d2 = (dx * dx + dy * dy).astype(F32)
+        d2 = (dx * dx + dy * dy).astype(REAL)
         inear = np.argmin(d2, axis=0)
         dmin = d2[inear, np.arange(numcols)]
-        for icol in np.nonzero(dmin < FLT_MAX)[0]:
+        for icol in np.nonzero(dmin < HUGE)[0]:
             v = dmin[icol]
             if v <= dist2max:
                 ipath[int(inear[icol])].append(NodeDist(int(icol), irow, v))

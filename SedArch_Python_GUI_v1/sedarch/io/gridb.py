@@ -27,10 +27,10 @@ import struct
 
 import numpy as np
 
-from .cnum import strtod_prefix
+from .numbers import parse_prefix
 from .grid_data import rank_used_data
+from ..numerics import FILE_COMPLEX, FILE_FLOAT
 
-F32 = np.float32
 MAGIC = b'SEDGRIDB'
 VERSION = 1
 BLANK, NUMBER, VECTOR, GRID, GRIDS, DATA, CURVE, STRING, STRINGS, ROWS, \
@@ -54,12 +54,12 @@ def _floats(a):
 
 
 def _mat(m):
-    m = np.asarray(m, F32)
+    m = np.asarray(m, FILE_FLOAT)
     return _u32(m.shape[0]) + _u32(m.shape[1]) + _floats(m.ravel(order='F'))
 
 
 def _cube(v):
-    v = np.asarray(v, F32)
+    v = np.asarray(v, FILE_FLOAT)
     return (_u32(v.shape[0]) + _u32(v.shape[1]) + _u32(v.shape[2]) +
             _floats(v.ravel(order='F')))
 
@@ -101,7 +101,7 @@ def write_number(path, keyword, val):
 
 
 def write_vec(path, keyword, vec):
-    vec = np.asarray(vec, F32)
+    vec = np.asarray(vec, FILE_FLOAT)
     return _append_record(path, _record_start(VECTOR, keyword) +
                           _u32(vec.size) + _floats(vec))
 
@@ -123,8 +123,8 @@ def write_data(path, keyword, mod):
 
 
 def write_curve(path, keyword, cur):
-    cur = np.asarray(cur, np.complex64)
-    xy = np.empty(2 * cur.size, F32)
+    cur = np.asarray(cur, FILE_COMPLEX)
+    xy = np.empty(2 * cur.size, FILE_FLOAT)
     xy[0::2] = cur.real
     xy[1::2] = cur.imag
     return _append_record(path, _record_start(CURVE, keyword) +
@@ -202,7 +202,7 @@ class _Buf:
     def floats(self, n):
         if n > (len(self.d) - self.pos) // 4:
             raise GridbError
-        a = np.frombuffer(self.d, '<f4', n, self.pos).astype(F32)
+        a = np.frombuffer(self.d, '<f4', n, self.pos).astype(FILE_FLOAT)
         self.pos += 4 * n
         return a
 
@@ -345,10 +345,10 @@ def gridb_to_text(path) -> str:
 def _line_numbers(line):
     vals = []
     for w in line.split():
-        d, n = strtod_prefix(w)
+        d, n = parse_prefix(w)
         if n == 0 or n != len(w):
             return None
-        vals.append(F32(d))
+        vals.append(FILE_FLOAT(d))
     return vals or None
 
 

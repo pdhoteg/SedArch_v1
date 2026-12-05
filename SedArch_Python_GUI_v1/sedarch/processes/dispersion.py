@@ -6,14 +6,14 @@ import sys
 
 import numpy as np
 
-from ..core.grid_ops import (get_adjacent_delt4, interpolate_value,
-                             is_all_zero, map_matrix_from_curve,
+from ..core.grid_ops import (neighbour_differences, interpolate_value,
+                             map_matrix_from_curve,
                              max_curve_val, max_element)
 from ..core.sediment_column import SedColumn
+from ..numerics import REAL
 
-F32 = np.float32
-_ZERO = F32(0.0)
-_ONE = F32(1.0)
+_ZERO = REAL(0.0)
+_ONE = REAL(1.0)
 _IXDIF = (-1, 0, 1, 0)
 _IYDIF = (0, -1, 0, 1)
 
@@ -26,36 +26,36 @@ except ImportError:  # pragma: no cover
 class Increments:
     """Runs dispersion increments on a ColumnGrid.
 
-    With numba the columns are packed into one float32 array for the
+    With numba the columns are packed into one array for the
     increments and the layers that changed are copied back by finish()."""
 
     def __init__(self, columns, coeffs_map):
         self.columns = columns
         self.packed = (_nb is not None and coeffs_map is not None and
-                       coeffs_map.dtype == F32 and SedColumn.nsed > 0)
+                       coeffs_map.dtype == REAL and SedColumn.nsed > 0)
         if not self.packed:
             return
         cols = columns.cols
         n = len(cols)
         nlay = np.array([len(c.layers) for c in cols], np.int64)
         self.nlay = nlay
-        self.sed = np.zeros((n, int(nlay.max()), SedColumn.nsed), F32)
+        self.sed = np.zeros((n, int(nlay.max()), SedColumn.nsed), REAL)
         for c, col in enumerate(cols):
             self.sed[c, :nlay[c]] = col.layers
         self.lowest = nlay - 1
-        self.trans = np.ascontiguousarray(SedColumn.trans_, F32)
+        self.trans = np.ascontiguousarray(SedColumn.trans_, REAL)
         self.iord = np.array(SedColumn.iord_, np.int64)
 
     def step(self, topused, coeffs_map, coeff, merge=True):
-        if not self.packed or topused.dtype != F32 or \
-                coeffs_map.dtype != F32:
+        if not self.packed or topused.dtype != REAL or \
+                coeffs_map.dtype != REAL:
             if self.packed:  # not expected: go back to the columns
                 self.finish()
             return dispersion_increment(topused, self.columns, coeffs_map,
                                         coeff, merge)
         topnew = _nb.increment(topused, self.sed, self.nlay, self.lowest,
-                               coeffs_map, coeffs_map.size > 0, F32(coeff),
-                               self.trans, self.iord, F32(1.0e30), merge)
+                               coeffs_map, coeffs_map.size > 0, REAL(coeff),
+                               self.trans, self.iord, REAL(1.0e30), merge)
         _check_finite(topnew, topused)
         return topnew
 
@@ -77,7 +77,7 @@ def count_node_types(top):
     numunin = np.zeros((nx, ny), np.int32)
     numunou = np.zeros((nx, ny), np.int32)
     nodes = []
-    # Vectorised counts, same as num_io_flows per node
+    # Vectorised counts, same as count_in_out_flows per node
     c = top
     nin = np.zeros((nx, ny), np.int32)
     nou = np.zeros((nx, ny), np.int32)
@@ -103,82 +103,69 @@ def count_node_types(top):
 
 
 def disperse_sediment(top, columns, cellside, timebeg, timeend,
-                      time_sealevel_curve, disp_factor, level_disp_curve,
-                      time_disp_curve, disp_map, err=sys.stderr) -> bool:
-    """Move sediments according to dispersion (top and columns in place)"""
-    numgroups = len(disp_factor)
-    if (len(level_disp_curve) != numgroups or
-            len(time_disp_curve) != numgroups or
-            disp_map.shape[2] != numgroups):
-        print('ERROR: DISPERSION module: Incompatible number of parameters',
-              file=err)
-        return False
-    if is_all_zero(disp_factor):
+                      sealevel_curve, groups) -> bool:
+    """Move sediments by slope dispersion (top and columns in place) for
+    the dispersion groups (config.DispersionGroup)"""
+    if all(g.factor == 0 for g in groups):
         return True
-    timebeg = F32(timebeg)
-    timeend = F32(timeend)
-    cellside = F32(cellside)
+    timebeg = REAL(timebeg)
+    timeend = REAL(timeend)
+    cellside = REAL(cellside)
     timeinc = timeend - timebeg
-    time = (timebeg + timeend) / F32(2.0)
-    sealev_start = interpolate_value(time_sealevel_curve, timebeg, 0.0)
-    sealev_end = interpolate_value(time_sealevel_curve, timeend, 0.0)
-    scoeff = F32(100.0)
+    time = (timebeg + timeend) / REAL(2.0)
+    sealev_start = interpolate_value(sealevel_curve, timebeg, 0.0)
+    sealev_end = interpolate_value(sealevel_curve, timeend, 0.0)
+    scoeff = REAL(100.0)
 
     max_disp_sum = _ZERO
-    for g in range(numgroups):
-        max_disp_level = max_curve_val(level_disp_curve[g])
+    for g in groups:
+        max_disp_level = max_curve_val(g.level_curve)
         if max_disp_level <= 0:
             max_disp_level = _ONE
-        max_disp_map = max_element(disp_map[:, :, g])
-        if max_disp_map <= 0:
-            max_disp_map = _ONE
-        factor = F32(disp_factor[g]) * \
-            interpolate_value(time_disp_curve[g], time, 1.0)
+        max_disp_map = _ONE
+        if g.map is not None and max_element(g.map) > 0:
+            max_disp_map = max_element(g.map)
+        factor = REAL(g.factor) * interpolate_value(g.time_curve, time, 1.0)
         max_disp_sum = max_disp_sum + factor * max_disp_level * max_disp_map
-    numinct = int(F32(4) * timeinc * scoeff * SedColumn.max_trans() *
+    numinct = int(REAL(4) * timeinc * scoeff * SedColumn.max_trans() *
                   max_disp_sum / (cellside * cellside))
     if numinct < 5:
         numinct = 5
-    coeff = timeinc * scoeff / (cellside * cellside * F32(numinct))
+    coeff = timeinc * scoeff / (cellside * cellside * REAL(numinct))
 
     columns.add_empty_layer()
     columns.add_empty_layer()
 
     def group_map(g, sealevelused):
-        if len(level_disp_curve[g]):
-            gm = (top - sealevelused).astype(F32)
-            map_matrix_from_curve(level_disp_curve[g], gm)
+        if len(g.level_curve):
+            gm = (top - sealevelused).astype(REAL)
+            map_matrix_from_curve(g.level_curve, gm)
         else:
-            gm = np.ones(top.shape, F32)
-        if disp_map.size:
-            gm *= disp_map[:, :, g]
-        if len(time_disp_curve[g]):
-            gm *= interpolate_value(time_disp_curve[g], time, 1.0)
-        gm *= F32(disp_factor[g])
+            gm = np.ones(top.shape, REAL)
+        if g.map is not None:
+            gm *= g.map
+        if len(g.time_curve):
+            gm *= interpolate_value(g.time_curve, time, 1.0)
+        gm *= REAL(g.factor)
         return gm
 
-    fixed = [None] * numgroups
-    all_fixed = True
-    for g in range(numgroups):
-        if not len(level_disp_curve[g]):
-            fixed[g] = group_map(g, _ZERO)
-        else:
-            all_fixed = False
+    # Coefficient maps of the groups that do not depend on the water depth
+    fixed = [None if len(g.level_curve) else group_map(g, _ZERO)
+             for g in groups]
+    all_fixed = all(f is not None for f in fixed)
 
     topnew = top.copy()
     coeffs_map = None
     incs = None
-    fnum = F32(numinct)
+    fnum = REAL(numinct)
     for inct in range(numinct):
         sealevelused = sealev_start + (sealev_end - sealev_start) / fnum * \
-            (F32(inct) + F32(0.5))
+            (REAL(inct) + REAL(0.5))
         if inct == 0 or not all_fixed:
-            coeffs_map = np.zeros(top.shape, F32)
-            for g in range(numgroups):
-                if fixed[g] is not None:
-                    coeffs_map += fixed[g]
-                else:
-                    coeffs_map += group_map(g, sealevelused)
+            coeffs_map = np.zeros(top.shape, REAL)
+            for g, f in zip(groups, fixed):
+                coeffs_map += f if f is not None else group_map(g,
+                                                                sealevelused)
         if incs is None:
             incs = Increments(columns, coeffs_map)
         topnew = incs.step(topnew, coeffs_map, coeff)
@@ -195,21 +182,21 @@ def disperse_by_waves(top, columns, cellside, timebeg, timeend,
                       time_sealevel_curve, wave_sed_factor,
                       wave_erg_map) -> bool:
     """Move sediments according to wave energy (top and columns in place)"""
-    timebeg = F32(timebeg)
-    timeend = F32(timeend)
-    cellside = F32(cellside)
-    wave_sed_factor = F32(wave_sed_factor)
+    timebeg = REAL(timebeg)
+    timeend = REAL(timeend)
+    cellside = REAL(cellside)
+    wave_sed_factor = REAL(wave_sed_factor)
     timeinc = timeend - timebeg
-    scoeff = F32(100.0)
-    emax = wave_erg_map.max() if wave_erg_map.size else F32('nan')
+    scoeff = REAL(100.0)
+    emax = wave_erg_map.max() if wave_erg_map.size else REAL('nan')
     max_disp_sum = emax * wave_sed_factor
     with np.errstate(invalid='ignore', over='ignore'):
-        val = F32(4) * timeinc * scoeff * SedColumn.max_trans() * \
+        val = REAL(4) * timeinc * scoeff * SedColumn.max_trans() * \
             max_disp_sum / (cellside * cellside)
     numinct = int(val) if np.isfinite(val) else 0
     if numinct < 5:
         numinct = 5
-    coeff = timeinc * scoeff / (cellside * cellside * F32(numinct))
+    coeff = timeinc * scoeff / (cellside * cellside * REAL(numinct))
 
     columns.add_empty_layer()
     columns.add_empty_layer()
@@ -239,8 +226,8 @@ def dispersion_increment(topused, columns, coeffs_map, coeff, merge=True):
     topnew = topused.copy()
     numunin, numunou, nodestodo = count_node_types(topused)
     nsed = SedColumn.nsed
-    load = np.zeros(nsed, F32)
-    coeff = F32(coeff)
+    load = np.zeros(nsed, REAL)
+    coeff = REAL(coeff)
     hascoeffs = coeffs_map is not None and coeffs_map.size > 0
     cols = columns.cols
     cnx = columns.nx
@@ -249,7 +236,7 @@ def dispersion_increment(topused, columns, coeffs_map, coeff, merge=True):
         nodesnext = []
         for ix, iy in nodestodo:
             coeff_center = coeffs_map[ix, iy] if hascoeffs else _ONE
-            diff4 = get_adjacent_delt4(topused, ix, iy)
+            diff4 = neighbour_differences(topused, ix, iy)
             equiv4 = [d * coeff * coeff_center if d < 0 else _ZERO
                       for d in diff4]
             equivtot = equiv4[0] + equiv4[1] + equiv4[2] + equiv4[3]

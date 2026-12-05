@@ -14,9 +14,10 @@ import sys
 import numpy as np
 
 from ..core.grid_ops import interpolate_value
-from ..io.cnum import fmt_g
+from ..io.numbers import format_g
+from .. import numerics as nm
+from ..numerics import COMPLEX, REAL
 
-F32 = np.float32
 PI = 3.14159265358979323846
 NORMAL, REVERSE, DEXTRAL, SINISTRAL, RAKE = 1, 2, 3, 4, 5
 ELLIPTICAL, BELL, NONE = 1, 2, 3
@@ -25,12 +26,6 @@ _TYPE_NAMES = {NORMAL: 'normal', REVERSE: 'reverse',
                SINISTRAL: 'sinistral strike-slip'}
 _TAPER_NAMES = {ELLIPTICAL: 'elliptical', BELL: 'bell'}
 
-_vexp = np.frompyfunc(math.exp, 1, 1)
-
-
-def _exp(a):
-    """C library exp elementwise, in double"""
-    return np.asarray(_vexp(a), np.float64)
 
 
 def _norm(x, y):
@@ -48,30 +43,30 @@ def _hw_normal(rx, ry, hwside):
 
 class Fault:
     def __init__(self):
-        self.trace = np.zeros(0, np.complex64)
-        self.factor = F32(0)
+        self.trace = np.zeros(0, COMPLEX)
+        self.factor = REAL(0)
         self.type = NORMAL
-        self.rake = F32(-90)
-        self.dip = F32(60)
+        self.rake = REAL(-90)
+        self.dip = REAL(60)
         self.hwside = 1
-        self.strike = F32(0)
-        self.hwdecay = F32(4000)
-        self.fwdecay = F32(2000)
-        self.fwratio = F32(0.25)
+        self.strike = REAL(0)
+        self.hwdecay = REAL(4000)
+        self.fwdecay = REAL(2000)
+        self.fwratio = REAL(0.25)
         self.taper = ELLIPTICAL
-        self.length = F32(0)
-        self.time_curve = np.zeros(0, np.complex64)
-        self.response = np.zeros((0, 0), F32)
+        self.length = REAL(0)
+        self.time_curve = np.zeros(0, COMPLEX)
+        self.response = np.zeros((0, 0), REAL)
 
 
 def fault_response(fault: Fault, nx, ny, cellside) -> bool:
     npts = len(fault.trace)
-    cellside = F32(cellside)
+    cellside = REAL(cellside)
     if npts < 2 or nx <= 0 or ny <= 0 or cellside <= 0:
         return False
     nseg = npts - 1
-    px = [float(F32(c.real)) for c in fault.trace]
-    py = [float(F32(c.imag)) for c in fault.trace]
+    px = [float(REAL(c.real)) for c in fault.trace]
+    py = [float(REAL(c.imag)) for c in fault.trace]
     seglen = [0.0] * nseg
     cum = [0.0] * nseg
     mid = [0.0] * nseg
@@ -91,7 +86,7 @@ def fault_response(fault: Fault, nx, ny, cellside) -> bool:
         cum[k] = total
         mid[k] = total + seglen[k] / 2.0
         total += seglen[k]
-    fault.length = F32(total)
+    fault.length = REAL(total)
 
     rx, ry = _unit(px[npts - 1] - px[0], py[npts - 1] - py[0])
     if fault.strike != 0:
@@ -214,22 +209,18 @@ def fault_response(fault: Fault, nx, ny, cellside) -> bool:
         taper = np.ones((nx, ny))
         pos = beyond > 0
         if pos.any():
-            taper[pos] = _exp(-beyond[pos] / decay[pos])
+            taper[pos] = nm.exp(-beyond[pos] / decay[pos])
     else:
         u = 2.0 * s / total - 1.0
         e = 1.0 - u * u
         e = np.where(e < 0, 0.0, e)
         taper = e * e if fault.taper == BELL else np.sqrt(e)
 
-    expdecay = _exp(-dist / decay)
+    expdecay = nm.exp(-dist / decay)
     dz = np.where(hangingwall, -throwunit * hwshare, throwunit * fwshare)
     dz = dz - sagunit
-    fault.response = (dz * expdecay * taper).astype(F32)
+    fault.response = (dz * expdecay * taper).astype(REAL)
     return True
-
-
-def _at(vec, i):
-    return F32(vec[i]) if i < len(vec) else F32(0)
 
 
 class FaultSet:
@@ -239,75 +230,63 @@ class FaultSet:
     def size(self):
         return len(self.faults)
 
-    def build(self, v, nx, ny, ostr=sys.stderr) -> bool:
+    def build(self, groups, nx, ny, cellside, ostr=sys.stderr) -> bool:
+        """The faults of the fault groups (config.FaultGroup) and their
+        response on an nx x ny grid; False on an invalid group"""
         self.faults = []
-        nf = len(v.fault_factor)
-        if nf == 0:
-            return True
-        if len(v.fault_trace) < nf:
-            print(f'ERROR: FAULT_TRACE missing: {len(v.fault_trace)} traces '
-                  f'for {nf} FAULT_FACTOR groups', file=ostr)
-            return False
-        for i in range(nf):
+        for i, g in enumerate(groups):
             f = Fault()
             fid = f'Fault {i + 1}: '
-            f.factor = F32(v.fault_factor[i])
-            f.trace = v.fault_trace[i]
+            f.factor = REAL(g.factor)
+            f.trace = g.trace
             if len(f.trace) < 2:
-                print(f'ERROR: {fid}FAULT_TRACE needs at least 2 points (x y)',
+                print(f'ERROR: {fid}the trace needs at least 2 points (x y)',
                       file=ostr)
                 return False
-            ftype = int(_at(v.fault_type, i))
-            if ftype == 0:
-                ftype = 1
-            if ftype < 1 or ftype > 5:
-                print(f'ERROR: {fid}FAULT_TYPE must be 1 to 5', file=ostr)
+            ftype = g.type or NORMAL
+            if ftype < NORMAL or ftype > 5:
+                print(f'ERROR: {fid}unknown fault type', file=ostr)
                 return False
             f.type = ftype
-            strikeslip = False
+            strikeslip = ftype in (DEXTRAL, SINISTRAL)
             if ftype == NORMAL:
-                f.rake = F32(-90)
+                f.rake = REAL(-90)
             elif ftype == REVERSE:
-                f.rake = F32(90)
+                f.rake = REAL(90)
             elif ftype == DEXTRAL:
-                f.rake = F32(180)
-                strikeslip = True
+                f.rake = REAL(180)
             elif ftype == SINISTRAL:
-                f.rake = F32(0)
-                strikeslip = True
+                f.rake = REAL(0)
             else:
-                f.rake = _at(v.fault_rake, i)
-            dip = _at(v.fault_dip, i)
+                f.rake = REAL(g.rake)
+            dip = REAL(g.dip)
             if dip == 0:
-                dip = F32(70.0 if strikeslip else
+                dip = REAL(70.0 if strikeslip else
                           (45.0 if ftype == REVERSE else 60.0))
             if dip <= 0 or dip >= 90:
-                print(f'ERROR: {fid}FAULT_DIP must be between 0 and 90 '
-                      'degrees', file=ostr)
+                print(f'ERROR: {fid}dip must be between 0 and 90 degrees',
+                      file=ostr)
                 return False
             f.dip = dip
-            f.hwside = -1 if _at(v.fault_hw_side, i) < 0 else 1
-            f.strike = _at(v.fault_strike, i)
-            hwdecay = _at(v.fault_hw_decay, i)
-            f.hwdecay = hwdecay if hwdecay > 0 else F32(4000.0)
-            fwdecay = _at(v.fault_fw_decay, i)
+            f.hwside = -1 if g.hw_side < 0 else 1
+            f.strike = REAL(g.strike)
+            hwdecay = REAL(g.hw_decay)
+            f.hwdecay = hwdecay if hwdecay > 0 else REAL(4000.0)
+            fwdecay = REAL(g.fw_decay)
             f.fwdecay = fwdecay if fwdecay > 0 else \
-                (f.hwdecay if strikeslip else f.hwdecay / F32(2.0))
-            ratio = _at(v.fault_fw_ratio, i)
+                (f.hwdecay if strikeslip else f.hwdecay / REAL(2.0))
+            ratio = REAL(g.fw_ratio)
             if ratio == 0:
-                ratio = F32(0.25)
-            f.fwratio = F32(0.0) if ratio < 0 else ratio
-            taper = int(_at(v.fault_taper, i))
-            if taper == 0:
-                taper = 1
+                ratio = REAL(0.25)
+            f.fwratio = REAL(0.0) if ratio < 0 else ratio
+            taper = g.taper or 1
             if taper < 1 or taper > 3:
-                print(f'ERROR: {fid}FAULT_TAPER must be 1 to 3', file=ostr)
+                print(f'ERROR: {fid}unknown taper', file=ostr)
                 return False
             f.taper = taper
-            if i < len(v.time_fault_curve):
-                f.time_curve = v.time_fault_curve[i]
-            if not fault_response(f, nx, ny, v.cellside):
-                print(f'ERROR: {fid}invalid FAULT_TRACE (repeated point?)',
+            f.time_curve = g.time_curve
+            if not fault_response(f, nx, ny, cellside):
+                print(f'ERROR: {fid}invalid trace (repeated point?)',
                       file=ostr)
                 return False
             self.faults.append(f)
@@ -318,10 +297,10 @@ class FaultSet:
 
     def add_displacement(self, tectonics, timebeg, timeend, throwinc):
         """Adds to tectonics in place; returns (ok, throw increment)"""
-        throwinc = np.zeros(tectonics.shape, F32)
-        timebeg = F32(timebeg)
-        timeend = F32(timeend)
-        time = (timebeg + timeend) / F32(2.0)
+        throwinc = np.zeros(tectonics.shape, REAL)
+        timebeg = REAL(timebeg)
+        timeend = REAL(timeend)
+        time = (timebeg + timeend) / REAL(2.0)
         timeinc = timeend - timebeg
         for f in self.faults:
             if f.response.shape != tectonics.shape:
@@ -335,7 +314,7 @@ class FaultSet:
         return True, throwinc
 
     def print(self, ostr=sys.stderr):
-        g = fmt_g
+        g = format_g
         for i, f in enumerate(self.faults):
             print(f'  Fault {i + 1}: {_TYPE_NAMES.get(f.type, "oblique (rake)")}'
                   f', rake = {g(f.rake)}, dip = {g(f.dip)}', file=ostr)

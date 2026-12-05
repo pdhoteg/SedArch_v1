@@ -4,9 +4,8 @@ A column holds, for every layer from the basement (layer 0) up, the
 thickness (m) of each sediment type. All columns of a run share the
 sediment types: their number and transportabilities are class-wide.
 
-A layer or load is a float32 array of numSediments() thicknesses; layers
-are views that change the column in place. All arithmetic is float32 in
-a fixed order.
+A layer or load is an array of numSediments() thicknesses; layers are
+views that change the column in place.
 
 Equivalent thickness: thickness divided by transportability, summed over
 the sediment types (easily transported sediment counts less).
@@ -15,15 +14,15 @@ the sediment types (easily transported sediment counts less).
 from __future__ import annotations
 
 import numpy as np
+from ..numerics import REAL
 
-F32 = np.float32
-_ZERO = F32(0.0)
-_ONE = F32(1.0)
+_ZERO = REAL(0.0)
+_ONE = REAL(1.0)
 
 
 class SedColumn:
     nsed: int = 0
-    trans_: np.ndarray = np.zeros(0, F32)
+    trans_: np.ndarray = np.zeros(0, REAL)
     iord_: list = []
 
     __slots__ = ('layers',)
@@ -31,15 +30,15 @@ class SedColumn:
     def __init__(self, totalthick=0.0, fractions=None):
         n = SedColumn.nsed
         assert n > 0
-        totalthick = F32(totalthick)
-        base = np.full(n, totalthick / F32(n), F32)
+        totalthick = REAL(totalthick)
+        base = np.full(n, totalthick / REAL(n), REAL)
         if fractions is not None and len(fractions):
-            fr = np.asarray(fractions, F32)
+            fr = np.asarray(fractions, REAL)
             total = _ZERO
             for x in fr:
                 total = total + x
             if total > 0:
-                base = (fr / total * totalthick).astype(F32)
+                base = (fr / total * totalthick).astype(REAL)
         self.layers = [base]
 
     # Sediment types
@@ -47,25 +46,25 @@ class SedColumn:
     @classmethod
     def reset_sediments(cls):
         cls.nsed = 0
-        cls.trans_ = np.zeros(0, F32)
+        cls.trans_ = np.zeros(0, REAL)
         cls.iord_ = []
 
     @classmethod
     def set_num_sediments(cls, nsed):
         assert cls.nsed == 0 and nsed > 0
         cls.nsed = nsed
-        cls.trans_ = np.array([100.0 * 2.0 ** i for i in range(nsed)], F32)
+        cls.trans_ = np.array([100.0 * 2.0 ** i for i in range(nsed)], REAL)
         cls.iord_ = list(range(nsed))
 
     @classmethod
     def set_sed_trans_from_diam(cls, diam):
-        d = np.asarray(diam, F32)
-        t = np.zeros(cls.nsed, F32)
+        d = np.asarray(diam, REAL)
+        t = np.zeros(cls.nsed, REAL)
         for i in range(cls.nsed):
-            if d[i] <= F32(10000.0):
-                t[i] = F32(100.0 / float(d[i]) ** 0.30103)
+            if d[i] <= REAL(10000.0):
+                t[i] = REAL(100.0 / float(d[i]) ** 0.30103)
             else:
-                t[i] = F32(62500.0) / d[i]
+                t[i] = REAL(62500.0) / d[i]
         cls.trans_ = t
         cls._make_iord()
 
@@ -87,7 +86,7 @@ class SedColumn:
 
     @classmethod
     def scale_trans(cls, factor):
-        cls.trans_ = (cls.trans_ * F32(factor)).astype(F32)
+        cls.trans_ = (cls.trans_ * REAL(factor)).astype(REAL)
 
     @classmethod
     def _make_iord(cls):
@@ -141,24 +140,24 @@ class SedColumn:
             if thick <= 0:
                 continue
             return self.layers[layer][is_] / thick
-        return _ONE / F32(SedColumn.nsed)
+        return _ONE / REAL(SedColumn.nsed)
 
     def resize(self, num, thick=0.0):
         n = SedColumn.nsed
         if num <= len(self.layers):
             del self.layers[num:]
         else:
-            v = F32(thick) / F32(n)
-            self.layers.extend(np.full(n, v, F32)
+            v = REAL(thick) / REAL(n)
+            self.layers.extend(np.full(n, v, REAL)
                                for _ in range(num - len(self.layers)))
 
     def assign(self, num, thick=0.0):
         n = SedColumn.nsed
-        v = F32(thick) / F32(n)
-        self.layers = [np.full(n, v, F32) for _ in range(num)]
+        v = REAL(thick) / REAL(n)
+        self.layers = [np.full(n, v, REAL) for _ in range(num)]
 
     def push_back(self):
-        self.layers.append(np.zeros(SedColumn.nsed, F32))
+        self.layers.append(np.zeros(SedColumn.nsed, REAL))
 
     def remove_back(self):
         if len(self.layers) >= 2:
@@ -172,8 +171,8 @@ class SedColumn:
     def erode(self, load, equiv, useextratop, erodmax=1.0e30):
         """Erode equiv from the top down into load. Returns minus the
         thickness removed."""
-        equiv = F32(equiv)
-        erodmax = F32(erodmax)
+        equiv = REAL(equiv)
+        erodmax = REAL(erodmax)
         transferred = _ZERO
         layer = len(self.layers)
         if useextratop:
@@ -215,7 +214,7 @@ class SedColumn:
         return transferred
 
     def erode_all(self, thick):
-        thick = F32(thick)
+        thick = REAL(thick)
         layer = len(self.layers)
         while layer > 1:
             layer -= 1
@@ -232,7 +231,7 @@ class SedColumn:
 
     def erode_thickness(self, load, thickness):
         """Erode thickness into load; returns the thickness left"""
-        thickness = F32(thickness)
+        thickness = REAL(thickness)
         layer = len(self.layers)
         while layer > 1 and thickness > 0:
             layer -= 1
@@ -260,7 +259,7 @@ class SedColumn:
     def remove(self, load, equiv):
         """Remove equiv from the top layer into load, finest first.
         Returns (minus the thickness removed, equiv left)."""
-        equiv = F32(equiv)
+        equiv = REAL(equiv)
         transferred = _ZERO
         sedtop = self.layers[-1]
         trans = SedColumn.trans_
@@ -287,8 +286,8 @@ class SedColumn:
     def deposit(self, load, equiv, deposmax=1e30):
         """Deposit equiv from load into the top layer, coarsest first.
         Returns (thickness deposited, equiv left)."""
-        equiv = F32(equiv)
-        deposmax = F32(deposmax)
+        equiv = REAL(equiv)
+        deposmax = REAL(deposmax)
         transferred = _ZERO
         sedtop = self.layers[-1]
         trans = SedColumn.trans_
@@ -337,7 +336,7 @@ class SedColumn:
 
     def deposit_thickness(self, load, thickness, coarsefirst=True):
         """Returns (thickness deposited, thickness left)"""
-        thickness = F32(thickness)
+        thickness = REAL(thickness)
         transferred = _ZERO
         if thickness <= 0:
             return transferred, thickness
@@ -387,11 +386,11 @@ class SedColumn:
         self.layers[-1] += load
 
     def new_top(self, oldtop, top, frac):
-        delt = F32(top) - F32(oldtop)
+        delt = REAL(top) - REAL(oldtop)
         if delt <= 0:
             self.erode_all(-delt)
         else:
-            self.layers[-1] += delt * np.asarray(frac, F32)
+            self.layers[-1] += delt * np.asarray(frac, REAL)
 
     # Operations on one layer or load
 
@@ -413,7 +412,7 @@ class SedColumn:
     @staticmethod
     def normalize(sed):
         """Fractions of sed (copy of sed if it adds to 0 or less)"""
-        norm = np.array(sed, F32)
+        norm = np.array(sed, REAL)
         total = SedColumn.sum(sed)
         if total <= 0:
             return norm

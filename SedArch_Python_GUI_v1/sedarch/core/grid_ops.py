@@ -1,8 +1,7 @@
 """Grid, curve and rotation utilities.
 
-Grids are float32 arrays indexed (ix, iy); curves are complex64 arrays of
-(x + iy) points. All arithmetic is float32 in a fixed order;
-transcendental functions are computed in double and rounded to float.
+Grids are arrays of engine floats (numerics.REAL) indexed (ix, iy); curves
+are complex arrays of (x + iy) points.
 """
 
 from __future__ import annotations
@@ -10,12 +9,12 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from .. import numerics as nm
+from ..numerics import COMPLEX, HUGE, REAL
 
-F32 = np.float32
-_ONE = F32(1.0)
-_ZERO = F32(0.0)
-FLT_MAX = F32(3.4028234663852886e38)
-DEG2RAD = F32(3.1415926) / F32(180.0)
+_ONE = REAL(1.0)
+_ZERO = REAL(0.0)
+DEG2RAD = REAL(3.1415926) / REAL(180.0)
 
 
 # Curves
@@ -24,10 +23,10 @@ def interpolate_value(curve, xpos, default=0.0):
     """Linear interpolation of a curve sorted by x; the end values outside
     it; default if the curve is empty"""
     if curve is None or len(curve) == 0:
-        return F32(default)
-    xs = curve.real.astype(F32)
-    ys = curve.imag.astype(F32)
-    x = F32(xpos)
+        return REAL(default)
+    xs = curve.real.astype(REAL)
+    ys = curve.imag.astype(REAL)
+    x = REAL(xpos)
     n = len(xs)
     i = 0
     while i < n:
@@ -44,11 +43,11 @@ def interpolate_value(curve, xpos, default=0.0):
 
 def interpolate_values(curve, values, default=0.0):
     """interpolate_value of every element of an array"""
-    values = np.asarray(values, F32)
+    values = np.asarray(values, REAL)
     if curve is None or len(curve) == 0:
-        return np.full(values.shape, F32(default), F32)
-    xs = curve.real.astype(F32)
-    ys = curve.imag.astype(F32)
+        return np.full(values.shape, REAL(default), REAL)
+    xs = curve.real.astype(REAL)
+    ys = curve.imag.astype(REAL)
     n = len(xs)
     x = values.ravel()
     above = xs[None, :] > x[:, None]
@@ -58,7 +57,7 @@ def interpolate_values(curve, values, default=0.0):
     with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
         mid = ys[im] + (ys[ic] - ys[im]) / (xs[ic] - xs[im]) * (x - xs[im])
     z = np.where(i == 0, ys[0], np.where(i == n, ys[-1], mid))
-    return z.astype(F32).reshape(values.shape)
+    return z.astype(REAL).reshape(values.shape)
 
 
 def map_matrix_from_curve(curve, matrix):
@@ -66,10 +65,10 @@ def map_matrix_from_curve(curve, matrix):
     if curve is None or len(curve) == 0:
         matrix[:] = 0
         return
-    xs = curve.real.astype(F32)
-    ys = curve.imag.astype(F32)
+    xs = curve.real.astype(REAL)
+    ys = curve.imag.astype(REAL)
     n = len(xs)
-    x = matrix.astype(F32).ravel()
+    x = matrix.astype(REAL).ravel()
     above = xs[None, :] > x[:, None]
     i = np.where(above.any(axis=1), np.argmax(above, axis=1), n)
     im = np.clip(i - 1, 0, n - 1)
@@ -77,24 +76,24 @@ def map_matrix_from_curve(curve, matrix):
     with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
         mid = ys[im] + (ys[ic] - ys[im]) / (xs[ic] - xs[im]) * (x - xs[im])
     z = np.where(i == 0, ys[0], np.where(i == n, ys[-1], mid))
-    matrix[:] = z.astype(F32).reshape(matrix.shape)
+    matrix[:] = z.astype(REAL).reshape(matrix.shape)
 
 
 def max_curve_val(curve):
-    m = -FLT_MAX
-    for c in np.asarray(curve, np.complex64):
-        if F32(c.imag) > m:
-            m = F32(c.imag)
+    m = -HUGE
+    for c in np.asarray(curve, COMPLEX):
+        if REAL(c.imag) > m:
+            m = REAL(c.imag)
     return m
 
 
 def max_curve_rate(curve):
     absratemax = _ZERO
-    c = np.asarray(curve, np.complex64)
+    c = np.asarray(curve, COMPLEX)
     for i in range(len(c) - 1):
-        denom = F32(c[i + 1].real) - F32(c[i].real)
+        denom = REAL(c[i + 1].real) - REAL(c[i].real)
         if denom != 0:
-            absrate = abs((F32(c[i + 1].imag) - F32(c[i].imag)) / denom)
+            absrate = abs((REAL(c[i + 1].imag) - REAL(c[i].imag)) / denom)
             if absrate > absratemax:
                 absratemax = absrate
     return absratemax
@@ -106,21 +105,21 @@ def interpolate_grid(matrix, xpos, ypos, default=0.0, isangle=False):
     """Bilinear interpolation, position clamped to the grid"""
     nx, ny = matrix.shape
     if nx <= 0 or ny <= 0:
-        return F32(default)
-    xpos = F32(xpos)
-    ypos = F32(ypos)
+        return REAL(default)
+    xpos = REAL(xpos)
+    ypos = REAL(ypos)
     if xpos < 0:
         xpos = _ZERO
-    elif xpos > F32(nx - 1):
-        xpos = F32(nx - 1)
+    elif xpos > REAL(nx - 1):
+        xpos = REAL(nx - 1)
     if ypos < 0:
         ypos = _ZERO
-    elif ypos > F32(ny - 1):
-        ypos = F32(ny - 1)
+    elif ypos > REAL(ny - 1):
+        ypos = REAL(ny - 1)
     ix = min(int(math.floor(xpos)), nx - 1)
-    xr = xpos - F32(ix)
+    xr = xpos - REAL(ix)
     iy = min(int(math.floor(ypos)), ny - 1)
-    yr = ypos - F32(iy)
+    yr = ypos - REAL(iy)
     val = matrix[ix, iy] * (_ONE - xr) * (_ONE - yr)
     if ix < nx - 1:
         val = val + matrix[ix + 1, iy] * xr * (_ONE - yr)
@@ -141,7 +140,7 @@ def get_adjacent4(matrix, icol, irow):
             matrix[icol, irow + 1] if irow < ny - 1 else c]
 
 
-def get_adjacent_delt4(matrix, icol, irow):
+def neighbour_differences(matrix, icol, irow):
     """Neighbour - centre, left, bottom, right, top (0 at the edges)"""
     nx, ny = matrix.shape
     c = matrix[icol, irow]
@@ -151,10 +150,10 @@ def get_adjacent_delt4(matrix, icol, irow):
             _ZERO if irow == ny - 1 else matrix[icol, irow + 1] - c]
 
 
-def num_io_flows(matrix, icol, irow):
+def count_in_out_flows(matrix, icol, irow):
     """(inflows, outflows) of a node; equal levels not counted"""
     numin = numou = 0
-    for d in get_adjacent_delt4(matrix, icol, irow):
+    for d in neighbour_differences(matrix, icol, irow):
         if d < 0:
             numou += 1
         elif d > 0:
@@ -188,12 +187,12 @@ def sum4(f):
 def get_cell_corners4(matrix, x, y):
     """Corners counterclockwise from SW and residual position (dx, dy)"""
     numcols, numrows = matrix.shape
-    x = F32(x)
-    y = F32(y)
+    x = REAL(x)
+    y = REAL(y)
     icell = int(math.floor(x))
     jcell = int(math.floor(y))
-    dx = x - F32(icell)
-    dy = y - F32(jcell)
+    dx = x - REAL(icell)
+    dy = y - REAL(jcell)
     if icell < 0:
         icell = 0
         dx = _ZERO
@@ -224,23 +223,21 @@ def slope_in_cell(matrix, x, y):
 
 
 def slope_in_cell_center(matrix, icell, jcell):
-    return slope_in_cell(matrix, F32(icell) + F32(0.5), F32(jcell) + F32(0.5))
+    return slope_in_cell(matrix, REAL(icell) + REAL(0.5), REAL(jcell) + REAL(0.5))
 
 
 def add_multiply(matrix, add, mult):
     """matrix += add * mult (in place)"""
-    matrix += add * F32(mult)
+    matrix += add * REAL(mult)
 
 
-_vsin = np.frompyfunc(math.sin, 1, 1)
-_vcos = np.frompyfunc(math.cos, 1, 1)
 
 
 def add_radial_to_cartesian(vx, vy, az, v):
-    """C library sin and cos, computed in double"""
-    a = (az * DEG2RAD).astype(F32).astype(np.float64)
-    vx += np.asarray(_vsin(a), np.float64).astype(F32) * v
-    vy += np.asarray(_vcos(a), np.float64).astype(F32) * v
+    """Add the vectors of azimuth az (degrees) and length v to (vx, vy)"""
+    a = (az * DEG2RAD).astype(REAL).astype(np.float64)
+    vx += nm.sin(a).astype(REAL) * v
+    vy += nm.cos(a).astype(REAL) * v
 
 
 def count_zeros_in(matrix):
@@ -253,23 +250,23 @@ def count_non_zeros_in(matrix):
 
 def max_element(matrix):
     if matrix.size == 0:
-        return -FLT_MAX
+        return -HUGE
     m = matrix.max()
-    return m if m > -FLT_MAX else -FLT_MAX
+    return m if m > -HUGE else -HUGE
 
 
 def cum_sum(vec):
-    """Running sum in place, first element forced to 0 (float32)"""
+    """Running sum in place, first element forced to 0"""
     if len(vec) == 0:
         return
     vec[0] = 0
     for i in range(1, len(vec)):
-        vec[i] = F32(vec[i]) + F32(vec[i - 1])
+        vec[i] = REAL(vec[i]) + REAL(vec[i - 1])
 
 
 def limit_bottom(matrix, base, frac=0.0):
-    base = F32(base)
-    frac = F32(frac)
+    base = REAL(base)
+    frac = REAL(frac)
     np.maximum(matrix, base - (base - matrix) * frac, out=matrix)
 
 
@@ -297,28 +294,28 @@ def is_all_zero(arr) -> bool:
 def rotate_xy(x, y, xcent, ycent, sinang, cosang, xrcent, yrcent):
     """(x, y) rotated counterclockwise about (xcent, ycent), moved to
     (xrcent, yrcent)"""
-    x = F32(x) - F32(xcent)
-    y = F32(y) - F32(ycent)
+    x = REAL(x) - REAL(xcent)
+    y = REAL(y) - REAL(ycent)
     xnew = x * cosang - y * sinang
     ynew = x * sinang + y * cosang
-    return xnew + F32(xrcent), ynew + F32(yrcent)
+    return xnew + REAL(xrcent), ynew + REAL(yrcent)
 
 
 def rot_grid_limits(nx, ny, sinang, cosang):
-    xc = F32(nx - 1) / F32(2.0)
-    yc = F32(ny - 1) / F32(2.0)
+    xc = REAL(nx - 1) / REAL(2.0)
+    yc = REAL(ny - 1) / REAL(2.0)
     x0, y0 = rotate_xy(_ZERO, _ZERO, xc, yc, sinang, cosang, 0, 0)
-    x1, y1 = rotate_xy(_ZERO, F32(ny - 1), xc, yc, sinang, cosang, 0, 0)
-    two = F32(2.0)
-    eps = F32(0.001)
+    x1, y1 = rotate_xy(_ZERO, REAL(ny - 1), xc, yc, sinang, cosang, 0, 0)
+    two = REAL(2.0)
+    eps = REAL(0.001)
     nxr = int(math.ceil(max(abs(x0), abs(x1)) * two - eps)) + 1
     nyr = int(math.ceil(max(abs(y0), abs(y1)) * two - eps)) + 1
     return nxr, nyr
 
 
 def _sincos(angdeg):
-    a = float(F32(angdeg) * DEG2RAD)
-    return F32(math.sin(a)), F32(math.cos(a))
+    a = float(REAL(angdeg) * DEG2RAD)
+    return REAL(math.sin(a)), REAL(math.cos(a))
 
 
 def rotate_grid(grid, angdeg, rotgrid=None):
@@ -327,32 +324,32 @@ def rotate_grid(grid, angdeg, rotgrid=None):
     nx, ny = grid.shape
     if nx == 0 or ny == 0:
         return None
-    two = F32(2.0)
-    xcent = F32(nx - 1) / two
-    ycent = F32(ny - 1) / two
+    two = REAL(2.0)
+    xcent = REAL(nx - 1) / two
+    ycent = REAL(ny - 1) / two
     if rotgrid is None or rotgrid.size == 0:
         nxr, nyr = rot_grid_limits(nx, ny, sinang, cosang)
-        rotgrid = np.zeros((nxr, nyr), F32)
+        rotgrid = np.zeros((nxr, nyr), REAL)
     nxr, nyr = rotgrid.shape
-    xrcent = F32(nxr - 1) / two
-    yrcent = F32(nyr - 1) / two
+    xrcent = REAL(nxr - 1) / two
+    yrcent = REAL(nyr - 1) / two
     for iyr in range(nyr):
         for ixr in range(nxr):
-            x, y = rotate_xy(F32(ixr), F32(iyr), xrcent, yrcent, -sinang,
+            x, y = rotate_xy(REAL(ixr), REAL(iyr), xrcent, yrcent, -sinang,
                              cosang, xcent, ycent)
             rotgrid[ixr, iyr] = interpolate_grid(grid, x, y)
     return rotgrid
 
 
 def _unrotate_positions(nx, ny, nxr, nyr, sinang, cosang):
-    two = F32(2.0)
-    xcent = F32(nx - 1) / two
-    ycent = F32(ny - 1) / two
-    xrcent = F32(nxr - 1) / two
-    yrcent = F32(nyr - 1) / two
+    two = REAL(2.0)
+    xcent = REAL(nx - 1) / two
+    ycent = REAL(ny - 1) / two
+    xrcent = REAL(nxr - 1) / two
+    yrcent = REAL(nyr - 1) / two
     for iy in range(ny):
         for ix in range(nx):
-            x, y = rotate_xy(F32(ix), F32(iy), xcent, ycent, sinang, cosang,
+            x, y = rotate_xy(REAL(ix), REAL(iy), xcent, ycent, sinang, cosang,
                              xrcent, yrcent)
             yield ix, iy, x, y
 
@@ -375,7 +372,7 @@ def unrotate_angle_grid(grid, angdeg, rotgrid) -> bool:
     if nx == 0 or ny == 0 or rotgrid.size == 0:
         return False
     nxr, nyr = rotgrid.shape
-    angdeg = F32(angdeg)
+    angdeg = REAL(angdeg)
     for ix, iy, x, y in _unrotate_positions(nx, ny, nxr, nyr, sinang,
                                             cosang):
         grid[ix, iy] = interpolate_grid(rotgrid, x, y, 0.0, True) + angdeg

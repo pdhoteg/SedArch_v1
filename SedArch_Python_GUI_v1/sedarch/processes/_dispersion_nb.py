@@ -2,10 +2,10 @@
 
 The same operations as dispersion_increment() and the SedColumn methods it
 calls (erode with the extra top layer, remove, deposit_all, merge of the top
-layer), in the same float32 order, on the columns packed into one array:
-sed[c, layer, is] with c = iy * nx + ix. Every value stays float32 (no
-float64 literal or integer enters a float expression), so the results are
-the same bit for bit.
+layer), in the same order, on the columns packed into one array:
+sed[c, layer, is] with c = iy * nx + ix. Every value stays in the engine's
+float type (numerics.REAL; no other literal or integer enters a float
+expression), so the results are the same bit for bit.
 
 Used by dispersion.py when numba is available; otherwise the plain Python
 code runs.
@@ -14,14 +14,15 @@ code runs.
 from __future__ import annotations
 
 import numpy as np
+
+from ..numerics import REAL
 from numba import njit
 
-F32 = np.float32
 
 
 @njit(cache=True)
 def _sum(sed, nsed):
-    total = np.float32(0.0)
+    total = REAL(0.0)
     for i in range(nsed):
         total = total + sed[i]
     return total
@@ -29,7 +30,7 @@ def _sum(sed, nsed):
 
 @njit(cache=True)
 def _equiv_of(sed, trans, nsed):
-    equiv = np.float32(0.0)
+    equiv = REAL(0.0)
     for i in range(nsed):
         equiv = equiv + sed[i] / trans[i]
     return equiv
@@ -41,7 +42,7 @@ def _normalize(sed, nsed):
     total = _sum(sed, nsed)
     if total <= 0:
         return norm
-    f = np.float32(1.0) / total
+    f = REAL(1.0) / total
     for i in range(nsed):
         norm[i] = norm[i] * f
     return norm
@@ -50,8 +51,8 @@ def _normalize(sed, nsed):
 @njit(cache=True)
 def _trans_mean(sed, trans, nsed):
     normfrac = _normalize(sed, nsed)
-    fnum = np.float32(1.0)
-    fdenom = np.float32(0.0)
+    fnum = REAL(1.0)
+    fdenom = REAL(0.0)
     for i in range(nsed):
         fnum = fnum * trans[i]
         term = normfrac[i]
@@ -60,15 +61,15 @@ def _trans_mean(sed, trans, nsed):
                 term = term * trans[j]
         fdenom = fdenom + term
     if fnum == 0:
-        return np.float32(0.0)
+        return REAL(0.0)
     if fdenom <= 0:
-        return np.float32(0.0)
+        return REAL(0.0)
     return fnum / fdenom
 
 
 @njit(cache=True)
 def _remove(top, load, equiv, trans, iord, nsed):
-    transferred = np.float32(0.0)
+    transferred = REAL(0.0)
     ind = nsed
     while ind != 0 and equiv > 0:
         ind -= 1
@@ -80,12 +81,12 @@ def _remove(top, load, equiv, trans, iord, nsed):
             top[k] = s - take
             load[k] = load[k] + take
             transferred = transferred - take
-            equiv = np.float32(0.0)
+            equiv = REAL(0.0)
             break
         equiv = equiv - s / tr
         load[k] = load[k] + s
         transferred = transferred - s
-        top[k] = np.float32(0.0)
+        top[k] = REAL(0.0)
     return transferred, equiv
 
 
@@ -101,7 +102,7 @@ def _is_empty(sed, nsed):
 def _erode(col, nlay, load, equiv, trans, iord, nsed, erodmax):
     """SedColumn.erode(load, equiv, True, erodmax); returns
     (transferred, lowest layer changed)"""
-    one = np.float32(1.0)
+    one = REAL(1.0)
     layer = nlay - 1
     lowest = layer
     transferred, equiv = _remove(col[layer], load, equiv, trans, iord, nsed)
@@ -150,7 +151,7 @@ def _erode(col, nlay, load, equiv, trans, iord, nsed, erodmax):
 
 @njit(cache=True)
 def _delt4(top, ix, iy, nx, ny, out):
-    zero = np.float32(0.0)
+    zero = REAL(0.0)
     c = top[ix, iy]
     out[0] = zero if ix == 0 else top[ix - 1, iy] - c
     out[1] = zero if iy == 0 else top[ix, iy - 1] - c
@@ -165,14 +166,14 @@ def increment(topused, sed, nlay, lowest, coeffs, hascoeffs, coeff, trans,
     to the lowest layer changed in column c."""
     nx, ny = topused.shape
     nsed = sed.shape[2]
-    zero = np.float32(0.0)
-    one = np.float32(1.0)
+    zero = REAL(0.0)
+    one = REAL(1.0)
     topnew = topused.copy()
     ixdif = (-1, 0, 1, 0)
     iydif = (0, -1, 0, 1)
-    diff4 = np.zeros(4, np.float32)
-    equiv4 = np.zeros(4, np.float32)
-    load = np.zeros(nsed, np.float32)
+    diff4 = np.zeros(4, REAL)
+    equiv4 = np.zeros(4, REAL)
+    load = np.zeros(nsed, REAL)
 
     # Inflow and outflow counts; nodes with outflows and no inflows
     numunin = np.zeros((nx, ny), np.int32)

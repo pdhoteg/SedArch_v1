@@ -8,12 +8,11 @@ The `sedarch` package is the SedArch simulation engine. File formats are in
 ```bash
 python -m sedarch examples/08_ooid_ramp/run.toml             # one run
 python -m sedarch stage_1.toml stage_2.toml                  # runs in turn
-python -m sedarch --keyword examples/08_ooid_ramp/run.toml   # print the keyword text, no run
 ```
 
 Relative paths in a run file (maps, curves, `output`) are taken from the
 current folder, so the examples are run from the project folder
-(`examples/<name>/...`). With the environment variable `WSC_RP` set, they
+(`examples/<name>/...`). With the environment variable `SEDARCH_RUN_RELATIVE` set, they
 are taken from the run file's folder instead. The log goes to stderr.
 
 From Python:
@@ -26,8 +25,10 @@ def on_step(step, total, time, top, sealevel):
     return False            # True stops the run after this step
 
 sim = Simulation("examples/08_ooid_ramp/run.toml", step_callback=on_step)
-sim.run()                   # False when the input could not be read
-sim.ok, sim.cancelled, sim.v.outfile
+sim.run()                   # False when the run file or initial state is wrong
+sim.ok, sim.cancelled, sim.output
+sim.cfg                     # the run settings (sedarch.config.RunConfig)
+sim.state                   # the model state (sedarch.model.state.ModelState)
 ```
 
 `step_callback` is called after each step is written; `top` is a copy of the
@@ -38,20 +39,24 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | Module | Contents |
 |---|---|
 | `cli.py`, `__main__.py` | command line |
+| `config.py` | run file (TOML) read into typed settings: `RunConfig`, one settings class per process group |
+| `numerics.py` | number types (`REAL`, `COMPLEX`, `FILE_FLOAT`), precision switch, elementary functions, rounding |
+| `errors.py` | `InputError` |
 | **model/** | |
-| `model/simulation.py` | `Simulation`: read input, select processes, step loop, write steps, postprocess |
-| `model/model_input.py` | `ModelInput` (all parameters), initial state, output header |
+| `model/simulation.py` | `Simulation`: settings, initial state, step loop, output of the steps, postprocess |
+| `model/state.py` | `ModelState` (surface, columns, tectonics, wave maps); initial state of a new or continued run; output header |
+| `model/processes.py` | the processes (`Waves`, `Dispersion`, `Channels`, `Growth`, `Tectonics`) |
 | **io/** | |
 | `io/toml.py` | small TOML reader |
-| `io/toml_input.py` | run and curve files: checks, keyword text |
-| `io/grid_reader.py` | keyword (`KEY = value`) reader |
-| `io/grid_input.py` | keyword registry, `INCLUDE`, repeated keywords |
+| `io/grid_file.py` | `.grid` / `.gridb` map files |
+| `io/result_file.py` | the layers of a result (for `continue_from`) |
+| `io/grid_reader.py` | reader of result text (`KEY = value`) |
 | `io/grid_data.py` | rank and conversion of read values |
 | `io/grid_writer.py` | `.grid` text output (`.gridb` through `gridb.py`) |
 | `io/gridb.py` | binary results; `gridb_to_text` |
 | `io/surface_names.py` | `BATHYMETRY`, `SURFACE_<time>` |
 | `io/surface_import.py` | bathymetry from scattered points or an IRAP grid |
-| `io/cnum.py` | number reading (`strtod`/`strtof` rules) and `%g` output |
+| `io/numbers.py` | reading numbers, `%g` output |
 | **core/** | |
 | `core/sediment_column.py` | `SedColumn`: layers of sediment thicknesses, erosion, deposition |
 | `core/column_grid.py` | `ColumnGrid`: one column per node |
@@ -59,6 +64,7 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `core/geometry.py` | points (complex numbers) in grid units |
 | `core/triangulation.py` | Delaunay triangulation (exact integer geometry) |
 | **processes/** | |
+| `processes/base.py` | `Process` interface, `Step` (times and sea levels of a step) |
 | `processes/waves.py` | wave energy: refraction, dissipation, vectors |
 | `processes/dispersion.py` | slope and wave dispersion (diffusion) |
 | `processes/channels.py` | channel erosion, deposition, rework, refill |
@@ -71,41 +77,69 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 
 ## The step loop
 
-`Simulation.run()` reads the input (TOML → keyword text → `ModelInput` and
-the sediment columns, writing the output header and the initial state
-`BATHYMETRY`, `SED1..n`), reports the input, selects the processes (a group
-runs when its factor is not zero) and runs `step_count` steps. Each step:
+`Simulation.run()` reads the run file into a `RunConfig`, builds the
+initial state (writing the output header and the initial layers:
+`BATHYMETRY` and the basement `SED1..n`, or the layers of the
+`continue_from` result), builds the processes, lets each check its groups
+against the state (`prepare`) and report them, and runs `step_count`
+steps. A process runs when one of its groups has a factor that is not zero
+(waves: when it has groups). Each step:
 
 1. adds an empty layer to every column;
-2. refills the channels reworked in the previous step (channels with rework);
-3. waves: energy map and vectors (`WAVE_ERG_MAP`, `WAVE_ERGVX_MAP`, `WAVE_ERGVY_MAP`);
+2. `begin_step` of every process (channels: refill the channels reworked in
+   the previous step);
+3. waves: energy map and vectors (`WAVE_ERG_MAP`, `WAVE_ERGVX_MAP`,
+   `WAVE_ERGVY_MAP`), then dispersion by waves;
 4. dispersion;
-5. channels (and sub-basin filling where a path ends in a basin);
+5. channels (and sub-basin filling where a path ends in a basin), rework;
 6. growth;
 7. tectonics and faults;
-8. writes `TIME`, `SEALEVEL`, `SURFACE_<time>`, `SED1..n` and the maps of the step.
+8. writes `TIME`, `SEALEVEL`, `SURFACE_<time>`, then `end_step` of every
+   process (tectonics: raise the surface by the uplift), then `SED1..n` and
+   the maps of the step.
+
+A new process is a `Process` subclass in `model/processes.py` (groups,
+`report`, `prepare`, `run`) with its numerical work in `processes/`, a
+settings class and table in `config.py`, and an entry in
+`build_processes`.
 
 Then the `postprocess` command, if any, is run.
 
 ## Data
 
-- Grids are `numpy` float32 arrays of shape `(nx, ny)`, indexed `[ix, iy]`
+- Grids are `numpy` arrays of `numerics.REAL` of shape `(nx, ny)`, indexed `[ix, iy]`
   (files hold `ny` rows, south first, of `nx` values).
-- Curves are complex arrays (`x + 1j*y`).
+- Curves are `numerics.COMPLEX` arrays (`x + 1j*y`).
 - Tables (sources, …) are `(nparams, nsrc)` arrays.
 - Nodes are `(ix, iy)` tuples; node sets are visited in `(iy, ix)` order and
   distance lists are sorted by `(d², iy, ix)`.
 
+## Precision
+
+- The engine computes in double precision (`numerics.REAL` = float64,
+  `COMPLEX` = complex128) with numpy's vectorised functions. Result and map
+  files store 32-bit floats (`numerics.FILE_FLOAT`): values are rounded when
+  written, and a `continue_from` run starts from the rounded values.
+- With `SEDARCH_PRECISION=32` in the environment (read when `sedarch` is
+  imported) the engine computes in single precision: every value is
+  float32, mixed expressions are computed in double and rounded to float32,
+  and sin, cos, exp, tanh and atan2 are computed by the `math` module
+  element by element. Single precision gives the same file bit for bit on
+  every machine and reproduces the samples in `output/`;
+  `validation/compare.py` uses it. `validation/compare.py --double` runs the
+  samples in double precision and measures the differences.
+- Channels, basins and faults choose paths and cells by comparing levels,
+  so the two precisions can route a channel or place a lobe differently:
+  local thicknesses differ, the deposited volume does not.
+
 ## Reproducible results
 
-- Arithmetic is float32 in a fixed order of operations; where float and double
-  are mixed, the double expression is computed and then rounded to float32.
-- Transcendental functions (sin, cos, pow, exp, tanh, atan2, log10) are
-  computed in double with the C library (`math.*`) and rounded to float32.
+- Operations run in a fixed order, in both precisions.
 - Division by zero gives IEEE inf/nan (`np.divide` under `np.errstate`).
 - Node sets are visited in `(iy, ix)` order and distance lists are sorted by
   `(d², iy, ix)`.
 - The channel path shift counter (`channel_paths._shift_icall`) runs on
   across the runs of one command; the GUI resets it before each run.
 - The numba code keeps the order of operations of the Python code (every
-  operand float32), so results are the same with and without numba.
+  operand of the engine's float type), so results are the same with and
+  without numba.

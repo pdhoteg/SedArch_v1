@@ -1,0 +1,685 @@
+"""Run settings: a TOML run file read into typed settings.
+
+`read_run(path, folder)` checks the run file (unknown keys, wrong types,
+grid sizes, `include` files) and returns a `RunConfig`. Numbers are kept as
+engine floats (numerics.REAL), curves as complex arrays of (x + iy) points,
+maps as (nx, ny) grids indexed (ix, iy) with iy = 0 the south row.
+
+Relative paths in a run file start from `folder` ("" = the current folder).
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .errors import InputError
+from .io import toml
+from .io.grid_file import GridFile, is_grid_path, read_grid_file
+from .io.numbers import parse_int, parse_prefix, same_real
+from .io.toml import TABLE, TomlError, Value
+from .numerics import COMPLEX, REAL
+
+
+def _empty_curve():
+    return np.zeros(0, COMPLEX)
+
+
+# ---------------------------------------------------------------- settings
+
+@dataclass
+class GridSettings:
+    cellside: REAL = REAL(100.0)
+    xorigin: REAL = REAL(0.0)
+    yorigin: REAL = REAL(0.0)
+    rotation: REAL = REAL(0.0)
+    nx: int = 0
+    ny: int = 0
+    origin_given: bool = False  # xorigin or yorigin given
+
+
+@dataclass
+class TimeSettings:
+    start: REAL | None = None
+    sealevel: REAL | None = None
+    step_duration: REAL = REAL(1.0)
+    step_count: REAL = REAL(1.0)
+    sealevel_curve: np.ndarray = field(default_factory=_empty_curve)
+
+
+@dataclass
+class DispersionGroup:
+    factor: REAL = REAL(0)
+    level_curve: np.ndarray = field(default_factory=_empty_curve)
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+    map: np.ndarray | None = None
+
+
+@dataclass
+class GrowthGroup:
+    factor: REAL = REAL(0)
+    sed_id: REAL = REAL(0)
+    level_curve: np.ndarray = field(default_factory=_empty_curve)
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+    energy_curve: np.ndarray = field(default_factory=_empty_curve)
+    clarity_curve: np.ndarray = field(default_factory=_empty_curve)
+    map: np.ndarray | None = None
+
+
+@dataclass
+class ChannelGroup:
+    factor: REAL = REAL(0)
+    rework_factor: REAL = REAL(0)
+    event_period: REAL = REAL(0)
+    event_duration: REAL = REAL(0)
+    # (values per source, sources): X, Y, flow, then one rate per sediment
+    sources: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), REAL))
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+
+
+@dataclass
+class WaveGroup:
+    factor: REAL = REAL(0)
+    sources: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), REAL))
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+
+
+@dataclass
+class TectonicsGroup:
+    factor: REAL = REAL(0)
+    map: np.ndarray | None = None
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+
+
+@dataclass
+class FaultGroup:
+    factor: REAL = REAL(0)
+    type: int = 0
+    rake: REAL = REAL(0)
+    dip: REAL = REAL(0)
+    hw_side: REAL = REAL(0)
+    strike: REAL = REAL(0)
+    hw_decay: REAL = REAL(0)
+    fw_decay: REAL = REAL(0)
+    fw_ratio: REAL = REAL(0)
+    taper: int = 0
+    trace: np.ndarray = field(default_factory=_empty_curve)
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+
+
+@dataclass
+class FactorGroup:
+    """A group of a process that is read but not run yet"""
+    factor: REAL = REAL(0)
+
+
+@dataclass
+class RunConfig:
+    path: str = ''
+    folder: str = ''  # relative paths start here ("" = current folder)
+    title: str | None = None
+    output: str = ''
+    postprocess: str = ''
+    continue_from: str = ''
+    grid: GridSettings = field(default_factory=GridSettings)
+    bathymetry: np.ndarray | None = None
+    bathymetry_file: str = ''
+    bathymetry_z_factor: REAL = REAL(1.0)
+    diameters: np.ndarray | None = None
+    # one number for each sediment, or one (nx, ny) map for each
+    base_fractions: np.ndarray | None = None
+    initial_tectonics: np.ndarray | None = None
+    time: TimeSettings = field(default_factory=TimeSettings)
+    dispersion: list[DispersionGroup] = field(default_factory=list)
+    growth: list[GrowthGroup] = field(default_factory=list)
+    channels: list[ChannelGroup] = field(default_factory=list)
+    waves: list[WaveGroup] = field(default_factory=list)
+    wave_sed_factor: REAL = REAL(0)
+    tectonics: list[TectonicsGroup] = field(default_factory=list)
+    faults: list[FaultGroup] = field(default_factory=list)
+    sheet_flow: list[FactorGroup] = field(default_factory=list)
+    tides: list[FactorGroup] = field(default_factory=list)
+    wave_current_factor: np.ndarray = field(
+        default_factory=lambda: np.zeros(0, REAL))
+
+    def resolve(self, p: str) -> str:
+        """A path of the run file, from the folder relative paths start at"""
+        return resolve_path(p, self.folder)
+
+
+def resolve_path(p: str, folder: str) -> str:
+    """Path p relative to folder ("" = current folder), made absolute"""
+    if not p or os.path.isabs(p):
+        return p
+    if not folder:
+        return os.path.normpath(os.path.abspath(p))
+    return os.path.join(folder, p)
+
+
+# ------------------------------------------------------------------ reading
+
+FAULT_TYPES = {'normal': 1, 'reverse': 2, 'dextral': 3, 'sinistral': 4,
+               'rake': 5}
+FAULT_TAPERS = {'elliptical': 1, 'bell': 2, 'none': 3}
+
+# Grid geometry keys and their defaults
+_GEOM_DEFAULTS = {'cellside': '100', 'xorigin': '0', 'yorigin': '0',
+                  'rotation': '0', 'nx': '', 'ny': ''}
+
+
+def _copy(v: Value) -> Value:
+    c = Value(v.kind, v.file, v.line)
+    c.text = v.text
+    c.items = list(v.items)
+    c.fields = list(v.fields)
+    c.table_array = v.table_array
+    return c
+
+
+def _float(text: str) -> REAL:
+    return REAL(parse_prefix(text)[0])
+
+
+def _whole_number(text: str) -> bool:
+    n = parse_prefix(text)[1]
+    return 0 < n == len(text)
+
+
+class _Reader:
+    def __init__(self, folder):
+        self.folder = folder
+        self.geom: dict[str, str] = {}  # geometry key -> number text
+        self.geom_from: dict[str, str] = {}
+
+    @staticmethod
+    def fail(v, msg=None):
+        if msg is None:
+            raise InputError(v)
+        raise InputError(v.where() + ': ' + msg)
+
+    def path(self, p):
+        if os.path.isabs(p) or not self.folder:
+            return p
+        return os.path.join(self.folder, p)
+
+    def check_keys(self, tab, tname, known):
+        for k, v in tab.fields:
+            if k not in known:
+                self.fail(v, f"unknown key '{k}'" +
+                          ('' if not tname else f' in [{tname}]'))
+
+    def merge_includes(self, tab):
+        """Add the keys of the tables named by include (keys given in tab
+        itself win)"""
+        inc = tab.find('include')
+        if inc is None:
+            return
+        if inc.is_string():
+            files = [inc]
+        elif inc.is_array():
+            files = list(inc.items)
+        else:
+            self.fail(inc, 'include must be a file name or a list of names')
+        tab.fields = [(k, v) for k, v in tab.fields if k != 'include']
+        for f in files:
+            if not f.is_string():
+                self.fail(f, 'include must list file names')
+            try:
+                sub = toml.parse_file(self.path(f.text))
+            except TomlError as e:
+                self.fail(f, str(e))
+            self.merge_includes(sub)
+            for sk, sv in sub.fields:
+                if tab.find(sk) is None:
+                    tab.fields.append((sk, sv))
+
+    def table(self, v, name, known):
+        """A copy of table v with its includes merged and its keys checked"""
+        if not v.is_table():
+            self.fail(v, f'{name} must be a table [{name}]')
+        t = _copy(v)
+        self.merge_includes(t)
+        self.check_keys(t, name, known)
+        return t
+
+    # Values
+
+    def number_text(self, v, what) -> str:
+        if not v.is_number():
+            self.fail(v, f'{what} must be a number, not {v.kind_name()}')
+        if not _whole_number(v.text):
+            self.fail(v, f'{what}: {v.text} is not a number')
+        return v.text
+
+    def number(self, v, what) -> REAL:
+        return _float(self.number_text(v, what))
+
+    def string(self, v, what) -> str:
+        if not v.is_string():
+            self.fail(v, f'{what} must be a string')
+        if '"' in v.text:
+            self.fail(v, f"{what} must not contain '\"'")
+        return v.text
+
+    def vector(self, v, what) -> np.ndarray:
+        if not v.is_array() or not v.items:
+            self.fail(v, f'{what} must be an array of numbers')
+        for x in v.items:
+            if not x.is_number():
+                self.fail(x, f'{what} must hold numbers only')
+        return np.array([self.number(x, what) for x in v.items], REAL)
+
+    def choice(self, v, what, names) -> int:
+        if v.is_number():
+            return int(self.number(v, what))
+        if v.is_string() and v.text.lower() in names:
+            return names[v.text.lower()]
+        if v.is_string():
+            self.fail(v, f'{what} must be one of: ' + ', '.join(names))
+        self.fail(v, f'{what} must be a name or a number')
+
+    def rows(self, v, what) -> list[list[str]]:
+        """Rows of number texts of [[...], ...] (or a single row [...])"""
+        if not v.is_array() or not v.items:
+            self.fail(v, what + ' must be an array of rows, e.g. '
+                      '[[0, 1], [10, 2]]')
+        rs = list(v.items) if v.items[0].is_array() else [v]
+        out = []
+        for r in rs:
+            if not r.is_array() or not r.items:
+                self.fail(r, what + ': every row must be an array of numbers')
+            row = []
+            for x in r.items:
+                if not x.is_number():
+                    self.fail(x, what + ': rows must hold numbers only')
+                row.append(self.number_text(x, what))
+            out.append(row)
+        return out
+
+    def rows_or_include(self, v, what):
+        if v.is_table():
+            inc = v.find('include')
+            if inc is None or len(v.fields) != 1 or not inc.is_string():
+                self.fail(v, what + ': use rows [[...], ...] or '
+                          '{ include = "file.toml" }')
+            try:
+                sub = toml.parse_file(self.path(inc.text))
+            except TomlError as e:
+                self.fail(inc, str(e))
+            if len(sub.fields) != 1 or not sub.fields[0][1].is_array():
+                self.fail(inc, f"'{inc.text}' must hold exactly one key with "
+                          'an array, e.g. curve = [[0, 1]]')
+            return self.rows(sub.fields[0][1], f'{what} (from {inc.text})'), \
+                inc
+        return self.rows(v, what), v
+
+    def matrix(self, v, what, min_cols):
+        """(values per row, rows) array of a table of rows"""
+        rows, at = self.rows_or_include(v, what)
+        n = len(rows[0])
+        if any(len(r) != n for r in rows):
+            self.fail(at, what + ': all rows must have the same length')
+        if n < min_cols:
+            self.fail(at, f'{what}: rows must have {min_cols} or more '
+                      'numbers')
+        return np.array([[_float(t) for t in r] for r in rows], REAL).T.copy()
+
+    def curve(self, v, what) -> np.ndarray:
+        """Curve of [x, y] rows as complex x + iy"""
+        rows, at = self.rows_or_include(v, what)
+        if any(len(r) != 2 for r in rows):
+            self.fail(at, what + ': every row must hold 2 numbers [x, y]')
+        cur = np.zeros(len(rows), COMPLEX)
+        cur.real = [_float(r[0]) for r in rows]
+        cur.imag = [_float(r[1]) for r in rows]
+        return cur
+
+    # Maps
+
+    def check_grid_header(self, g: GridFile, adopt: bool):
+        """Header values of a grid file must agree with the grid geometry;
+        with adopt, values the run does not give are taken from it"""
+        for hk in sorted(g.header):
+            hv = g.header[hk]
+            k = hk.lower()
+            if k in ('nx', 'ny'):
+                continue
+            if k in self.geom:
+                have = self.geom[k]
+                frm = self.geom_from.get(k, '')
+            elif adopt:
+                self.geom[k] = hv
+                self.geom_from[k] = g.path
+                continue
+            else:
+                have = _GEOM_DEFAULTS[k]
+                frm = 'the default'
+            if not same_real(have, hv):
+                self.fail(f'{g.path}: {hk} = {hv} differs from {hk} = {have}'
+                          f' ({frm})')
+        for k in ('nx', 'ny'):
+            n = g.nx if k == 'nx' else g.ny
+            if k in self.geom:
+                if parse_int(self.geom[k]) != n:
+                    self.fail(f'{g.path}: the grid has {k.upper()} = {n}, the '
+                              f'model has {k.upper()} = {self.geom[k]} '
+                              f'({self.geom_from.get(k, "")})')
+            elif adopt:
+                self.geom[k] = str(n)
+                self.geom_from[k] = g.path
+
+    def grid_rows(self, v, what, adopt) -> list[str]:
+        """Value rows of a map (a .grid file or { values = [[...]] })"""
+        if v.is_string():
+            if not is_grid_path(v.text):
+                self.fail(v, what + ': grid files have the extension .grid '
+                          '(or .gridb, binary)')
+            try:
+                g = read_grid_file(self.path(v.text))
+            except InputError as e:
+                self.fail(v, str(e))
+            g.path = v.text
+        elif v.is_table() and v.find('values') is not None and \
+                len(v.fields) == 1:
+            g = GridFile()
+            vals = v.find('values')
+            g.rows = [' '.join(r) for r in self.rows(vals, what)]
+            g.ny = len(g.rows)
+            g.nx = len(vals.items[0].items)
+            for r in vals.items:
+                if len(r.items) != g.nx:
+                    self.fail(r, what + ': all rows must have the same length')
+            g.path = v.where()
+        else:
+            self.fail(v, what + ' must be a .grid file name or '
+                      '{ values = [[...], ...] } (rows south to north)')
+        self.check_grid_header(g, adopt)
+        return g.rows
+
+    def map(self, v, what, adopt=False) -> np.ndarray:
+        return grid_from_rows(self.grid_rows(v, what, adopt))
+
+
+def grid_from_rows(rows: list[str]) -> np.ndarray:
+    """(nx, ny) float32 grid of value rows, south row first"""
+    return np.array([[_float(t) for t in r.split()] for r in rows],
+                    REAL).T.copy()
+
+
+# Process groups: TOML table name, settings class, keys (the first one is
+# required)
+def _group_keys(r: _Reader, gname, t, g):
+    """Read the keys of process group table t into the group settings g"""
+    num = r.number
+    for k, v in t.fields:
+        if k in ('factor', 'sed_id', 'rework_factor', 'event_period',
+                 'event_duration', 'rake', 'dip', 'hw_side', 'strike',
+                 'hw_decay', 'fw_decay', 'fw_ratio'):
+            setattr(g, k, num(v, k))
+        elif k.endswith('_curve'):
+            setattr(g, k, r.curve(v, k))
+        elif k == 'map':
+            g.map = r.map(v, k)
+        elif k == 'sources':
+            g.sources = r.matrix(v, k, 3)
+        elif k == 'trace':
+            g.trace = r.curve(v, k)
+        elif k == 'type':
+            g.type = r.choice(v, k, FAULT_TYPES)
+        elif k == 'taper':
+            g.taper = r.choice(v, k, FAULT_TAPERS)
+
+
+_GROUPS = [
+    # TOML name, RunConfig attribute, class, known keys
+    ('dispersion', 'dispersion', DispersionGroup,
+     ['factor', 'level_curve', 'time_curve', 'map']),
+    ('growth', 'growth', GrowthGroup,
+     ['factor', 'sed_id', 'level_curve', 'time_curve', 'energy_curve',
+      'clarity_curve', 'map']),
+    ('channel', 'channels', ChannelGroup,
+     ['factor', 'rework_factor', 'event_period', 'event_duration', 'sources',
+      'time_curve']),
+    ('wave', 'waves', WaveGroup,
+     ['factor', 'sed_factor', 'sources', 'time_curve']),
+    ('tectonics', 'tectonics', TectonicsGroup,
+     ['factor', 'map', 'time_curve']),
+    ('fault', 'faults', FaultGroup,
+     ['factor', 'type', 'rake', 'dip', 'hw_side', 'strike', 'hw_decay',
+      'fw_decay', 'fw_ratio', 'taper', 'trace', 'time_curve']),
+    # Read, but the processes are not implemented yet
+    ('sheet_flow', 'sheet_flow', FactorGroup,
+     ['factor', 'sed_factor', 'time_curve', 'map']),
+    ('tide', 'tides', FactorGroup, ['factor', 'time_curve']),
+]
+
+
+def _read_groups(r: _Reader, root: Value, cfg: RunConfig):
+    for gname, attr, cls, keys in _GROUPS:
+        v = root.find(gname)
+        if v is None:
+            continue
+        if v.is_table():
+            tabs = [v]
+        elif v.is_array() and v.table_array:
+            tabs = list(v.items)
+        else:
+            r.fail(v, f'{gname} must be a table [{gname}] or tables '
+                   f'[[{gname}]]')
+        once = None
+        groups = getattr(cfg, attr)
+        for t in tabs:
+            if gname == 'sheet_flow' and t.find('sed_factor') is not None:
+                if once is not None:
+                    r.fail(t.find('sed_factor'), 'sed_factor of '
+                           '[[sheet_flow]] is one value for all groups; it '
+                           f'is already given at {once.where()}')
+                once = t.find('sed_factor')
+            t = r.table(t, gname, set(keys))
+            if t.find(keys[0]) is None:
+                r.fail(t, f'[{gname}] needs {keys[0]}')
+            g = cls()
+            if cls is FactorGroup:
+                g.factor = r.number(t.find('factor'), 'factor')
+                for k in keys[1:]:  # checked, not used
+                    v = t.find(k)
+                    if v is None:
+                        continue
+                    if k == 'sed_factor':
+                        r.number(v, k)
+                    elif k == 'map':
+                        r.map(v, k)
+                    else:
+                        r.curve(v, k)
+            else:
+                ordered = Value(TABLE)
+                ordered.fields = [(k, t.find(k)) for k in keys
+                                  if t.find(k) is not None]
+                _group_keys(r, gname, ordered, g)
+                if gname == 'wave' and t.find('sed_factor') is not None:
+                    cfg.wave_sed_factor = r.number(t.find('sed_factor'),
+                                                   'sed_factor')
+            groups.append(g)
+
+
+def _read_bathymetry(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('bathymetry')
+    if v is None:
+        return
+    b = r.table(v, 'bathymetry', {'file', 'values', 'plane', 'z_factor'})
+    if sum(b.find(k) is not None for k in ('file', 'values', 'plane')) != 1:
+        r.fail(b, '[bathymetry] needs exactly one of file, values, plane')
+    v = b.find('z_factor')
+    if v is not None:
+        cfg.bathymetry_z_factor = r.number(v, 'z_factor')
+        if b.find('file') is None or is_grid_path(b.find('file').text):
+            r.fail(v, 'z_factor applies to imported X Y Z, .evg or IRAP '
+                   'files only')
+    if b.find('file') is not None:
+        v = b.find('file')
+        if not v.is_string():
+            r.fail(v, 'file must be a file name')
+        if is_grid_path(v.text):
+            cfg.bathymetry = r.map(v, 'bathymetry', adopt=True)
+        else:
+            cfg.bathymetry_file = r.string(v, 'file')
+    elif b.find('values') is not None:
+        v = b.find('values')
+        t = Value(TABLE, v.file, v.line)
+        t.fields.append(('values', v))
+        cfg.bathymetry = r.map(t, 'bathymetry values', adopt=True)
+    else:
+        p = b.find('plane')
+        usage = ('plane must be { z0 = ..., slope_x = ..., slope_y = ... } '
+                 '(m, m/m along the grid axes)')
+        if not p.is_table():
+            r.fail(p, usage)
+        r.check_keys(p, 'bathymetry plane', {'z0', 'slope_x', 'slope_y'})
+        if p.find('z0') is None:
+            r.fail(p, usage)
+        for k in ('nx', 'ny', 'cellside'):
+            if k not in r.geom:
+                r.fail(p, f'plane needs {k} in [grid]')
+        z0 = parse_prefix(r.number_text(p.find('z0'), 'z0'))[0]
+        sx = sy = 0.0
+        if p.find('slope_x') is not None:
+            sx = parse_prefix(r.number_text(p.find('slope_x'), 'slope_x'))[0]
+        if p.find('slope_y') is not None:
+            sy = parse_prefix(r.number_text(p.find('slope_y'), 'slope_y'))[0]
+        cs = parse_prefix(r.geom['cellside'])[0]
+        nx = parse_int(r.geom['nx'])
+        ny = parse_int(r.geom['ny'])
+        if nx < 1 or ny < 1:
+            r.fail(p, 'plane needs nx and ny of 1 or more')
+        # Values rounded to 9 significant digits, as a map file holds them
+        cfg.bathymetry = grid_from_rows([
+            ' '.join('%.9g' % (z0 + sx * ix * cs + sy * iy * cs)
+                     for ix in range(nx)) for iy in range(ny)])
+
+
+def read_run(path: str, folder: str = '') -> RunConfig:
+    """Read and check a run file. Raises InputError."""
+    try:
+        root = toml.parse_file(path)
+    except TomlError as e:
+        raise InputError(str(e))
+    try:
+        return _read_run(root, path, folder)
+    except TomlError as e:
+        raise InputError(str(e))
+
+
+def _read_run(root: Value, path: str, folder: str) -> RunConfig:
+    r = _Reader(folder)
+    cfg = RunConfig(path=path, folder=folder)
+    r.merge_includes(root)
+    known = {'title', 'output', 'postprocess', 'continue_from', 'grid',
+             'bathymetry', 'sediments', 'time', 'initial_tectonics',
+             'wave_currents'}
+    known.update(g[0] for g in _GROUPS)
+    r.check_keys(root, '', known)
+
+    for key in ('title', 'output', 'postprocess'):
+        v = root.find(key)
+        if v is not None:
+            setattr(cfg, key, r.string(v, key))
+
+    cont = root.find('continue_from')
+    if cont is not None:
+        if not cont.is_string():
+            r.fail(cont, 'continue_from must be the name of a SedArch '
+                   'result file (.grid or .gridb)')
+        for t in ('grid', 'bathymetry', 'sediments'):
+            if root.find(t) is not None:
+                r.fail(root.find(t), f'[{t}] is taken from the continue_from '
+                       'file; remove it')
+        if root.find('initial_tectonics') is not None:
+            r.fail(root.find('initial_tectonics'), 'initial_tectonics is '
+                   'taken from the continue_from file; remove it')
+        cfg.continue_from = cont.text
+
+    # Sediments
+    sed = Value(TABLE)
+    v = root.find('sediments')
+    if v is not None:
+        sed = r.table(v, 'sediments', {'diameters', 'base_fractions'})
+        v = sed.find('diameters')
+        if v is not None:
+            cfg.diameters = r.vector(v, 'diameters')
+
+    # Grid geometry
+    v = root.find('grid')
+    if v is not None:
+        grid = r.table(v, 'grid', set(_GEOM_DEFAULTS))
+        for k in _GEOM_DEFAULTS:
+            gv = grid.find(k)
+            if gv is not None:
+                r.geom[k] = r.number_text(gv, k)
+                r.geom_from[k] = f'[grid] in {gv.file}'
+
+    _read_bathymetry(r, root, cfg)
+
+    g = cfg.grid
+    for k in ('cellside', 'xorigin', 'yorigin', 'rotation'):
+        if k in r.geom:
+            setattr(g, k, _float(r.geom[k]))
+    if cfg.bathymetry_file:
+        g.nx = int(_float(r.geom['nx'])) if 'nx' in r.geom else 0
+        g.ny = int(_float(r.geom['ny'])) if 'ny' in r.geom else 0
+    g.origin_given = 'xorigin' in r.geom or 'yorigin' in r.geom
+
+    # Basement sediment fractions: numbers or maps
+    v = sed.find('base_fractions')
+    if v is not None:
+        if not v.is_array() or not v.items:
+            r.fail(v, 'base_fractions must be an array (a number or a '
+                   '.grid file for each sediment)')
+        if all(x.is_number() for x in v.items):
+            cfg.base_fractions = np.array(
+                [r.number(x, 'base_fractions') for x in v.items], REAL)
+        elif any(x.is_number() for x in v.items):
+            r.fail(v, 'base_fractions must be all numbers or all maps')
+        else:
+            cfg.base_fractions = np.stack(
+                [r.map(x, 'base_fractions') for x in v.items], axis=2)
+
+    # Initial tectonics (uplift of the initial state, m)
+    v = root.find('initial_tectonics')
+    if v is not None:
+        cfg.initial_tectonics = r.map(v, 'initial_tectonics')
+
+    # Time and sea level
+    v = root.find('time')
+    if v is not None:
+        t = r.table(v, 'time', {'start', 'sealevel', 'step_duration',
+                                'step_count', 'sealevel_curve'})
+        ts = cfg.time
+        for k in ('start', 'sealevel', 'step_duration', 'step_count'):
+            if t.find(k) is not None:
+                setattr(ts, k, r.number(t.find(k), k))
+        if t.find('sealevel_curve') is not None:
+            ts.sealevel_curve = r.curve(t.find('sealevel_curve'),
+                                        'sealevel_curve')
+        if cont is not None and t.find('start') is not None:
+            r.fail(t.find('start'), 'the start time is taken from the '
+                   'continue_from file; remove it')
+
+    _read_groups(r, root, cfg)
+
+    # Wave-induced currents (read, not implemented yet)
+    v = root.find('wave_currents')
+    if v is not None:
+        if not v.is_table() or v.table_array:
+            r.fail(v, 'wave_currents must be one table [wave_currents]')
+        t = r.table(v, 'wave_currents', {'factor', 'sed_factor'})
+        f = t.find('factor')
+        if f is None:
+            r.fail(t, '[wave_currents] needs factor')
+        cfg.wave_current_factor = (np.array([r.number(f, 'factor')], REAL)
+                                   if f.is_number() else
+                                   r.vector(f, 'factor'))
+        if t.find('sed_factor') is not None:
+            r.number(t.find('sed_factor'), 'sed_factor')
+    return cfg

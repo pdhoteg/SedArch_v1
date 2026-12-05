@@ -5,7 +5,6 @@ Nodes are (ix, iy) tuples; node sets are visited in (iy, ix) order.
 
 from __future__ import annotations
 
-import math
 
 import numpy as np
 
@@ -14,9 +13,8 @@ from ..core.grid_ops import (get_adjacent_nodes4, interpolate_value,
                              slope_in_cell)
 from ..core.sediment_column import SedColumn
 from .channel_paths import advance_down, move_to_edge, nearest_node, same_point
+from ..numerics import COMPLEX, HUGE, REAL
 
-F32 = np.float32
-FLT_MAX = F32(3.4028234663852886e38)
 
 
 class SubBasin:
@@ -25,7 +23,7 @@ class SubBasin:
     def __init__(self):
         self.idfm = -1
         self.isill = (0, 0)
-        self.zsill = F32(0.0)
+        self.zsill = REAL(0.0)
         self.sillonboundary = False
 
 
@@ -40,14 +38,14 @@ def _node_key(n):
 
 
 def find_sub_basins(z, source) -> SubBasins:
-    eps = F32(0.00001)
+    eps = REAL(0.00001)
     numcols, numrows = z.shape
     subbas = SubBasins()
     subbas.ibasmap = np.full(z.shape, -1, np.int64)
     dot = source
     ibas = 0
     ibasfm = 0
-    ceil = FLT_MAX
+    ceil = HUGE
     while True:
         _, dot, onbound, localhole = move_dot_to_low(dot, z)
         if onbound:
@@ -86,11 +84,11 @@ def find_sub_basins(z, source) -> SubBasins:
 
         if abs(zminbound - zminbasin) < eps:
             dot = point(idotsill[0], idotsill[1])
-            ceil = FLT_MAX
+            ceil = HUGE
             continue
 
         dot = point(idotsill[0], idotsill[1])
-        ceil = FLT_MAX
+        ceil = HUGE
         ibas += 1
         ibasfm = ibas
         subbas.baslist.append(bas)
@@ -99,9 +97,9 @@ def find_sub_basins(z, source) -> SubBasins:
 
 def move_dot_to_low(dot, z):
     """(found, dot, onbound, localhole)"""
-    eps = F32(0.00001)
+    eps = REAL(0.00001)
     numcols, numrows = z.shape
-    state = {'sxlast': F32(2.0) * eps, 'sylast': F32(0.0)}
+    state = {'sxlast': REAL(2.0) * eps, 'sylast': REAL(0.0)}
     sx, sy = slope_in_cell(z, dot.real, dot.imag)
     if sx == 0 and sy == 0:
         sx, sy = state['sxlast'], state['sylast']
@@ -146,7 +144,7 @@ def spread_up(idotstart, z, ceil, ibas, ibasfm, ibasmap):
         frontline = frontline_new
         frontline_new = set()
 
-    zminbound = FLT_MAX
+    zminbound = HUGE
     idotsill = (0, 0)
     inb = ibasmap == ibas
     for iy in range(numrows):
@@ -226,11 +224,11 @@ def fill_sub_basins(z, columns, subbas, cellside, timeinc, sedin):
     if timeinc <= 0:
         return
     nsed = SedColumn.num_sediments()
-    fac = F32(3.1E10)
-    timeinc = F32(timeinc)
-    cellside = F32(cellside)
-    volsedin = np.array([F32(sedin[i]) * fac * timeinc for i in range(nsed)],
-                        F32)
+    fac = REAL(3.1E10)
+    timeinc = REAL(timeinc)
+    cellside = REAL(cellside)
+    volsedin = np.array([REAL(sedin[i]) * fac * timeinc for i in range(nsed)],
+                        REAL)
     volsedtotal = SedColumn.sum(volsedin)
     numcols, numrows = z.shape
     ibmap = subbas.ibasmap
@@ -265,7 +263,7 @@ def _prior_flooded(subbas, ibas):
     ibasfm = ibas
     while ibasfm > 0 and subbas.baslist[ibasfm - 1].zsill < zsill:
         ibasfm -= 1
-    zsillprev = (-FLT_MAX if ibasfm == ibas
+    zsillprev = (-HUGE if ibasfm == ibas
                  else subbas.baslist[ibas - 1].zsill)
     return zsill, ibasfm, zsillprev
 
@@ -274,7 +272,7 @@ def find_volume(z, subbas, cellside, ibas):
     numcols, numrows = z.shape
     zsill, ibasfm, zsillprev = _prior_flooded(subbas, ibas)
     flooded = zsill - zsillprev
-    volume = F32(0.0)
+    volume = REAL(0.0)
     ibmap = subbas.ibasmap
     for irow in range(numrows):
         for icol in range(numcols):
@@ -283,7 +281,7 @@ def find_volume(z, subbas, cellside, ibas):
                 volume = volume + (zsill - z[icol, irow])
             elif ibasfm <= b < ibas:
                 volume = volume + flooded
-    cellside = F32(cellside)
+    cellside = REAL(cellside)
     return volume * (cellside * cellside)
 
 
@@ -303,14 +301,14 @@ def vol_curve(z, subbas, cellside, ibas):
     depths.sort(reverse=True)
     depmax = depths[0]
     depths = [depmax - d for d in depths]
-    cellside = F32(cellside)
+    cellside = REAL(cellside)
     cellarea = cellside * cellside
     curve = [complex(0.0, float(zsill - depmax))]
-    prev_vol = F32(0.0)
+    prev_vol = REAL(0.0)
     for i in range(1, len(depths)):
-        vol = prev_vol + F32(i) * (depths[i] - depths[i - 1]) * cellarea
+        vol = prev_vol + REAL(i) * (depths[i] - depths[i - 1]) * cellarea
         pair = complex(float(vol), float(zsill - depmax + depths[i]))
         prev_vol = vol
         if pair != curve[-1]:
             curve.append(pair)
-    return np.array(curve, np.complex64)
+    return np.array(curve, COMPLEX)
