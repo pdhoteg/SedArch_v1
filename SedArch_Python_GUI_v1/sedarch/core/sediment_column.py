@@ -9,6 +9,12 @@ views that change the column in place.
 
 Equivalent thickness: thickness divided by transportability, summed over
 the sediment types (easily transported sediment counts less).
+
+Groups (provenance): with a group size g > 1 the sediment types come in
+groups of g copies of one grain class (type k g + t is class k from source
+t). The copies of a class have the same transportability and are treated as
+one: removal, deposition and the mean transportability work on the class and
+split it among the copies in proportion.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ _ONE = REAL(1.0)
 
 class SedColumn:
     nsed: int = 0
+    ngroup: int = 1  # copies of each grain class (provenance)
     trans_: np.ndarray = np.zeros(0, REAL)
     iord_: list = []
 
@@ -51,6 +58,7 @@ class SedColumn:
     @classmethod
     def reset_sediments(cls):
         cls.nsed = 0
+        cls.ngroup = 1
         cls.trans_ = np.zeros(0, REAL)
         cls.iord_ = []
 
@@ -58,8 +66,28 @@ class SedColumn:
     def set_num_sediments(cls, nsed):
         assert cls.nsed == 0 and nsed > 0
         cls.nsed = nsed
-        cls.trans_ = np.array([100.0 * 2.0 ** i for i in range(nsed)], REAL)
+        g = cls.ngroup
+        cls.trans_ = np.array([100.0 * 2.0 ** (i // g) for i in range(nsed)],
+                              REAL)
         cls.iord_ = list(range(nsed))
+        if g > 1:
+            cls._make_iord()
+
+    @classmethod
+    def set_group_size(cls, ngroup):
+        """Copies of each grain class (provenance); set before
+        set_num_sediments"""
+        assert cls.nsed == 0 and ngroup > 0
+        cls.ngroup = ngroup
+
+    @classmethod
+    def group_size(cls):
+        return cls.ngroup
+
+    @classmethod
+    def num_classes(cls):
+        """Number of grain classes (num_sediments() / group_size())"""
+        return cls.nsed // cls.ngroup
 
     @classmethod
     def set_sed_trans_from_diam(cls, diam):
@@ -95,8 +123,23 @@ class SedColumn:
 
     @classmethod
     def _make_iord(cls):
-        n = cls.nsed
         t = cls.trans_
+        g = cls.ngroup
+        if g > 1:  # Grain classes, by the first copy of each
+            nclass = cls.nsed // g
+            iord = list(range(nclass))
+            for i in range(nclass):
+                tmin = t[iord[i] * g]
+                imin = i
+                for j in range(i + 1, nclass):
+                    if t[iord[j] * g] < tmin:
+                        tmin = t[iord[j] * g]
+                        imin = j
+                if imin != i:
+                    iord[i], iord[imin] = iord[imin], iord[i]
+            cls.iord_ = iord
+            return
+        n = cls.nsed
         iord = list(range(n))
         for i in range(n):
             tmin = t[iord[i]]
@@ -265,6 +308,8 @@ class SedColumn:
         """Remove equiv from the top layer into load, finest first.
         Returns (minus the thickness removed, equiv left)."""
         equiv = REAL(equiv)
+        if SedColumn.ngroup > 1:
+            return self._remove_groups(load, equiv)
         transferred = _ZERO
         sedtop = self.layers[-1]
         trans = SedColumn.trans_
@@ -293,6 +338,8 @@ class SedColumn:
         Returns (thickness deposited, equiv left)."""
         equiv = REAL(equiv)
         deposmax = REAL(deposmax)
+        if SedColumn.ngroup > 1:
+            return self._deposit_groups(load, equiv, deposmax)
         transferred = _ZERO
         sedtop = self.layers[-1]
         trans = SedColumn.trans_
@@ -350,6 +397,8 @@ class SedColumn:
             return transferred, thickness
         sedtop = self.layers[-1]
         n = SedColumn.nsed
+        if coarsefirst and SedColumn.ngroup > 1:
+            return self._deposit_thickness_groups(load, thickness)
         if coarsefirst:
             for is_ in range(n):
                 li = load[is_]
@@ -426,6 +475,8 @@ class SedColumn:
 
     @staticmethod
     def trans_mean(sed):
+        if SedColumn.ngroup > 1:
+            return SedColumn._trans_mean_groups(sed)
         normfrac = SedColumn.normalize(sed)
         trans = SedColumn.trans_
         n = SedColumn.nsed
@@ -437,6 +488,151 @@ class SedColumn:
             for js in range(n):
                 if js != is_:
                     term = term * trans[js]
+            fdenom = fdenom + term
+        if fnum == 0:
+            return _ZERO
+        if fdenom <= 0:
+            return _ZERO
+        return fnum / fdenom
+
+    # Groups of copies of a grain class
+
+    @staticmethod
+    def _class_sum(sed, k, g):
+        """Sum of the copies of class k"""
+        s = _ZERO
+        for t in range(g):
+            s = s + sed[k * g + t]
+        return s
+
+    @staticmethod
+    def _move_part(sedto, sedfm, k, g, part):
+        """Move part (0..1) of each copy of class k from sedfm to sedto;
+        returns the thickness moved"""
+        moved = _ZERO
+        for t in range(g):
+            i = k * g + t
+            x = sedfm[i] * part
+            sedfm[i] = sedfm[i] - x
+            sedto[i] = sedto[i] + x
+            moved = moved + x
+        return moved
+
+    @staticmethod
+    def _move_all(sedto, sedfm, k, g):
+        """Move all copies of class k from sedfm to sedto; returns the
+        thickness"""
+        moved = _ZERO
+        for t in range(g):
+            i = k * g + t
+            sedto[i] = sedto[i] + sedfm[i]
+            moved = moved + sedfm[i]
+            sedfm[i] = _ZERO
+        return moved
+
+    def _remove_groups(self, load, equiv):
+        g = SedColumn.ngroup
+        trans = SedColumn.trans_
+        iord = SedColumn.iord_
+        transferred = _ZERO
+        sedtop = self.layers[-1]
+        ind = len(iord)
+        while ind != 0 and equiv > 0:
+            ind -= 1
+            k = iord[ind]
+            tr = trans[k * g]
+            have = SedColumn._class_sum(sedtop, k, g)
+            if have / tr > equiv:  # Part
+                transferred = transferred - SedColumn._move_part(
+                    load, sedtop, k, g, equiv * tr / have)
+                equiv = _ZERO
+                break
+            equiv = equiv - have / tr  # All
+            transferred = transferred - SedColumn._move_all(load, sedtop, k,
+                                                            g)
+        return transferred, equiv
+
+    def _deposit_groups(self, load, equiv, deposmax):
+        g = SedColumn.ngroup
+        nclass = SedColumn.nsed // g
+        trans = SedColumn.trans_
+        transferred = _ZERO
+        sedtop = self.layers[-1]
+        sumequiv = _ZERO
+        for k in range(nclass):
+            sumequiv = sumequiv + SedColumn._class_sum(load, k, g) / \
+                trans[k * g]
+        if sumequiv <= 0:
+            return _ZERO, equiv  # No load
+        if equiv <= 0:
+            return _ZERO, equiv  # Nothing to deposit
+        fracdepo = equiv / sumequiv
+        if fracdepo < _ONE:  # Part of the load
+            for k in range(nclass):
+                tr = trans[k * g]
+                have = SedColumn._class_sum(load, k, g)
+                if not have > 0:
+                    continue
+                every = have / tr < equiv  # All of the class (x fracdepo)
+                transk = have * fracdepo if every else equiv * tr
+                if transferred + transk > deposmax:
+                    transk = deposmax - transferred
+                moved = SedColumn._move_part(sedtop, load, k, g,
+                                             transk / have)
+                transferred = transferred + moved
+                equiv = equiv - moved / tr
+                if not every:
+                    break
+            if equiv < 0:
+                equiv = _ZERO  # Rounding
+        else:  # All of the load (limited by deposmax)
+            totalload = SedColumn.sum(load)
+            frac = _ONE
+            if deposmax < totalload and totalload > 0:
+                frac = deposmax / totalload
+            for is_ in range(SedColumn.nsed):
+                lf = load[is_] * frac
+                equiv = equiv - lf / trans[is_]
+                sedtop[is_] = sedtop[is_] + lf
+                transferred = transferred + lf
+                load[is_] = load[is_] * (_ONE - frac)
+        return transferred, equiv
+
+    def _deposit_thickness_groups(self, load, thickness):
+        g = SedColumn.ngroup
+        nclass = SedColumn.nsed // g
+        transferred = _ZERO
+        sedtop = self.layers[-1]
+        for k in range(nclass):
+            have = SedColumn._class_sum(load, k, g)
+            if have <= 0:
+                continue
+            if thickness > have:  # All of this class
+                moved = SedColumn._move_all(sedtop, load, k, g)
+                thickness = thickness - moved
+                transferred = transferred + moved
+            else:  # Part of this class, then done
+                transferred = transferred + SedColumn._move_part(
+                    sedtop, load, k, g, thickness / have)
+                thickness = _ZERO
+                break
+        return transferred, thickness
+
+    @staticmethod
+    def _trans_mean_groups(sed):
+        g = SedColumn.ngroup
+        nclass = SedColumn.nsed // g
+        trans = SedColumn.trans_
+        total = SedColumn.sum(sed)
+        fnum = _ONE  # Product of the transportabilities of the classes
+        fdenom = _ZERO
+        for k in range(nclass):
+            fnum = fnum * trans[k * g]
+            cs = SedColumn._class_sum(sed, k, g)
+            term = cs / total if total > 0 else cs
+            for j in range(nclass):
+                if j != k:
+                    term = term * trans[j * g]
             fdenom = fdenom + term
         if fnum == 0:
             return _ZERO

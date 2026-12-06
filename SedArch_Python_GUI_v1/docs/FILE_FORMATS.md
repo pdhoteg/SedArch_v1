@@ -92,6 +92,7 @@ and `nan` are not supported. A key given twice is an error.
 | `[synthetic]` `matrix_velocity`, `grain_density`, `porosity`, `decay_length`, `fluid_velocity`, `fluid_density`, `basement_velocity`, `basement_density`, `replacement_velocity`, `datum`, `frequency`, `sample_interval`, `length`, `well_step` | synthetic seismic and wells after the last step, one table (section 4n): `matrix_velocity` (m/s, one value or one per sediment; required), `grain_density` (kg/m3, default 2650), `porosity` and `decay_length` (per sediment; default those of `[compaction]`, required without it; no `decay_length`: constant porosity), `fluid_velocity` 1500 m/s and `fluid_density` 1030 kg/m3 (pore water and sea), `basement_velocity` 4500 m/s and `basement_density` 2600 kg/m3, `replacement_velocity` 2000 m/s (above sea level), `datum` (elevation of time zero, m; default the highest of the final surface and sea level), `frequency` (Ricker peak, Hz, default 30), `sample_interval` (ms, default 2, at most 65), `length` (ms; 0, the default: to the deepest basement plus the wavelet), `well_step` (m, default 0.5) |
 | `[[seismic]]` `file`, `x`, `y`, `every` | a synthetic seismic line or volume, one table each (needs `[synthetic]`): `file` (`.sgy` or `.segy`, in the folder of the result; required), `x`, `y` (m from the grid origin: a number for the nearest node line, `[min, max]`; absent: the whole grid), `every` (every n-th node, default 1) |
 | `[[well]]` `name`, `x`, `y`, `file` | a synthetic well log at the node nearest to `x`, `y` (m from the grid origin; required), one table each (needs `[synthetic]`): `name` (required), `file` (`.las`, in the folder of the result; default `<name>.las`) |
+| `[provenance]` `basement`, `channel`, `growth`, `pelagic`, `bedrock_unit` | provenance tracking, one table (section 4o): the names of the sources (letters, digits and `_`, at most 24; the same name in two places is one source). `basement` (default `"basement"`) the basement, the initial deposits and what is eroded from them; `channel` one name, or one per channel source (all `[[channel]]` groups, in file order; default `channel1`, `channel2`, ...); `growth` one name, or one per `[[growth]]` group (default `"growth"`); `pelagic` (default `"pelagic"`) the pelagic and hemipelagic rain; `bedrock_unit` one name, or one per `[[bedrock_unit]]` (default the `basement` name; a unit with its own name needs its own `fractions`). Not with `continue_from` |
 | `[[tectonics]]` `factor`, `map`, `time_curve` | vertical uplift / subsidence |
 | `[[fault]]` | a kinematic fault (section 4) |
 | `[flexure]` `elastic_thickness`, `mantle_density`, `sediment_density`, `water_density`, `tectonic_density`, `youngs_modulus`, `poisson_ratio` | flexural isostasy, one table (section 4b); `elastic_thickness` Te (m) is required, 0 for local (Airy) isostasy. Defaults: 3300, 2300 and 1030 kg/m³, 0 (structural uplift is no load), 7·10¹⁰ Pa, 0.25 |
@@ -859,9 +860,56 @@ thickness, m), `TBASE` (two-way time of the basement, ms), `DATUM` and
 `AGE` (ka, the end of the step that laid the layer down; null for the
 layers of a run continued from), `PHI`, `VP` (m/s), `RHOB` (kg/m3), `AI`
 (10³ kg/m²/s), `SYN` (the synthetic trace at that time: a well tie), and
-`SED1`… (fraction of each sediment). Null: −999.25.
+`SED1`… (fraction of each sediment) and, with `[provenance]`,
+`PROV_<NAME>` (fraction from each source, section 4o). Null: −999.25.
 
 Example: `52_synthetic_seismic_margin`.
+
+## 4o. Provenance
+
+`[provenance]` tags the sediment with where it came from
+(`sedarch/model/provenance.py`). Every place sediment enters the model is a
+source with a name:
+
+| Source | Default name | Sediment |
+|---|---|---|
+| the basement | `basement` | the basement layer (`base_fractions`), the initial deposits and all that is eroded from them (by any process) |
+| each channel source | `channel1`, `channel2`, ... | the sediment of its row of `sources` |
+| each `[[growth]]` group | `growth` | the sediment it grows |
+| the pelagic rain | `pelagic` | the pelagic and hemipelagic rain (`[pelagic]`) |
+| each `[[bedrock_unit]]` | the basement name | what the unit sheds when eroded (a named unit needs its own `fractions`) |
+
+Sources with the same name are one source: `channel = ["axial",
+"footwall", "footwall"]` makes two sources of three channel sources.
+Sheet flow, stream power, hillslope diffusion, slope failure, tides and
+the other processes have no source of their own: they move what they
+take up, with its names.
+
+Each grain class is carried as one copy per source (copy t of class k is
+sediment k·g + t of the columns, g the number of sources). The copies of
+a class have the same diameter and every setting of the class
+(compaction, cementation, critical angles and velocities, synthetic
+rock properties, ...); the processes move them together and split them
+in proportion, so the run is the run without `[provenance]` to roundoff
+(processes that pick channel paths or flow routes from the surface,
+sensitive to roundoff, may differ a little in detail).
+
+```toml
+[provenance]
+basement = "bedrock"                 # the basement and what is eroded
+channel = ["axial", "footwall", "footwall", "dipslope"]
+```
+
+The result keeps the sediments of the run (`SED1`, ... summed over the
+sources) and adds, with every step, `PROV_<NAME>` (the name in capitals):
+the part of the deposit of the step (the top layer; where the step left
+none, the topmost layer with sediment) that came from the source; the
+parts sum to 1. The log lists the sources at the start and, at the end,
+the volume (km3) and part of the deposit from each. Synthetic wells log
+`PROV_<NAME>` with depth (section 4n), and a `[[measure]]` may count
+only some sources (`sources`, section 7).
+
+Example: `53_rift_provenance_fans`.
 
 ## 5. Results (`.grid`)
 
@@ -902,6 +950,7 @@ SED1 = ... SEDn = ...
 [TIDE_VELOCITY_MAP]                                         ! with tides (peak m/s)
 [TOC_MAP, OXYGEN_MAP]                                       ! with organic matter (wt %, 0-1)
 [BEDROCK_UNIT_MAP]                                          ! with bedrock units (unit at the top of the rock)
+[PROV_<NAME>]                                               ! with [provenance], one per source (0-1)
 [TECTONICS]                                                 ! when present
 [FAULT_THROW = ...]
 [FLEX_DEFLECTION = ...]         ! with flexure (m, + down, since the first run)
@@ -929,6 +978,9 @@ SED1 = ... SEDn = ...
 - `BEDROCK_UNIT_MAP` (with `[[bedrock_unit]]`): the unit at the top of
   the rock at the start of the step's transport (1, 2, ... in file order;
   0 below all bases; section 4l).
+- `PROV_<NAME>` (with `[provenance]`; one per source, in the order of
+  the sources): the part (0 to 1) of the deposit of the step from that
+  source; `SED<i>` are summed over the sources (section 4o).
 - `FAULT_BURIED` (with `stack_thrusts`): the sediment thickness (m) of the
   footwall columns buried under thrust sheets since the start of the run,
   at the node where each was covered (section 4).
@@ -1036,6 +1088,7 @@ where there is nothing to measure):
 | `name` | name of the measure (no spaces, commas or quotes) |
 | `kind` | `thickness` (mean thickness of the deposit over the region, m), `volume` (km3), `fraction` (part of the deposit made of the sediments listed), `net_to_gross` (part of the deposit in layers in which the sediments listed make at least `cutoff`), `elevation` (mean surface, m), `shoreline` (mean distance of the shoreline from the grid origin, km), `thickness_misfit` (root mean square, m, of the deposit thickness of the sediments listed less the map `map`: an observed isopach), `surface_misfit` (root mean square, m, of the surface at the end less the map `map`: an observed horizon) |
 | `sediments` | sediments counted (from 1; default all) |
+| `sources` | with `[provenance]`: the sources counted, a name or an array of names (default all); with `sediments`, only those sediments from those sources |
 | `cutoff` | `net_to_gross`: least part of the sediments listed in a net layer (default 0.5) |
 | `from` | `shoreline`: the land side, `"west"` (default), `"east"`, `"south"` or `"north"`; along each row (or column) of the region the shoreline is the first node below sea level coming from that side, and the measure is the mean over the rows that have one |
 | `map` | `thickness_misfit`, `surface_misfit`: the map file (`.grid` or `.gridb`, the size of the grid; a map of another size gives `nan`); its path follows the rule of run files |

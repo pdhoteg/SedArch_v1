@@ -98,12 +98,32 @@ class ColumnGrid:
             col.layers[-1][:] = 0
 
     def top_fractions(self, ised) -> np.ndarray:
-        """Grid (nx, ny) of the fraction of sediment ised in the topmost
-        layer with thickness"""
+        """Grid (nx, ny) of the fraction of grain class ised in the topmost
+        layer with thickness (with provenance: summed over the copies of
+        the class)"""
         frac = np.zeros((self.nx, self.ny), REAL)
+        g = SedColumn.ngroup
         for iy in range(self.ny):
             for ix in range(self.nx):
-                frac[ix, iy] = self(ix, iy).significant_top_frac(ised)
+                col = self(ix, iy)
+                if g == 1:
+                    frac[ix, iy] = col.significant_top_frac(ised)
+                    continue
+                # significant_top_frac of each copy, the layer found once
+                layer = len(col.layers)
+                thick = None
+                while layer != 0:
+                    layer -= 1
+                    th = col.thick_at(layer)
+                    if not th <= 0:
+                        thick = th
+                        break
+                sed = col.layers[layer] if thick is not None else None
+                f = REAL(0.0)
+                for t in range(g):
+                    f = f + (sed[ised * g + t] / thick if sed is not None
+                             else REAL(1.0) / REAL(SedColumn.nsed))
+                frac[ix, iy] = f
         return frac
 
     def text_top_fractions(self, keyword, ised) -> str:
@@ -116,8 +136,8 @@ class ColumnGrid:
         return ''.join(out)
 
     def write_sed(self, filename, keyword) -> bool:
-        """Top fractions of all sediments as keyword1, keyword2, ..."""
-        n = SedColumn.nsed
+        """Top fractions of all grain classes as keyword1, keyword2, ..."""
+        n = SedColumn.num_classes()
         if gridb.is_gridb_path(filename):
             for is_ in range(n):
                 if not gridb.write_grid(filename, f'{keyword}{is_ + 1}',

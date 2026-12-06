@@ -5,6 +5,8 @@ nx + ix) with nlay[c] layers in column c and room for `extra` more;
 unpack() copies them back. The col_* kernels do what the SedColumn methods
 of the same name do, in the same order, so the results are the same bit
 for bit; they are compiled with numba when it is installed (sedarch._jit).
+With provenance groups (SedColumn.ngroup > 1) iord holds one entry per grain
+class, so the group size is nsed // len(iord).
 """
 
 from __future__ import annotations
@@ -88,6 +90,90 @@ def col_trans_mean(sed, trans, nsed):
 
 
 @njit
+def col_class_sum(sed, k, g):
+    """Sum of the copies of grain class k"""
+    s = REAL(0.0)
+    for t in range(g):
+        s = s + sed[k * g + t]
+    return s
+
+
+@njit
+def col_move_part(sedto, sedfm, k, g, part):
+    """Move part of each copy of class k from sedfm to sedto: the
+    thickness moved"""
+    moved = REAL(0.0)
+    for t in range(g):
+        i = k * g + t
+        x = sedfm[i] * part
+        sedfm[i] = sedfm[i] - x
+        sedto[i] = sedto[i] + x
+        moved = moved + x
+    return moved
+
+
+@njit
+def col_move_all(sedto, sedfm, k, g):
+    """Move all copies of class k from sedfm to sedto: the thickness"""
+    moved = REAL(0.0)
+    for t in range(g):
+        i = k * g + t
+        sedto[i] = sedto[i] + sedfm[i]
+        moved = moved + sedfm[i]
+        sedfm[i] = REAL(0.0)
+    return moved
+
+
+@njit
+def col_trans_mean_groups(sed, trans, nsed, g):
+    """SedColumn.trans_mean with groups"""
+    nclass = nsed // g
+    total = col_sum(sed, nsed)
+    fnum = REAL(1.0)
+    fdenom = REAL(0.0)
+    for k in range(nclass):
+        fnum = fnum * trans[k * g]
+        cs = col_class_sum(sed, k, g)
+        term = cs / total if total > 0 else cs
+        for j in range(nclass):
+            if j != k:
+                term = term * trans[j * g]
+        fdenom = fdenom + term
+    if fnum == 0:
+        return REAL(0.0)
+    if fdenom <= 0:
+        return REAL(0.0)
+    return fnum / fdenom
+
+
+@njit
+def col_trans_mean_g(sed, trans, nsed, g):
+    if g > 1:
+        return col_trans_mean_groups(sed, trans, nsed, g)
+    return col_trans_mean(sed, trans, nsed)
+
+
+@njit
+def col_remove_groups(top, load, equiv, trans, iord, nsed, g):
+    """SedColumn.remove with groups: (transferred, equiv left)"""
+    transferred = REAL(0.0)
+    ind = iord.shape[0]
+    while ind != 0 and equiv > 0:
+        ind -= 1
+        k = iord[ind]
+        tr = trans[k * g]
+        have = col_class_sum(top, k, g)
+        if have / tr > equiv:
+            transferred = transferred - col_move_part(load, top, k, g,
+                                                      equiv * tr / have)
+            equiv = REAL(0.0)
+            break
+        equiv = equiv - have / tr
+        transferred = transferred - col_move_all(load, top, k, g)
+    return transferred, equiv
+
+
+@njit
 def col_is_empty(sed, nsed):
     for i in range(nsed):
         if sed[i] != 0:
@@ -98,6 +184,9 @@ def col_is_empty(sed, nsed):
 @njit
 def col_remove(top, load, equiv, trans, iord, nsed):
     """SedColumn.remove: (transferred, equiv left)"""
+    if iord.shape[0] < nsed:
+        return col_remove_groups(top, load, equiv, trans, iord, nsed,
+                                 nsed // iord.shape[0])
     transferred = REAL(0.0)
     ind = nsed
     while ind != 0 and equiv > 0:
@@ -124,6 +213,7 @@ def col_erode(col, nlay, load, equiv, useextratop, erodmax, trans, iord,
               nsed):
     """SedColumn.erode on col[0:nlay]: minus the thickness removed"""
     one = REAL(1.0)
+    g = nsed // iord.shape[0]
     transferred = REAL(0.0)
     layer = nlay
     if useextratop:
@@ -141,7 +231,7 @@ def col_erode(col, nlay, load, equiv, useextratop, erodmax, trans, iord,
         thick = col_sum(sed, nsed)
         if eqthick > equiv:
             if layer == 0:
-                transmean = col_trans_mean(sed, trans, nsed)
+                transmean = col_trans_mean_g(sed, trans, nsed, g)
                 totalload = equiv * transmean
                 if -(transferred - totalload) > erodmax:
                     totalload = erodmax + transferred
@@ -173,8 +263,56 @@ def col_erode(col, nlay, load, equiv, useextratop, erodmax, trans, iord,
 
 
 @njit
-def col_deposit(top, load, equiv, deposmax, trans, nsed):
-    """SedColumn.deposit into the top layer: (transferred, equiv left)"""
+def col_deposit_groups(top, load, equiv, deposmax, trans, nsed, g):
+    """SedColumn.deposit with groups: (transferred, equiv left)"""
+    one = REAL(1.0)
+    nclass = nsed // g
+    transferred = REAL(0.0)
+    sumequiv = REAL(0.0)
+    for k in range(nclass):
+        sumequiv = sumequiv + col_class_sum(load, k, g) / trans[k * g]
+    if sumequiv <= 0:
+        return REAL(0.0), equiv
+    if equiv <= 0:
+        return REAL(0.0), equiv
+    fracdepo = equiv / sumequiv
+    if fracdepo < one:
+        for k in range(nclass):
+            tr = trans[k * g]
+            have = col_class_sum(load, k, g)
+            if not have > 0:
+                continue
+            every = have / tr < equiv
+            transk = have * fracdepo if every else equiv * tr
+            if transferred + transk > deposmax:
+                transk = deposmax - transferred
+            moved = col_move_part(top, load, k, g, transk / have)
+            transferred = transferred + moved
+            equiv = equiv - moved / tr
+            if not every:
+                break
+        if equiv < 0:
+            equiv = REAL(0.0)
+    else:
+        totalload = col_sum(load, nsed)
+        frac = one
+        if deposmax < totalload and totalload > 0:
+            frac = deposmax / totalload
+        for i in range(nsed):
+            lf = load[i] * frac
+            equiv = equiv - lf / trans[i]
+            top[i] = top[i] + lf
+            transferred = transferred + lf
+            load[i] = load[i] * (one - frac)
+    return transferred, equiv
+
+
+@njit
+def col_deposit(top, load, equiv, deposmax, trans, nsed, g):
+    """SedColumn.deposit into the top layer: (transferred, equiv left);
+    g: copies of each grain class (provenance), 1 without"""
+    if g > 1:
+        return col_deposit_groups(top, load, equiv, deposmax, trans, nsed, g)
     one = REAL(1.0)
     transferred = REAL(0.0)
     sumequiv = col_equiv(load, trans, nsed)

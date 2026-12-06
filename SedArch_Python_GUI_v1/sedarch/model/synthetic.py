@@ -33,8 +33,9 @@ column, world coordinates in cm). [[well]] writes a LAS 2.0 log at the node
 nearest to x, y: depth below the final surface every well_step metres down
 to the basement, with elevation, two-way time, age (end of the step that
 laid the layer down), porosity, velocity, density, impedance, the synthetic
-trace at that time, and the fraction of each sediment; its ~Well section
-also gives BASE (deposit thickness), TBASE (two-way time of the basement),
+trace at that time, the fraction of each sediment and, with [provenance],
+the fraction from each source (PROV_<NAME>); its ~Well section also gives
+BASE (deposit thickness), TBASE (two-way time of the basement),
 DATUM and SEA.
 """
 
@@ -53,6 +54,7 @@ from ..io.seismic_files import (LasCurve, LasParam, SegyTrace,
                                 SeismicFileError, write_las, write_segy)
 from ..numerics import REAL
 from .measures import node_range
+from .provenance import source_keyword
 
 PI = 3.14159265358979323846
 RAYMER_TOP = 0.37  # Raymer-Hunt-Gardner up to this porosity
@@ -291,11 +293,13 @@ def _fixed(v, prec):
 
 
 def write_synthetics(sy, columns, top, sealevel, cellside, xorigin, yorigin,
-                     rotation, layers, times, folder, log) -> bool:
+                     rotation, layers, times, folder, log,
+                     sources=()) -> bool:
     """Make the synthetics and write their files; report to log. layers,
     times: layer counts of the columns at the start and at the end of each
-    step, and the times (ka) of those (empty: no ages). Returns False if a
-    file cannot be written."""
+    step, and the times (ka) of those (empty: no ages); sources: the
+    [provenance] sources (copies of each grain class; empty: none). Returns
+    False if a file cannot be written."""
     m = _Model(sy, columns, top, sealevel, cellside, xorigin, yorigin,
                rotation)
     nx, ny = columns.nx, columns.ny
@@ -365,7 +369,9 @@ def write_synthetics(sy, columns, top, sealevel, cellside, xorigin, yorigin,
 
     # Step that laid each layer down: the first step k whose deposit (the
     # layers below the fewest a column had from k on) holds it
-    nsed = m.nsed
+    ngroup = SedColumn.group_size()
+    nclass = SedColumn.num_classes()
+    nsrc = len(sources) if ngroup > 1 else 0
     nan = math.nan
     step = REAL(sy.well_step)
     for w in sy.wells:
@@ -401,9 +407,12 @@ def write_synthetics(sy, columns, top, sealevel, cellside, xorigin, yorigin,
              LasCurve('RHOB', 'KG/M3', 'Bulk density'),
              LasCurve('AI', 'KPA.S/M', 'Acoustic impedance (1e3 kg/m2/s)'),
              LasCurve('SYN', '', 'Synthetic trace at TWT')]
-        for i in range(nsed):
+        for i in range(nclass):
             c.append(LasCurve(f'SED{i + 1}', 'V/V',
                               f'Fraction of sediment {i + 1}'))
+        for t in range(nsrc):
+            c.append(LasCurve(source_keyword(sources[t]), 'V/V',
+                              f'Fraction from source {sources[t]}'))
         ztop = float(top[ix, iy])
         li = 0
         for k in range(nd):
@@ -418,8 +427,8 @@ def write_synthetics(sy, columns, top, sealevel, cellside, xorigin, yorigin,
                 for q in range(3, 8):
                     c[q].values.append(nan)
                 c[8].values.append(m.amplitude(sp, t))
-                for i in range(nsed):
-                    c[9 + i].values.append(nan)
+                for q in range(9, len(c)):
+                    c[q].values.append(nan)
                 continue
             lay = ls[li]
             t = lay.t + 2 * min(d - lay.z, lay.h) / lay.v
@@ -431,8 +440,16 @@ def write_synthetics(sy, columns, top, sealevel, cellside, xorigin, yorigin,
             c[7].values.append(lay.rho * lay.v * 1e-3)
             c[8].values.append(m.amplitude(sp, t))
             sed = col.layers[lay.index]
-            for i in range(nsed):
-                c[9 + i].values.append(float(sed[i]) / lay.h)
+            for i in range(nclass):
+                v = 0.0
+                for t in range(ngroup):
+                    v += float(sed[i * ngroup + t])
+                c[9 + i].values.append(v / lay.h)
+            for t in range(nsrc):
+                v = 0.0
+                for i in range(nclass):
+                    v += float(sed[i * ngroup + t])
+                c[9 + nclass + t].values.append(v / lay.h)
         wx, wy = m.world(ix, iy)
         path = os.path.join(folder, w.file or w.name + '.las')
         params = [

@@ -389,6 +389,27 @@ class OrganicSettings:
 
 
 @dataclass
+class ProvenanceSettings:
+    """[provenance]: names of the sources of the sediment (same name: one
+    source); the rest is filled by model.provenance.setup_provenance"""
+    on: bool = False
+    basement: str = 'basement'  # the basement and the initial deposits
+    channel: list = field(default_factory=list)  # one per channel source,
+    # all groups in file order (or one for all; default channel1, ...)
+    growth: list = field(default_factory=list)  # one per [[growth]] group
+    pelagic: str = 'pelagic'
+    bedrock_unit: list = field(default_factory=list)  # one per unit
+    # Filled by setup_provenance
+    sources: list = field(default_factory=list)  # source names (copy t)
+    channel_source: list = field(default_factory=list)
+    growth_source: list = field(default_factory=list)
+    pelagic_source: int = 0
+    unit_source: list = field(default_factory=list)
+    nclass: int = 0  # grain classes
+    diameters: np.ndarray = field(default_factory=_empty_vec)  # of classes
+
+
+@dataclass
 class RunConfig:
     path: str = ''
     folder: str = ''  # relative paths start here ("" = current folder)
@@ -435,6 +456,8 @@ class RunConfig:
     backstrip: BackstripSettings = field(default_factory=BackstripSettings)
     bedrock: list[BedrockUnit] = field(default_factory=list)
     synthetic: SyntheticSettings = field(default_factory=SyntheticSettings)
+    provenance: ProvenanceSettings = field(
+        default_factory=ProvenanceSettings)
     map_erosion: bool = False  # [maps] erosion: EROSION, EXHUMATION
     thrust_seq: ThrustSequenceSettings = field(
         default_factory=ThrustSequenceSettings)
@@ -977,7 +1000,7 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
              'stream_power', 'hillslope', 'slope_failure', 'karst',
              'cementation', 'pelagic', 'organic', 'salt', 'backstrip',
              'bedrock_unit', 'maps', 'thrust_sequence', 'synthetic',
-             'seismic', 'well', 'wave_currents',
+             'seismic', 'well', 'provenance', 'wave_currents',
              'compaction', 'tide'}
     known.update(g[0] for g in _GROUPS)
     r.check_keys(root, '', known)
@@ -1120,6 +1143,7 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
                                         'decay_length')
     _read_backstrip(r, root, cfg)
     _read_synthetic(r, root, cfg)
+    _read_provenance(r, root, cfg)
     return cfg
 
 
@@ -1595,3 +1619,47 @@ def _read_synthetic(r: _Reader, root: Value, cfg: RunConfig):
         r.fail(root.find('well' if not sy.seismic else 'seismic'),
                '[[seismic]] and [[well]] need a [synthetic] table (the '
                'velocities and the wavelet)')
+
+
+def _read_provenance(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('provenance')
+    if v is None:
+        return
+    t = r.single(v, 'provenance', {'basement', 'channel', 'growth',
+                                   'pelagic', 'bedrock_unit'})
+    p = cfg.provenance
+    p.on = True
+
+    def text(x, key):
+        if not x.is_string():
+            r.fail(x, f'{key} must be a string')
+        return x.text
+
+    def names(key):  # A name, or an array of names
+        x = t.find(key)
+        if x is None:
+            return None
+        if x.is_array():
+            out = []
+            for e in x.items:
+                if not e.is_string():
+                    r.fail(e, f'{key} must be a name or an array of names')
+                out.append(e.text)
+            if not out:
+                r.fail(x, f'{key} must not be empty')
+            return out
+        return [text(x, key)]
+
+    x = t.find('basement')
+    if x is not None:
+        p.basement = text(x, 'basement')
+    x = t.find('pelagic')
+    if x is not None:
+        p.pelagic = text(x, 'pelagic')
+    if cfg.continue_from:
+        r.fail(t, '[provenance] cannot be used with continue_from (the '
+               'result keeps no sources)')
+    for key in ('channel', 'growth', 'bedrock_unit'):
+        out = names(key)
+        if out is not None:
+            setattr(p, key, out)

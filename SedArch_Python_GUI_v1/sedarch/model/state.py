@@ -28,6 +28,7 @@ from ..io.result_file import Result, ResultLayer, read_result
 from ..io.surface_import import GridGeometry, import_surface
 from ..io.surface_names import layer_surface_name
 from ..numerics import REAL
+from .provenance import expand_provenance, setup_provenance
 from ..processes.isostasy import flexure_on, thermal_on
 
 KEPT_MAPS = ('FAULT_THROW', 'FLEX_DEFLECTION', 'THERMAL_SUBS')
@@ -248,6 +249,7 @@ def initial_state(cfg: RunConfig, log=sys.stderr) -> ModelState:
             base.maps['TECTONICS'] = np.array(cfg.initial_tectonics, REAL)
         layers = [base]
     diameters = hdr.diameters
+    copy_diameters = None
     if diameters is not None and not len(diameters):
         diameters = None
 
@@ -308,13 +310,24 @@ def initial_state(cfg: RunConfig, log=sys.stderr) -> ModelState:
                       'given; using 3 sediments in equal parts', file=log)
                 numsed = 3
             print(f'Sediments: {numsed}', file=log)
-            SedColumn.set_num_sediments(numsed)
+            # Provenance: numsed classes, each as one copy per source
+            ngroup = 1
+            if cfg.provenance.on:
+                setup_provenance(cfg, numsed, log)
+                ngroup = len(cfg.provenance.sources)
+                SedColumn.set_group_size(ngroup)
+                if sed.shape[2] > 0:  # The basement into its own copy
+                    full = np.zeros(sed.shape[:2] + (numsed * ngroup,), REAL)
+                    for i in range(min(numsed, sed.shape[2])):
+                        full[:, :, i * ngroup] = sed[:, :, i]
+                    sed = full
+            SedColumn.set_num_sediments(numsed * ngroup)
             nx, ny = top.shape
             if sed.shape[0] <= 1 and sed.shape[1] <= 1:
-                fracs = np.zeros(numsed, REAL)
+                fracs = np.zeros(numsed * ngroup, REAL)
                 for i in range(numsed):
-                    fracs[i] = sed[0, 0, i] if sed.size else \
-                        REAL(1.0) / REAL(numsed)
+                    fracs[i * ngroup] = sed[0, 0, i * ngroup] if sed.size \
+                        else REAL(1.0) / REAL(numsed)
                 columns.create_basement(nx, ny, fracs)
             else:
                 if sed.shape[:2] != top.shape:
@@ -336,8 +349,15 @@ def initial_state(cfg: RunConfig, log=sys.stderr) -> ModelState:
                       ' '.join(format_g(x) for x in d), file=log)
                 diameters = d
             hdr.diameters = diameters
-            SedColumn.set_sed_trans_from_diam(diameters)
+            if ngroup > 1:
+                SedColumn.set_sed_trans_from_diam(np.array(
+                    [diameters[i // ngroup] for i in range(numsed * ngroup)],
+                    REAL))
+            else:
+                SedColumn.set_sed_trans_from_diam(diameters)
             _start_output(output, hdr, log)
+            if cfg.provenance.on:
+                copy_diameters = expand_provenance(cfg, diameters)
         else:
             if sed.shape[2] < SedColumn.num_sediments() or \
                     sed.shape[:2] != top.shape:
@@ -364,7 +384,8 @@ def initial_state(cfg: RunConfig, log=sys.stderr) -> ModelState:
     state = ModelState(
         columns=columns, top=top, cellside=REAL(hdr.cellside),
         time=REAL(last.time), sealevel_curve=cfg.time.sealevel_curve,
-        output=output, numlayers=nlayers, diameters=hdr.diameters,
+        output=output, numlayers=nlayers, diameters=hdr.diameters
+        if copy_diameters is None else copy_diameters,
         xorigin=REAL(hdr.xorigin), yorigin=REAL(hdr.yorigin),
         rotation=REAL(hdr.rotation),
         tectonics=tectonics,

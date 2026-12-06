@@ -40,6 +40,8 @@ from ..processes.compaction import compaction_on
 from .horizons import Horizons, move_with_columns
 from .measures import (compute_measures, measure_text, measures_path,
                        read_measure_file, write_measures)
+from .provenance import (expand_measures, source_fraction, source_keyword,
+                         source_volumes)
 from .processes import make_transport, stream_power_on
 from .state import ModelState, initial_state
 from .structure import Structure
@@ -161,6 +163,8 @@ class Simulation:
             gw.write_volume(state.output, 'CEMENT_FRACTION', frac)
         self.say()
         self.report_budget()
+        if cfg.provenance.on:
+            self.report_provenance()
         if self.measures:
             self.write_measure_file()
         if cfg.synthetic.on and self.ok:
@@ -194,7 +198,21 @@ class Simulation:
         write_synthetics(sy, state.columns, state.top, sea, state.cellside,
                          state.xorigin, state.yorigin, state.rotation,
                          self.bs_layers, self.layer_times,
-                         os.path.dirname(state.output), self.err)
+                         os.path.dirname(state.output), self.err,
+                         self.cfg.provenance.sources
+                         if self.cfg.provenance.on else [])
+
+    def report_provenance(self):
+        v = source_volumes(self.state.columns)
+        cs = float(self.state.cellside)
+        area = cs * cs
+        total = 0.0
+        for x in v:
+            total += x
+        self.say('\nProvenance of the deposit (km3, part):')
+        for name, x in zip(self.cfg.provenance.sources, v):
+            part = x / total if total > 0 else 0.0
+            self.say(f'  {name:<24} {x * area * 1e-9:.4f}  {part:.3f}')
 
     # Set up
 
@@ -216,6 +234,13 @@ class Simulation:
         if self.measure_file:
             self.measures = read_measure_file(self.measure_file)
         self.state = state = initial_state(cfg, self.err)
+        if cfg.provenance.on:
+            expand_measures(cfg.provenance, self.measures)
+        else:
+            for m in self.measures:
+                if m.sources:
+                    raise InputError(f"measure '{m.name}': sources need a "
+                                     '[provenance] table in the run file')
         self.timelast = REAL(state.time)
         g = format_g
         nx, ny = state.top.shape
@@ -501,6 +526,10 @@ class Simulation:
             self.bs_layers.append(layer_counts(s.columns))
             self.layer_times.append(REAL(s.time))
         s.columns.write_sed(out, 'SED')
+        if self.cfg.provenance.on:
+            for t, name in enumerate(self.cfg.provenance.sources):
+                gw.write_grid(out, source_keyword(name),
+                              source_fraction(s.columns, t))
         for name, m in (('WAVE_ERG_MAP', s.wave_energy),
                         ('WAVE_ERGVX_MAP', s.wave_energy_x),
                         ('WAVE_ERGVY_MAP', s.wave_energy_y),

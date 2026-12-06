@@ -8,10 +8,12 @@ with the analog named in NOTE.md and writes output/summary.png: initial and
 final surface with the shorelines, deposit thickness and composition, and a
 west-east and a south-north section coloured by composition. Where the
 run wrote synthetic seismic (output/*.sgy) and wells (output/*.las) it also
-checks them and draws output/seismic.png; for an ensemble or calibration
-(ensemble.toml) it reports output/ensemble and draws output/summary.png.
-The measures and the figure come from sedarch_check.py, which works on any
-result.
+checks them and draws output/seismic.png; where it tracked provenance
+(PROV_ maps) it draws output/provenance.png: the deposit and the sections
+coloured by source, and the source logs of the wells. For an ensemble or
+calibration (ensemble.toml) it reports output/ensemble and draws
+output/summary.png. The measures and the figure come from sedarch_check.py,
+which works on any result.
 """
 
 from __future__ import annotations
@@ -39,7 +41,8 @@ SECTIONS = {'01_scree_apron': (5.2, 3.5), '15_halfgraben_lake': (5.0, 8.0),
             '33_detachment_fold_growth': (5.0, 9.0),
             '43_pelagic_drape_ccd': (5.0, 7.0),
             '45_salt_withdrawal_minibasins': (2.0, 12.5),
-            '52_synthetic_seismic_margin': (5.0, 11.5)}
+            '52_synthetic_seismic_margin': (5.0, 11.5),
+            '53_rift_provenance_fans': (5.0, 7.5)}
 
 
 # ------------------------------------------------------------- synthetics
@@ -276,6 +279,111 @@ def seismic_report(r, name, folder, path):
     plt.close(fig)
 
 
+# ------------------------------------------------------------- provenance
+
+SOURCE_COLORS = [(0.55, 0.55, 0.55), (0.15, 0.45, 0.85), (0.85, 0.35, 0.15),
+                 (0.20, 0.65, 0.30), (0.75, 0.25, 0.70), (0.95, 0.75, 0.15),
+                 (0.40, 0.80, 0.85), (0.50, 0.30, 0.10)]
+
+
+def source_colours(r, k_from=1):
+    """RGB of each deposit layer from the parts of its sources"""
+    cols = np.array([SOURCE_COLORS[i % len(SOURCE_COLORS)]
+                     for i in range(len(r.sources))])
+    f = r.prov[k_from:]
+    s = f.sum(axis=1, keepdims=True)
+    f = np.where(s > 0, f / np.where(s > 0, s, 1), 0)
+    return np.einsum('kixy,ic->kxyc', f, cols)
+
+
+def provenance_report(r, name, folder, path):
+    """Sources of the deposit: map and sections coloured by source, and
+    the source logs of the synthetic wells"""
+    import glob
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+
+    cs = r.cellside / 1000
+    ext = [0, r.nx * cs, 0, r.ny * cs]
+    xk, yk = np.arange(r.nx) * cs, np.arange(r.ny) * cs
+    th = np.clip(r.thickness(), 0, None)
+    tot = th.sum(0)
+    rgb = source_colours(r)
+    mean = (rgb * th[..., None]).sum(0) / np.maximum(tot, 1e-6)[..., None]
+    mean[tot < 0.2] = 1.0
+    wells = [read_las(p) for p in sorted(glob.glob(os.path.join(folder,
+                                                                '*.las')))]
+    print('  provenance (thickness-weighted parts of the deposit)')
+    for i, t in enumerate(r.sources):
+        part = (th * r.prov[1:, i]).sum(0) / np.maximum(tot, 1e-6)
+        big = tot > 1
+        main = (part > 0.5) & big
+        print(f'    {t:12s} main source over {main.sum() * cs * cs:.1f} km2'
+              + (f', max part {part[big].max():.2f}' if big.any() else ''))
+    for well, x, y, c in wells:
+        keys = [k for k in c if isinstance(c[k], np.ndarray) and
+                k.startswith('PROV_')]
+        ok = np.isfinite(c['VP'])
+        if not keys or not ok.any():
+            continue
+        s = sum(c[k][ok] for k in keys)
+        print(f'    well {well}: {c["BASE"]:.1f} m; ' + ', '.join(
+            f'{k[5:].lower()} {np.mean(c[k][ok]) * 100:.0f} %'
+            for k in keys) + f' (curves sum to 1 within '
+            f'{np.abs(s - 1).max():.1e})')
+
+    ysec, xsec = SECTIONS.get(name, (5.0, 8.0))
+    iy = min(int(round(ysec / cs)), r.ny - 1)
+    ix = min(int(round(xsec / cs)), r.nx - 1)
+    fig = plt.figure(figsize=(14, 9.5))
+    gs = fig.add_gridspec(2, 3, height_ratios=[1, 1])
+    a = fig.add_subplot(gs[0, 0])
+    a.imshow(np.transpose(mean, (1, 0, 2)), origin='lower', extent=ext,
+             aspect='equal')
+    a.contour(xk, yk, r.abs_top[-1].T, [r.sea[-1]], colors='k',
+              linewidths=1.0)
+    a.axhline(ysec, color='k', lw=0.8, ls='--')
+    a.axvline(xsec, color='k', lw=0.8, ls='--')
+    for well, x, y, c in wells:
+        a.plot(x / 1000, y / 1000, 'm^', ms=7)
+        a.text(x / 1000, y / 1000, ' ' + well, color='m', fontsize=7)
+    a.set_title('Source of the deposit (thickness-weighted)')
+    a.legend(handles=[Patch(color=SOURCE_COLORS[i % len(SOURCE_COLORS)],
+                            label=t) for i, t in enumerate(r.sources)],
+             loc='upper right', fontsize=7)
+    a = fig.add_subplot(gs[0, 1:])
+    _section(a, r, xk, r.surf[:, :, iy], rgb[:, :, iy],
+             f'West-east section at y = {ysec:g} km, coloured by source')
+    a = fig.add_subplot(gs[1, :2])
+    _section(a, r, yk, r.surf[:, ix, :], rgb[:, ix, :],
+             f'South-north section at x = {xsec:g} km, coloured by source')
+    a = fig.add_subplot(gs[1, 2])
+    for j, (well, x, y, c) in enumerate(wells):
+        keys = [k for k in c if isinstance(c[k], np.ndarray) and
+                k.startswith('PROV_')]
+        ok = np.isfinite(c['VP'])
+        left = np.full(ok.sum(), float(j))
+        for k in keys:
+            i = r.sources.index(k[5:].lower()) if k[5:].lower() in \
+                r.sources else 0
+            a.fill_betweenx(c['DEPT'][ok], left, left + c[k][ok] * 0.9,
+                            color=SOURCE_COLORS[i % len(SOURCE_COLORS)],
+                            step='mid', lw=0)
+            left = left + c[k][ok] * 0.9
+        a.text(j + 0.45, 0, well, ha='center', va='bottom', fontsize=8)
+    a.invert_yaxis()
+    a.set_xticks([])
+    a.set_ylabel('depth below the final surface (m)')
+    a.set_title('Source logs of the wells (PROV_ curves)')
+    title = open(os.path.join(HERE, name, 'run.toml')).readline()[2:].strip()
+    fig.suptitle(f'{name}: {title}', fontsize=13)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
 # ------------------------------------------------------------- ensembles
 
 # Short names of ensemble parameters for the figures
@@ -466,6 +574,9 @@ def main(argv):
         out = os.path.join(HERE, name, 'output')
         if any(f.endswith('.sgy') for f in os.listdir(out)):
             seismic_report(r, name, out, os.path.join(out, 'seismic.png'))
+        if r.prov is not None:
+            provenance_report(r, name, out,
+                              os.path.join(out, 'provenance.png'))
 
 
 if __name__ == '__main__':

@@ -68,7 +68,81 @@ def _trans_mean(sed, trans, nsed):
 
 
 @njit(cache=True)
+def _class_sum(sed, k, g):
+    s = REAL(0.0)
+    for t in range(g):
+        s = s + sed[k * g + t]
+    return s
+
+
+@njit(cache=True)
+def _move_part(sedto, sedfm, k, g, part):
+    moved = REAL(0.0)
+    for t in range(g):
+        i = k * g + t
+        x = sedfm[i] * part
+        sedfm[i] = sedfm[i] - x
+        sedto[i] = sedto[i] + x
+        moved = moved + x
+    return moved
+
+
+@njit(cache=True)
+def _move_all(sedto, sedfm, k, g):
+    moved = REAL(0.0)
+    for t in range(g):
+        i = k * g + t
+        sedto[i] = sedto[i] + sedfm[i]
+        moved = moved + sedfm[i]
+        sedfm[i] = REAL(0.0)
+    return moved
+
+
+@njit(cache=True)
+def _trans_mean_groups(sed, trans, nsed, g):
+    nclass = nsed // g
+    total = _sum(sed, nsed)
+    fnum = REAL(1.0)
+    fdenom = REAL(0.0)
+    for k in range(nclass):
+        fnum = fnum * trans[k * g]
+        cs = _class_sum(sed, k, g)
+        term = cs / total if total > 0 else cs
+        for j in range(nclass):
+            if j != k:
+                term = term * trans[j * g]
+        fdenom = fdenom + term
+    if fnum == 0:
+        return REAL(0.0)
+    if fdenom <= 0:
+        return REAL(0.0)
+    return fnum / fdenom
+
+
+@njit(cache=True)
+def _remove_groups(top, load, equiv, trans, iord, g):
+    transferred = REAL(0.0)
+    ind = iord.shape[0]
+    while ind != 0 and equiv > 0:
+        ind -= 1
+        k = iord[ind]
+        tr = trans[k * g]
+        have = _class_sum(top, k, g)
+        if have / tr > equiv:
+            transferred = transferred - _move_part(load, top, k, g,
+                                                   equiv * tr / have)
+            equiv = REAL(0.0)
+            break
+        equiv = equiv - have / tr
+        transferred = transferred - _move_all(load, top, k, g)
+    return transferred, equiv
+
+
+@njit(cache=True)
 def _remove(top, load, equiv, trans, iord, nsed):
+    if iord.shape[0] < nsed:  # Provenance groups
+        return _remove_groups(top, load, equiv, trans, iord,
+                              nsed // iord.shape[0])
     transferred = REAL(0.0)
     ind = nsed
     while ind != 0 and equiv > 0:
@@ -118,7 +192,11 @@ def _erode(col, nlay, load, equiv, trans, iord, nsed, erodmax):
         thick = _sum(sed, nsed)
         if eqthick > equiv:
             if layer == 0:
-                transmean = _trans_mean(sed, trans, nsed)
+                if iord.shape[0] < nsed:
+                    transmean = _trans_mean_groups(sed, trans, nsed,
+                                                   nsed // iord.shape[0])
+                else:
+                    transmean = _trans_mean(sed, trans, nsed)
                 totalload = equiv * transmean
                 if -(transferred - totalload) > erodmax:
                     totalload = erodmax + transferred

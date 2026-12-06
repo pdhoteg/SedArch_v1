@@ -2144,6 +2144,73 @@ def synthetic_seismic_margin():
         '[[well]]\nname = "W3_slope"\nx = 14000\ny = 5000\n')
 
 
+
+# Provenance: every sediment entry point is a named source; the result maps
+# the part of the deposit that came from each
+@example
+def rift_provenance_fans():
+    z = profile([0, 5.8, 6.3, 12, 16], [70, 45, -25, -6, 12]) + \
+        noise(0.4, 53, 6)                     # footwall west, dip slope east
+    trace = [[6000, 0], [6200, 5000], [6000, 10000]]
+    src = [[11000, 9800, 300, 0.00004, 0.0002, 0.0003],   # axial river
+           [5500, 3000, 100, 0.0001, 0.00006, 0.00002],   # footwall fans
+           [5500, 7000, 100, 0.0001, 0.00006, 0.00002],
+           [14500, 5000, 200, 0.0, 0.0003, 0.0003]]       # dip-slope stream
+    return dict(
+        title='Rift provenance fans: footwall, axial and dip-slope supply',
+        process='a marine half-graben on a normal border fault fed from '
+                'three sides: gravelly fans off the footwall, an axial '
+                'river from the north and a small stream down the '
+                'hanging-wall dip slope; the eroded footwall bedrock is a '
+                'fourth source. [provenance] names the sources and the '
+                'result maps the part of the deposit from each; two '
+                'synthetic wells log the sources with depth',
+        analog='footwall fan deltas and axial deltas of the Gulf of Corinth '
+               'rift (Greece) and the Gulf of Suez rift (Egypt), where '
+               'clast and heavy-mineral provenance separates footwall from '
+               'axial supply',
+        check='The border fault drops the hanging wall by up to 72 m and '
+              'the trough fills with a wedge of up to 63 m (0.82 km3 of '
+              'deposit, 33 % gravel). The log gives the source of the '
+              'deposit: bedrock 0.445 km3 (54 %: the footwall scarp and '
+              'the dip slope eroded and reworked), footwall fans 0.234 '
+              'km3 (29 %), axial river 0.105 km3 (13 %), dip-slope stream '
+              '0.036 km3 (4 %); check_examples.py finds the same parts '
+              'from the PROV_ maps of each step (within 1 %) and that they '
+              'sum to 1 (within 3e-7). In provenance.png the sections show '
+              'the fill starting with reworked bedrock and dip-slope sand, '
+              'then footwall gravel along the fault interfingering with '
+              'axial sand that spreads south from the north end of the '
+              'trough. The wells log the sources with depth (PROV_ curves): '
+              'W1_fault, 48.6 m, mostly footwall (51 %) with axial (17 %), '
+              'bedrock (19 %) and dip-slope (13 %) beds; W2_axial, 18.1 m, '
+              'axial 31 %, footwall 42 %. Run without [provenance] the '
+              'model is the same to roundoff (channel paths, sensitive to '
+              'roundoff, move a little); a [[measure]] with sources = '
+              '"axial" gives 0.1046 km3, as the log.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.3, 0.4, 0.3]) + _time(2, 50, 0) +
+        _disp(0.03) +
+        _channel(src, rework=0.1,
+                 comment='axial river, footwall fans, dip-slope stream') +
+        _fault(1.0, trace, 'border fault', type='"normal"', dip=60,
+               hw_side='1  # hanging wall east of the trace',
+               hw_decay=4000, fw_decay=1500, fw_ratio=0.2,
+               taper='"elliptical"') +
+        '[provenance]  # names of the sources (same name: one source)\n'
+        'basement = "bedrock"  # the basement and what is eroded from it\n'
+        'channel = ["axial", "footwall", "footwall", "dipslope"]  # in the '
+        'order of the channel sources\n' +
+        _compaction([0.40, 0.45, 0.70], [2000, 1500, 500]) +
+        _synthetic([5500, 5500, 3500], [2650, 2650, 2700], 120, 0.5,
+                   'after the run: wells logging the sources') +
+        '[[well]]  # hanging wall next to the fault\nname = "W1_fault"\n'
+        'x = 6800\ny = 5000\n'
+        '[[well]]  # axial delta\nname = "W2_axial"\nx = 7800\n'
+        'y = 8500\n')
+
+
 @example
 def delta_supply_ensemble():
     z = _shelf(50, depth=30.0)
@@ -2406,7 +2473,8 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'salt_withdrawal_minibasins', 'backstripped_shelf_margin',
          'cuesta_scarp_retreat', 'carbonate_factory_ramp',
          'cemented_platform_top', 'delta_supply_ensemble',
-         'delta_calibration', 'synthetic_seismic_margin']
+         'delta_calibration', 'synthetic_seismic_margin',
+         'rift_provenance_fans']
 
 
 def folder(i, name):

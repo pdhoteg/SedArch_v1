@@ -157,6 +157,8 @@ class Result:
                 cur['top'] = v
             elif k.startswith('SED') and k[3:].isdigit():
                 cur['sed'].append(v)
+            elif k.startswith('PROV_'):
+                cur.setdefault('prov', {})[k[5:].lower()] = v
             elif k == 'TECTONICS':
                 cur['tect'] = v
             elif k == 'FAULT_THROW':
@@ -235,6 +237,21 @@ class Result:
                 sy = np.clip(iy - np.floor(self.dy[k] / self.cellside + 0.5)
                              .astype(int), 0, ny - 1)
                 self.frac[k] = self.frac[k][:, sx, sy]
+        # Provenance: part of each layer from each source (as frac)
+        self.sources = list(steps[-1].get('prov', {}))
+        self.prov = None
+        if self.sources and all('prov' in s for s in steps[1:]):
+            self.prov = np.array([[s['prov'][t] for t in self.sources]
+                                  if 'prov' in s else
+                                  np.zeros((len(self.sources), nx, ny))
+                                  for s in steps])  # (n, nsrc, nx, ny)
+            if self.lateral:
+                for k in range(n):
+                    sx = np.clip(ix - np.floor(self.dx[k] / self.cellside +
+                                               0.5).astype(int), 0, nx - 1)
+                    sy = np.clip(iy - np.floor(self.dy[k] / self.cellside +
+                                               0.5).astype(int), 0, ny - 1)
+                    self.prov[k] = self.prov[k][:, sx, sy]
         self.sea = np.array([s.get('sea', 0.0) for s in steps])
         # TOC of the deposit of each step ([organic]), (n, nx, ny)
         self.toc = np.array([s['toc'] for s in steps]) \
@@ -287,6 +304,16 @@ def measures(r):
         'max deposit thickness (m)': f'{tot.max():.1f}',
         'composition': ', '.join(f'{n} {p * 100:.0f} %' for n, p in comp),
     }
+    if r.prov is not None:
+        part = [(t, (th.clip(0) * r.prov[1:, i]).sum() * cs * cs)
+                for i, t in enumerate(r.sources)]
+        m['provenance (km3, part)'] = ', '.join(
+            f'{t} {v / 1e9:.3f} ({v / vol * 100:.0f} %)' if vol else t
+            for t, v in part)
+        s = r.prov[1:].sum(axis=1)
+        dep = th > 0.01
+        m['provenance parts sum to 1'] = \
+            f'within {np.abs(s[dep] - 1).max():.1e}' if dep.any() else 'n/a'
     s0 = shoreline_x(r.abs_top[0], r.sea[0], cs)
     s1 = shoreline_x(r.abs_top[-1], r.sea[-1], cs)
     if np.isfinite(s0) and np.isfinite(s1):

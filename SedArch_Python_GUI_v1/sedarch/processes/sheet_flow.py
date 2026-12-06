@@ -340,7 +340,7 @@ def _overland(top, sed, nlay, trans, iord, nsed, nx, ny, cellside, duration,
             if load_eq > capacity_eq:
                 excess = load_eq - capacity_eq
                 tr, _ = col_deposit(col[nl - 1], load, excess, maxinc, trans,
-                                    nsed)
+                                    nsed, nsed // iord.shape[0])
                 top[i] = top[i] + tr
             elif capacity_eq > load_eq:
                 limit = maxinc

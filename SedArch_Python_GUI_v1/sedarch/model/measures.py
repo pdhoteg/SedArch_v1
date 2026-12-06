@@ -4,6 +4,7 @@ over a region of the grid, written to measures.csv next to the result. Used
 by the ensemble runner (model/ensemble.py) to compare its members.
 
     thickness         mean thickness (m) of the deposit (of the sediments
+                      listed, default all, and of the [provenance] sources
                       listed, default all) over the region
     volume            volume (km3) of the deposit (of the sediments listed)
     fraction          part of the deposit made of the sediments listed
@@ -53,6 +54,7 @@ class Measure:
     name: str = ''
     kind: str = ''
     sediments: list = field(default_factory=list)  # From 1; empty: all
+    sources: list = field(default_factory=list)  # [provenance]; empty: all
     cutoff: REAL = REAL(0.5)
     side: str = 'west'  # shoreline: from
     has_x: bool = False
@@ -114,6 +116,13 @@ def read_measures(root, folder='') -> list[Measure]:
                         raise InputError(f'{e.where()}: sediments are '
                                          'numbered from 1')
                     m.sediments.append(int(s))
+            elif k == 'sources':
+                for e in (v.items if v.is_array() else [v]):
+                    if not e.is_string():
+                        raise InputError(f'{e.where()}: sources must be a '
+                                         'name or an array of names (of '
+                                         '[provenance] sources)')
+                    m.sources.append(e.text)
             elif k == 'cutoff':
                 m.cutoff = _number(v, k)
             elif k == 'x':
@@ -125,7 +134,7 @@ def read_measures(root, folder='') -> list[Measure]:
             else:
                 raise InputError(
                     f"{v.where()}: unknown key '{k}' in [[measure]] (name, "
-                    'kind, sediments, cutoff, from, map, x, y)')
+                    'kind, sediments, sources, cutoff, from, map, x, y)')
         if not m.name or not m.kind:
             raise InputError(f'{t.where()}: a [[measure]] needs name and '
                              'kind')

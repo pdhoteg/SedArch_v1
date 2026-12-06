@@ -110,10 +110,12 @@ def clastic_thickness(columns, groups, nx, ny):
     above the basement, at each node"""
     nsed = SedColumn.nsed
     grown = np.zeros(nsed, np.bool_)
+    ng = SedColumn.ngroup  # All copies of a grown class
     for g in groups:
         id1 = int(REAL(g.sed_id) + REAL(0.5)) - 1
         if 0 <= id1 < nsed:
-            grown[id1] = True
+            for t in range(ng):
+                grown[id1 // ng * ng + t] = True
     p = Packed(columns)
     thick = np.zeros((nx, ny), REAL)
     _clastic(p.sed, p.nlay, nsed, grown, nx, ny, thick)

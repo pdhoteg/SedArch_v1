@@ -35,6 +35,7 @@ to build, run, visualise and compare simulations.
 | **Processes** | Dispersion · Channels (rework, sub-basins) · Growth (water clarity, carbonate factory presets) · Waves · Wave currents · Sheet flow · Tides · Stream power (orographic rain) · Bedrock units · Hillslope diffusion · Pelagic rain · Slope failure · Karst · Cementation · Organic matter (TOC) · Sea level · Tectonics · Faults (linkage, lateral motion, fold profiles, folding of buried layers, thrust stacking, thrust sequences) · Salt · Flexure · Thermal subsidence · Compaction · Backstripping |
 | **Ensembles and calibration** | one run file run many times with some of its values changed (Latin hypercube, grid, Morris or a list), several at a time; measures of each member (thickness, volume, sand fraction, net-to-gross, shoreline, misfit to an observed isopach or horizon) and which values they depend on most (Morris mu* and sigma, rank correlation); calibration to observations by a Nelder–Mead simplex search |
 | **Synthetic seismic and wells** | after the run, the deposits turned into porosity, velocity and density (rock physics per sediment) and written as synthetic seismic lines or volumes (SEG-Y, normal incidence, Ricker wavelet) and well logs (LAS: porosity, velocity, density, impedance, age, lithology and the synthetic trace) |
+| **Provenance** | sediment tagged by where it came from (the basement and what is eroded from it, each channel source, growth, pelagic rain, bedrock units; named sources): maps of the part of each step's deposit from each source, source volumes in the log, source logs in the synthetic wells and measures per source |
 | **Input** | TOML run files; maps as `.grid`; bathymetry import from X Y Z points or IRAP grids |
 | **Output** | `.grid` (text) or `.gridb` (binary) results, with optional erosion and exhumation maps; synthetic seismic (`.sgy`) and wells (`.las`); ensemble measures and sensitivity (`.csv`); PNG export at 200 dpi |
 | **GUI** | PySide6 (Qt 6): TOML editor with curve editors, runner with live preview, batch runs, result check against the expected result, viewer, run comparison |
@@ -100,7 +101,8 @@ SedArch_Python_GUI_v1/
 ├── sedarch/                # simulation engine
 │   ├── cli.py, __main__.py # command line: python -m sedarch run.toml
 │   ├── model/              # Simulation (step loop), ModelInput (parameters),
-│   │                       # measures, ensembles and calibration, synthetics
+│   │                       # measures, ensembles and calibration, synthetics,
+│   │                       # provenance
 │   ├── io/                 # TOML reader, .grid / .gridb reading and writing,
 │   │                       # SEG-Y and LAS files
 │   ├── core/               # sediment columns, grid operations, geometry
@@ -307,7 +309,7 @@ See [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) for the complete reference.
 
 ## Examples
 
-[`examples/`](examples/README.md) holds 52 runs (160 × 100 nodes of 100 m, most of them
+[`examples/`](examples/README.md) holds 53 runs (160 × 100 nodes of 100 m, most of them
 50 steps of 2 ka), one per classic depositional setting, each with its nearest real-world
 analog and what to check:
 
@@ -322,11 +324,13 @@ analog and what to check:
 | Sea level | forced regression · transgression · highstand–lowstand cycles · incised valley fill |
 | Ensembles and calibration | delta supply ensemble (what moves the shoreline) · delta calibration (supply, subsidence and sea level from observations) |
 | Seismic and wells | synthetic seismic margin (shelf-margin clinoforms in SEG-Y lines and LAS wells) |
+| Provenance | rift provenance fans (footwall fans, axial river and dip-slope stream tracked in the fill of a half-graben) |
 
 Each folder holds the run file, its maps and curves, a note, and the result with a summary
 figure (`output/summary.png`: maps, thickness, composition and two sections; for the
 ensemble examples `members.csv` and `sensitivity.csv` or `best.csv`; with synthetics also
-the `.sgy` and `.las` files and `output/seismic.png`).
+the `.sgy` and `.las` files and `output/seismic.png`; with provenance
+`output/provenance.png`).
 `examples/check_examples.py` prints measures to compare with the analog. See
 [`examples/README.md`](examples/README.md) for the full table, run times and how to run them.
 
@@ -364,8 +368,9 @@ sand fraction, ...) to `examples/50_delta_supply_ensemble/output/ensemble/`. The
 searches the sand supply, subsidence and sea level that fit observations of the same delta
 (sand fraction, shoreline, an isopach and a horizon map) and writes the best fit to
 `best.csv`. Add `[synthetic]` with `[[seismic]]` lines and `[[well]]` logs to a run file
-(example 52) to look at its result as seismic and wells in any seismic or log viewer. See
-section 7 and 4n of [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md).
+(example 52) to look at its result as seismic and wells in any seismic or log viewer, and
+`[provenance]` with names for the sources (example 53) to see where the deposit came from
+in the `PROV_<NAME>` maps. See section 7, 4n and 4o of [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md).
 
 The engine can also be used from Python, with a callback after every step (see
 [`docs/ENGINE.md`](docs/ENGINE.md)):

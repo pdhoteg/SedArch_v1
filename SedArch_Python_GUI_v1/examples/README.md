@@ -70,6 +70,7 @@ All examples use the same grid and time span:
 | [50_delta_supply_ensemble](50_delta_supply_ensemble/NOTE.md) | **Delta supply ensemble**: 40 runs of a shelf delta, which value moves the shoreline | Dispersion · Channels · Tectonics · Ensemble (Morris method; measures) | supply versus accommodation in shelf deltas (Holocene Rhône and Ebro) |
 | [51_delta_calibration](51_delta_calibration/NOTE.md) | **Delta calibration**: sand supply, subsidence and sea level of the same delta found again from its sand fraction, shoreline, isopach and top surface (a twin experiment) | Dispersion · Channels · Tectonics · Calibration (Nelder–Mead; misfit maps) | calibration of forward models to wells and seismic horizons |
 | [52_synthetic_seismic_margin](52_synthetic_seismic_margin/NOTE.md) | **Synthetic seismic margin**: a shelf-margin delta through two sea-level cycles, seen as a high-resolution seismic dip line and strike line (SEG-Y) and three wells (LAS) | Dispersion · Channels · Waves · Tectonics · Compaction · Synthetic seismic and wells | high-resolution seismic of the Late Quaternary shelf-margin wedges of the Gulf of Lions |
+| [53_rift_provenance_fans](53_rift_provenance_fans/NOTE.md) | **Rift provenance fans**: a marine half-graben fed by footwall fans, an axial river and a dip-slope stream, the sediment of each (and the eroded bedrock) tracked as a named source; two wells log the sources with depth | Dispersion · Channels · Faults · Compaction · Provenance · Synthetic wells | footwall fan deltas and axial deltas of the Gulf of Corinth and Gulf of Suez rifts |
 
 Each folder holds:
 
@@ -80,7 +81,7 @@ Each folder holds:
 | `curves/*.toml` | Dispersion, carbonate and sea-level curves |
 | `NOTE.md` | Setting, nearest analog and what to check |
 | `ensemble.toml` | (50 and 51 only) The ensemble of the run file: its parameters and measures (51: and the observed targets) |
-| `output/` | The result (`result.gridb`), the run log (`run.log`) and the summary figure (`summary.png`); for 52 also the synthetic seismic (`*.sgy`), wells (`*.las`) and their figure (`seismic.png`); for 50 and 51 the members (`ensemble/members.csv`, `ensemble/sensitivity.csv` or `ensemble/best.csv`, `ensemble/member_*/`) instead of a result |
+| `output/` | The result (`result.gridb`), the run log (`run.log`) and the summary figure (`summary.png`); for 52 also the synthetic seismic (`*.sgy`), wells (`*.las`) and their figure (`seismic.png`); for 53 the wells and the provenance figure (`provenance.png`); for 50 and 51 the members (`ensemble/members.csv`, `ensemble/sensitivity.csv` or `ensemble/best.csv`, `ensemble/member_*/`) instead of a result |
 
 ## Running
 
@@ -210,6 +211,17 @@ Without names it rebuilds all 49.
   exploration band (`--set synthetic.frequency=30 --set
   synthetic.sample_interval=2`), the 46 m at the slope well show as three
   or four broad loops instead of its beds.
+- `53_rift_provenance_fans` names its sources in `[provenance]`: the
+  basement (`bedrock`: the footwall scarp and dip slope eroded and
+  reworked), the axial river, the two footwall fans (one name, one
+  source) and the dip-slope stream. The result adds `PROV_BEDROCK`,
+  `PROV_AXIAL`, `PROV_FOOTWALL` and `PROV_DIPSLOPE` to every step, the
+  wells `PROV_` curves, and the log the volume of each source.
+  `check_examples.py` draws `output/provenance.png` (the deposit and the
+  sections coloured by source, the source logs of the wells). Removing
+  `[provenance]` gives the same run to roundoff (the channel paths,
+  sensitive to roundoff, move a little). Try `--measures` with a
+  `[[measure]]` that has `sources = "axial"`.
 - The cemented grains of `49_cemented_platform_top` are a class of their own
   (SED5) with a diameter of 10 m, so that transport hardly moves them; the
   result layers keep the composition they had when written, so the cement
