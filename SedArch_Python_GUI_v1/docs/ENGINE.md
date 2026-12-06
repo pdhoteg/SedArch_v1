@@ -61,6 +61,7 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `model/checkpoint.py` | `[checkpoint]` and `--restart`: checkpoint file (header, hashes of the result written so far and of the state), the state saved as a pickle read back only with sedarch, numpy and plain Python types |
 | `model/stability.py` | `Stability`: the increments, diffusion numbers and caps of every explicit scheme (`[stability]`), the table and warnings at the end of the log |
 | `model/provenance.py` | `[provenance]`: names of the sources, per-sediment settings turned into per-copy settings, `PROV_<NAME>` maps and source volumes |
+| `model/sequence.py` | `[sequence]`: the sea (water joined to the grid edge), land area and shoreline length (marching squares) in every step, the move and relative sea-level change, the systems tract and key surface; `ACCOMMODATION`, `A_TO_S`, `SYSTEMS_TRACT`; `sequence.csv` and the table in the log |
 | `model/horizons.py` | `Horizons`: written surfaces lowered by compaction, folded with the buried layers and moved with the columns; `HORIZON_SHIFT`, `HORIZON_DX`, `HORIZON_DY` |
 | **io/** | |
 | `io/toml.py` | small TOML reader |
@@ -71,7 +72,8 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `io/grid_writer.py` | `.grid` text output (`.gridb` through `gridb.py`) |
 | `io/gridb.py` | binary results; `gridb_to_text` |
 | `io/surface_names.py` | `BATHYMETRY`, `SURFACE_<time>` |
-| `io/surface_import.py` | bathymetry from scattered points or an IRAP grid |
+| `io/surface_import.py` | bathymetry, horizons and fault traces from interpretation files in world coordinates: scattered points, IRAP grids, fault sticks and trace tables |
+| `io/result_export.py` | `export` of a result: ParaView (`.pvd`, `.vts`), NetCDF (`.nc`), Eclipse corner-point grid (`.grdecl`), ZMAP+ and CPS-3 horizon grids, `.csv` and `.xyz` tables |
 | `io/seismic_files.py` | SEG-Y and LAS writers |
 | `io/numbers.py` | reading numbers, `%g` output |
 | **core/** | |
@@ -155,6 +157,13 @@ when it has groups). Each step:
    `FAULT_BURIED`, `FLEX_DEFLECTION`, `THERMAL_SUBS` and, with `[maps]
    erosion = true`, `EROSION` (what the transport took off the surface in
    the step) and `EXHUMATION` (its sum since the start);
+   with `[budget]`, before the step is written, the rows of the step go to
+   `budget.csv`: after every process the volume of each grain class above
+   the basement is summed (`class_inventory`) and its change added to the
+   row of the process; with `[sequence]`, the shoreline, tract and key
+   surface of the step are found from the surface at the start and the
+   end of the step, and `ACCOMMODATION`, `A_TO_S` and `SYSTEMS_TRACT` are
+   written after `FACIES`;
 7. with `[checkpoint]`, writes the checkpoint of the step when it is due
    (`<result>_<step>.ckpt`); with `[stability]` on_limit = "stop", ends
    the run when a cap of increments or passes cut a call short.
@@ -173,9 +182,12 @@ which each process raised and lowered the surface and, with `[provenance]`,
 the volume of each source in the deposit, with `[[facies]]`,
 `NET_TO_GROSS`, `NET_THICKNESS`, `CONNECTED_FRACTION` and `NET_BODY` are
 written and the log shows the volume of each facies and the net bodies,
+with `[budget]` the log shows the run totals of each grain class by process, with
+`[sequence]` the table of the tracts and key surfaces,
 the log ends with the stability table of the explicit schemes, the measures
 (`--measures`, `measures.csv`) and the synthetic seismic and wells
-(`[synthetic]`, `.sgy` and `.las` beside the result) are written, and the
+(`[synthetic]`, `.sgy` and `.las` beside the result) are written, the result
+is exported (`export`: `.pvd`, `.nc`, `.grdecl`, ...), and the
 `postprocess` command, if any, is run.
 
 A new transport process is a `Process` subclass in `model/processes.py`

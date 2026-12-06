@@ -57,12 +57,12 @@ kind = "volume"
 # values): about 3 m
 [[target]]
 measure = "sand_fraction"
-value = 0.285568
+value = 0.281419
 sigma = 0.005
 
 [[target]]
 measure = "shoreline_km"
-value = 3.935
+value = 3.855
 sigma = 0.2
 
 [[target]]

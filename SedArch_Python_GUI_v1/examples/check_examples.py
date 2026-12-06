@@ -14,7 +14,14 @@ coloured by source, and the source logs of the wells; where it classed
 facies (FACIES maps) it draws output/facies.png: net-to-gross, the part of
 the net in the largest body, the facies logs of the wells and sections by
 facies and by net body. Where the run wrote checkpoints (output/*.ckpt) it
-lists them and checks their headers. For an ensemble or
+lists them and checks their headers. Where it exported the reservoir
+formats (output/model.grdecl, ...) it reads them back, compares them with
+the result and draws output/reservoir.png; where it wrote a sediment budget
+(output/budget.csv) it checks it against the log and the layers and draws
+output/budget.png; where it imported an interpretation (interpretation/)
+it places the files on the grid again and draws output/imported.png; where
+it measured systems tracts (output/sequence.csv) it checks them and draws
+output/sequence.png. For an ensemble or
 calibration (ensemble.toml) it reports output/ensemble and draws
 output/summary.png. The measures and the figure come from sedarch_check.py,
 which works on any result.
@@ -32,6 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 from sedarch_check import (Result, measures, figure, colours,  # noqa: E402
+                           read_gridb,
                            _section, TYPE_COLORS)
 
 # Section lines: (west-east row y in km, south-north column x in km)
@@ -48,7 +56,11 @@ SECTIONS = {'01_scree_apron': (5.2, 3.5), '15_halfgraben_lake': (5.0, 8.0),
             '52_synthetic_seismic_margin': (5.0, 11.5),
             '53_rift_provenance_fans': (5.0, 7.5),
             '54_shoreface_facies_cycles': (5.0, 8.5),
-            '55_gulf_rift_checkpoints': (5.2, 6.2)}
+            '55_gulf_rift_checkpoints': (5.2, 6.2),
+            '57_deltaic_reservoir_export': (7.5, 8.0),
+            '58_shelf_sediment_budget': (5.0, 5.0),
+            '59_imported_fault_interpretation': (5.0, 5.0),
+            '60_shelf_systems_tracts': (5.0, 5.0)}
 
 
 # ------------------------------------------------------------- synthetics
@@ -807,6 +819,701 @@ def checkpoint_report(name, folder):
               f'{"ok" if ok else "BAD"}')
 
 
+def _edge_joined(wet):
+    """Nodes of wet joined to the grid edge (through side neighbours)"""
+    sea = np.zeros_like(wet)
+    sea[0], sea[-1], sea[:, 0], sea[:, -1] = (wet[0], wet[-1], wet[:, 0],
+                                              wet[:, -1])
+    while True:
+        grow = sea.copy()
+        grow[1:] |= sea[:-1]
+        grow[:-1] |= sea[1:]
+        grow[:, 1:] |= sea[:, :-1]
+        grow[:, :-1] |= sea[:, 1:]
+        grow &= wet
+        if (grow == sea).all():
+            return sea
+        sea = grow
+
+
+def read_grdecl(path):
+    """Keywords of an Eclipse grid file: {name: numpy array} (n*v runs
+    expanded; comments and MAPUNITS/GRIDUNIT skipped)"""
+    out, name, vals = {}, None, []
+    with open(path) as f:
+        for line in f:
+            line = line.split('--')[0].strip()
+            if not line:
+                continue
+            for tok in line.split():
+                if name is None:
+                    name, vals = tok, []
+                elif tok == '/':
+                    if name not in ('MAPUNITS', 'GRIDUNIT'):
+                        out[name] = np.array(vals, dtype=float)
+                    name = None
+                elif name in ('MAPUNITS', 'GRIDUNIT'):
+                    continue
+                elif '*' in tok:
+                    n, v = tok.split('*')
+                    vals += [float(v)] * int(n)
+                else:
+                    try:
+                        vals.append(float(tok))
+                    except ValueError:             # SPECGRID F
+                        pass
+    return out
+
+
+def read_zmap(path):
+    """A ZMAP+ grid: (x0, x1, y0, y1, z (nx, ny))"""
+    with open(path) as f:
+        lines = [ln for ln in f if not ln.startswith('!')]
+    head = [ln.strip() for ln in lines[:5]]
+    null = float(head[1].split(',')[1])
+    nr, nc, x0, x1, y0, y1 = [float(v) for v in head[2].split(',')]
+    nr, nc = int(nr), int(nc)
+    v = np.array(' '.join(lines[5:]).split(), dtype=float)
+    z = v.reshape(nc, nr)[:, ::-1]                 # columns from the north
+    z[z == null] = np.nan
+    return x0, x1, y0, y1, z
+
+
+def read_cps(path):
+    """A CPS-3 grid: (limits, z (nx, ny))"""
+    with open(path) as f:
+        lines = f.readlines()
+    lim = [float(v) for v in lines[2].split()[1:]]
+    nr, nc = [int(v) for v in lines[3].split()[1:]]
+    v = np.array(' '.join(lines[6:]).split(), dtype=float)
+    z = v.reshape(nr, nc)[::-1].T                  # rows from the north
+    return lim, z
+
+
+def export_report(r, name, folder, path):
+    """Reservoir export: reads the corner-point grid, the ZMAP+, CPS-3,
+    XYZ and CSV files back and compares them with the result: corner
+    depths, active cells, porosity (Athy law again from the grain
+    fractions and depths), facies, net and sources; draws a section of
+    the grid by porosity and by net, and the top horizon of the ZMAP+"""
+    import csv
+    import tomllib
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    with open(os.path.join(HERE, name, 'run.toml'), 'rb') as f:
+        run = tomllib.load(f)
+    g = read_grdecl(os.path.join(folder, 'model.grdecl'))
+    nx, ny, nz = [int(v) for v in g['SPECGRID'][:3]]
+    n = len(r.steps) - 1
+    area = r.cellside ** 2
+    print(f'  corner-point grid: {nx} x {ny} x {nz} cells '
+          f'({nx * ny * nz} cells; result {r.nx} x {r.ny}, {n} steps)')
+    surf = r.surf                                  # (n+1, nx, ny)
+
+    # Corner depths: the mean of the horizon at the nodes around a corner
+    pad = np.pad(surf, ((0, 0), (1, 1), (1, 1)), mode='edge')
+    cnt = np.pad(np.ones((r.nx, r.ny)), 1)
+    s4 = (pad[:, :-1, :-1] * cnt[:-1, :-1] + pad[:, 1:, :-1] * cnt[1:, :-1] +
+          pad[:, :-1, 1:] * cnt[:-1, 1:] + pad[:, 1:, 1:] * cnt[1:, 1:])
+    c4 = cnt[:-1, :-1] + cnt[1:, :-1] + cnt[:-1, 1:] + cnt[1:, 1:]
+    corner = -s4 / c4                              # (n+1, nx+1, ny+1)
+    zc = g['ZCORN'].reshape(nz, 2, ny, 2, nx, 2)   # K, face, J, side, I, e
+    worst = 0.0
+    neg = 0
+    for K in range(nz):
+        L = nz - K
+        for face, h in ((0, L), (1, L - 1)):
+            for side in (0, 1):
+                for e in (0, 1):
+                    want = corner[h][e:e + nx, side:side + ny].T  # (J, I)
+                    worst = max(worst, np.abs(zc[K, face, :, side, :, e] -
+                                              want).max())
+        neg += int((zc[K, 1] < zc[K, 0] - 1e-3).sum())
+    print(f'  ZCORN: corner depths within {worst:.4f} m of the mean of the '
+          f'horizons around them; {neg} corners with the base above the top')
+
+    th = np.diff(surf, axis=0)                     # (n, nx, ny)
+    def cells(key):                                # (n, nx, ny), layer order
+        a = g[key].reshape(nz, ny, nx)[::-1]
+        return np.transpose(a, (0, 2, 1))
+    act = cells('ACTNUM') > 0
+    want = th >= 0.01
+    vol = (th * act).sum() * area / 1e9
+    print(f'  ACTNUM: {act.sum()} active cells, {(act == want).mean():.2%} '
+          f'as layers of 1 cm or more; their volume {vol:.4f} km3 of '
+          f'{np.clip(th, 0, None).sum() * area / 1e9:.4f} km3 deposited')
+    # Bulk volume of the corner-point cells (corner thicknesses)
+    cth = (zc[:, 1] - zc[:, 0]).mean(axis=(2, 4))  # (K, J, I)
+    print(f'  corner-point bulk volume {cth.sum() * area / 1e9:.4f} km3')
+
+    # Porosity: Athy law of [compaction] over the layer, from the grain
+    # fractions of the step's deposit and its depth below the top
+    comp = run['compaction']
+    phi0 = np.array(comp['porosity'], float)
+    c = np.array(comp['decay_length'], float)
+    top = surf[-1]
+    phi = np.zeros((n, r.nx, r.ny))
+    for L in range(1, n + 1):
+        a = np.maximum(top - surf[L], 0)
+        b = np.maximum(top - surf[L - 1], 0)
+        f = r.frac[L]                              # (nsed, nx, ny)
+        num = np.zeros((r.nx, r.ny))
+        for i in range(len(phi0)):
+            d = np.where(b - a > 1e-6, b - a, 1.0)
+            p = np.where(b - a > 1e-6, phi0[i] * c[i] / d *
+                         (np.exp(-a / c[i]) - np.exp(-b / c[i])),
+                         phi0[i] * np.exp(-a / c[i]))
+            num += f[i] * p
+        tot = f.sum(axis=0)
+        phi[L - 1] = np.where(tot > 0, num / np.where(tot > 0, tot, 1), 0)
+    poro = cells('PORO')
+    dp = np.abs(poro - phi)[act].max()
+    pv = (poro * th * act).sum() * area / 1e9
+    print(f'  PORO: within {dp:.5f} of the Athy law again; '
+          f'{poro[act].min():.3f} to {poro[act].max():.3f}, pore volume '
+          f'{pv:.4f} km3 (mean {pv / vol:.3f})')
+
+    # Facies, net and sources against the result
+    fac = cells('FACIES')
+    same = (fac[act] == r.facies[1:][act].round()).mean()
+    ntg = cells('NTG')
+    net = (ntg * th * act).sum() * area / 1e9
+    body = cells('NETBODY')
+    bsame = (body[act] == np.asarray(r.body)[act]).mean()
+    print(f'  FACIES as in the result in {same:.2%} of the active cells; '
+          f'NTG: net {net:.4f} km3, net-to-gross {net / vol:.3f}; NETBODY '
+          f'as NET_BODY in {bsame:.2%}')
+    if r.prov is not None:
+        dprov = max(np.abs(cells(f'PROV{t + 1}') - r.prov[1:, t])[act].max()
+                    for t in range(len(r.sources)))
+        print(f'  PROV1..{len(r.sources)} ({", ".join(r.sources)}) within '
+              f'{dprov:.5f} of the PROV_ maps')
+
+    # Horizons: ZMAP+, CPS-3 and XYZ
+    stem = os.path.join(folder, 'model')
+    dz = dc = 0.0
+    for k in range(n + 1):
+        _, _, _, _, z = read_zmap(os.path.join(
+            stem + '_zmap', f'model_{k:04d}.zmap'))
+        dz = max(dz, np.abs(z - surf[k]).max())
+        _, z = read_cps(os.path.join(stem + '_cps', f'model_{k:04d}.cps'))
+        dc = max(dc, np.abs(z - surf[k]).max())
+    x0, x1, y0, y1, ztop = read_zmap(stem + '.zmap')
+    xyz = np.loadtxt(stem + '.xyz')
+    dx = np.abs(xyz[:, 2] - surf[xyz[:, 3].astype(int),
+                                 np.rint(xyz[:, 0] / r.cellside).astype(int),
+                                 np.rint(xyz[:, 1] / r.cellside).astype(int)]
+                ).max()
+    print(f'  horizons ({n + 1}): ZMAP+ within {dz:.5f} m, CPS-3 within '
+          f'{dc:.5f} m, XYZ within {dx:.5f} m; model.zmap the top '
+          f'({np.abs(ztop - surf[-1]).max():.5f} m), extent {x0:g}-{x1:g} '
+          f'x {y0:g}-{y1:g} m')
+    with open(stem + '.csv') as f:
+        rows = list(csv.DictReader(f))
+    tcsv = np.zeros((n, r.nx, r.ny))
+    pcsv = np.zeros((n, r.nx, r.ny))
+    for row in rows:
+        L, ix, iy = int(row['layer']), int(row['ix']), int(row['iy'])
+        tcsv[L - 1, ix, iy] = float(row['thickness'])
+        pcsv[L - 1, ix, iy] = float(row['porosity'])
+    print(f'  CSV: {len(rows)} rows, thickness within '
+          f'{np.abs(tcsv - th).max():.5f} m, porosity as PORO within '
+          f'{np.abs(pcsv - poro)[act].max():.5f}')
+
+    # Figure: section along the sandy river by porosity and by net, top
+    sec_y = SECTIONS.get(name, (5.0, 8.0))[0]
+    jy = int(round(sec_y * 1000 / r.cellside))
+    cs = r.cellside / 1000
+    xk = np.arange(r.nx + 1) * cs - cs / 2
+    fig, axes = plt.subplots(3, 1, figsize=(11, 11))
+    for ax, val, title, cmap, lim in (
+            (axes[0], poro, 'PORO (Athy porosity at the final depth)',
+             'viridis', (0.2, 0.7)),
+            (axes[1], ntg + 0.0, 'NTG (net facies: channel and delta-front '
+             'sand)', 'YlOrBr', (0, 1))):
+        for L in range(n):
+            ztop_c = -zc[nz - 1 - L, 0, jy, 0, :, :].reshape(-1)
+            zbot_c = -zc[nz - 1 - L, 1, jy, 0, :, :].reshape(-1)
+            xs = np.repeat(xk, 2)[1:-1]
+            for I in range(r.nx):
+                if not act[L, I, jy]:
+                    continue
+                xx = [xs[2 * I], xs[2 * I + 1], xs[2 * I + 1], xs[2 * I]]
+                yy = [ztop_c[2 * I], ztop_c[2 * I + 1], zbot_c[2 * I + 1],
+                      zbot_c[2 * I]]
+                v = (val[L, I, jy] - lim[0]) / (lim[1] - lim[0])
+                ax.fill(xx, yy, color=plt.get_cmap(cmap)(np.clip(v, 0, 1)),
+                        lw=0)
+        ax.plot(np.arange(r.nx) * cs, surf[0][:, jy], 'k', lw=0.8)
+        ax.plot(np.arange(r.nx) * cs, surf[-1][:, jy], 'k', lw=0.8)
+        sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(*lim))
+        fig.colorbar(sm, ax=ax, shrink=0.8)
+        ax.set_title(f'{title}, corner-point cells at y = {sec_y:g} km')
+        ax.set_xlabel('x (km)')
+        ax.set_ylabel('elevation (m)')
+        ax.set_xlim(4, 16)
+    im = axes[2].imshow(ztop.T, origin='lower', extent=[x0 / 1000,
+                        x1 / 1000, y0 / 1000, y1 / 1000], cmap='terrain')
+    axes[2].contour(np.arange(r.nx) * cs, np.arange(r.ny) * cs, ztop.T,
+                    [0], colors='k', linewidths=0.8)
+    axes[2].axhline(sec_y, color='r', lw=0.8)
+    fig.colorbar(im, ax=axes[2], shrink=0.8, label='m')
+    axes[2].set_title('model.zmap: top horizon (ZMAP+), shoreline 0 m')
+    axes[2].set_xlabel('x (km)')
+    axes[2].set_ylabel('y (km)')
+    fig.suptitle(f'{name}: reservoir export read back')
+    fig.tight_layout()
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+
+
+
+def budget_report(r, name, folder, path):
+    """Grain-class budget ([budget]): reads budget.csv, checks each row
+    (the all column is the sum of the classes), the run totals against the
+    table at the end of the log and the sum of the processes against the
+    volume of each class in the final layers worked out again from the
+    result (layer thicknesses times grain fractions); draws the change of
+    every process in each step and the cumulative change of each class"""
+    import csv
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    with open(os.path.join(folder, 'budget.csv')) as f:
+        rows = list(csv.reader(f))
+    head, rows = rows[0], rows[1:]
+    nc = len(head) - 4
+    procs = list(dict.fromkeys(row[2] for row in rows))
+    nstep = max(int(row[0]) for row in rows)
+    d = {p: np.zeros((nstep, nc)) for p in procs}
+    worst = 0.0
+    for row in rows:
+        v = np.array([float(x) for x in row[3:3 + nc]])
+        d[row[2]][int(row[0]) - 1] = v
+        worst = max(worst, abs(v.sum() - float(row[-1])))
+    print(f'  budget.csv: {len(rows)} rows, {nstep} steps, '
+          f'{len(procs)} processes ({", ".join(procs)}), {nc} classes; '
+          f'all = sum of the classes within {worst:.3f} m3')
+    tot = {p: d[p].sum(axis=0) for p in procs}
+    # The table at the end of the log
+    log = {}
+    with open(os.path.join(folder, 'run.log')) as f:
+        lines = f.read().splitlines()
+    i0 = next(i for i, ln in enumerate(lines)
+              if ln.startswith('Grain-class budget'))
+    for ln in lines[i0 + 2:]:
+        if not ln.startswith('  '):
+            break
+        parts = ln.split()
+        log[' '.join(parts[:-nc - 1])] = np.array(
+            [float(x) for x in parts[-nc - 1:]])
+    diff = max(np.abs(tot[p] * 1e-9 - log[p][:nc]).max() for p in procs)
+    print(f'  run totals of budget.csv = the log table within {diff:.1e} '
+          f'km3')
+    names = (r.names + [f'class {k + 1}' for k in range(nc)])[:nc]
+    for p in procs:
+        print(f'    {p:20s}' + ''.join(f'{v * 1e-9:9.4f}' for v in tot[p]) +
+              f'  ({tot[p].sum() * 1e-9:.4f} km3)')
+    allsum = sum(tot.values())
+    # Final layers from the result: thickness times grain fractions
+    th = np.clip(r.thickness(), 0, None)           # (n-1, nx, ny)
+    frac = r.frac[1:]                              # (n-1, nsed, nx, ny)
+    g = frac.shape[1] // nc
+    fr = frac.reshape(frac.shape[0], nc, g, r.nx, r.ny).sum(axis=2)
+    fs = fr.sum(axis=1, keepdims=True)
+    fr = np.where(fs > 0, fr / np.where(fs > 0, fs, 1), 0)
+    vol = (th[:, None] * fr).sum(axis=(0, 2, 3)) * r.cellside ** 2
+    print('  sum of the processes against the final layers of the result '
+          '(km3):')
+    for k in range(nc):
+        print(f'    {names[k]:12s} budget {allsum[k] * 1e-9:8.4f}   layers '
+              f'{vol[k] * 1e-9:8.4f}   ({(allsum[k] - vol[k]) * 1e-9:+.4f})')
+    print(f'    {"all":12s} budget {allsum.sum() * 1e-9:8.4f}   layers '
+          f'{vol.sum() * 1e-9:8.4f}   '
+          f'({(allsum.sum() - vol.sum()) / vol.sum() * 100:+.2f} %)')
+    # Steps where a process took sediment away
+    for p in procs:
+        neg = np.nonzero(d[p].sum(axis=1) < -1)[0]
+        if neg.size:
+            print(f'  {p} took sediment away in {neg.size} step(s): '
+                  + ', '.join(str(k + 1) for k in neg[:12]))
+
+    t = r.time[1:]
+    fig, ax = plt.subplots(1, 2, figsize=(12, 4.2))
+    for p in procs:
+        if np.abs(d[p]).max() > 0:
+            ax[0].plot(t, d[p].sum(axis=1) * 1e-6, marker='.', label=p)
+    ax[0].axhline(0, color='0.6', lw=0.6)
+    ax[0].set_xlabel('time (ka)')
+    ax[0].set_ylabel('change in the step (million m$^3$)')
+    ax[0].set_title('every grain class, by process')
+    ax[0].legend(fontsize=8)
+    cum = np.cumsum(sum(d.values()), axis=0) * 1e-9
+    for k in range(nc):
+        ax[1].plot(t, cum[:, k], label=names[k])
+    ax[1].plot(t, cum.sum(axis=1), color='k', lw=1.5, label='all')
+    ax2 = ax[1].twinx()
+    ax2.plot(r.time, r.sea, color='tab:blue', ls=':', lw=1)
+    ax2.set_ylabel('sea level (m, dotted)')
+    ax[1].set_xlabel('time (ka)')
+    ax[1].set_ylabel('volume above the basement (km$^3$)')
+    ax[1].set_title('cumulative change of each class')
+    ax[1].legend(fontsize=8, loc='upper left')
+    fig.suptitle(f'{name}: grain-class budget')
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+    print(f'  wrote {os.path.relpath(path, HERE)}')
+
+
+def read_lines_file(path):
+    """Lines of an interpretation file as SedArch reads them: a CSV with a
+    header naming x, y and the line, or X Y [Z] rows separated by blank
+    lines, > lines or 999 999 rows; returns [(name, [(x, y), ...])]"""
+    lines, cur, header = [], None, None
+    xs = ('x', 'easting', 'east', 'x_utm', 'xcoord', 'x_coord')
+    ys = ('y', 'northing', 'north', 'y_utm', 'ycoord', 'y_coord')
+    ns = ('name', 'fault', 'fault_name', 'id', 'line', 'polyline',
+          'segment', 'stick')
+    first = True
+    for raw in open(path):
+        t = raw.strip()
+        if not t:
+            cur = None
+            continue
+        if t[0] in '#!':
+            continue
+        if t[0] == '>':
+            cur = [t[1:].strip(), []]
+            lines.append(cur)
+            continue
+        f = [v.strip() for v in (t.replace(';', ',').replace('\t', ',')
+                                 .split(',') if any(c in t for c in ',;\t')
+                                 else t.split())]
+        if first:
+            first = False
+            try:
+                float(f[0])
+            except ValueError:
+                h = [v.lower().strip('"') for v in f]
+                header = (next(i for i, v in enumerate(h) if v in xs),
+                          next(i for i, v in enumerate(h) if v in ys),
+                          next((i for i, v in enumerate(h) if v in ns), -1))
+                continue
+        if header:
+            x, y = float(f[header[0]]), float(f[header[1]])
+            n = f[header[2]].strip('"') if header[2] >= 0 else ''
+            if cur is None or (header[2] >= 0 and n != cur[0]):
+                cur = [n, []]
+                lines.append(cur)
+        else:
+            x, y = float(f[0]), float(f[1])
+            if x == 999.0 and y == 999.0:
+                cur = None
+                continue
+            if cur is None:
+                cur = ['', []]
+                lines.append(cur)
+        if not cur[1] or cur[1][-1] != (x, y):
+            cur[1].append((x, y))
+    lines = [ln for ln in lines if ln[1]]
+    for i, ln in enumerate(lines):
+        if not ln[0]:
+            ln[0] = str(i + 1)
+    return lines
+
+
+def sequence_report(r, name, folder, path):
+    """Shoreline trajectory and systems tracts ([sequence]): reads
+    sequence.csv, checks the tract of each step against its relative
+    sea-level change and shoreline move (the rules of strat_analysis.py),
+    works out the land area of every step again from the result (sea:
+    water joined to the grid edge) and the tract maps of the result, and
+    compares the tracts with those strat_analysis.py picks from the
+    shoreline along a dip section; draws the trajectory and the tracts"""
+    import csv
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+    try:  # strat_analysis.py of SedArchPostPro (installed, or beside this folder)
+        from sedarchpostpro.tools import strat_analysis as sa
+    except ImportError:
+        pp = os.path.join(os.path.dirname(os.path.dirname(HERE)),
+                          'SedArchPostPro_v1')
+        if os.path.isdir(pp) and pp not in sys.path:
+            sys.path.append(pp)
+        try:
+            from sedarchpostpro.tools import strat_analysis as sa
+        except ImportError:
+            try:
+                import strat_analysis as sa
+            except ImportError:
+                sa = None
+
+    with open(os.path.join(folder, 'sequence.csv')) as f:
+        rows = list(csv.DictReader(f))
+    n = len(rows)
+    tr = [row['tract'] for row in rows]
+    drsl = np.array([float(row['rel_sea_level_change_m'] or 'nan')
+                     for row in rows])
+    move = np.array([float(row['shoreline_move_m'] or 'nan') for row in rows])
+    land = np.array([float(row['land_area_km2']) for row in rows])
+    still = 0.5 * r.cellside
+    # The rules, step by step
+    prev = last = None
+    bad = 0
+    for k in range(n):
+        if not np.isfinite(drsl[k]):
+            t = '-'
+        elif drsl[k] < 0:
+            t = 'FSST'
+        elif move[k] < -still:
+            t = 'TST'
+        elif move[k] > still:
+            t = 'LST' if last == 'FSST' else 'HST'
+        else:
+            t = prev or 'HST'
+        if t in ('FSST', 'TST'):
+            last = t
+        if t != '-':
+            prev = t
+        bad += t != tr[k]
+    print(f'  sequence.csv: {n} steps; tracts follow the rules from the '
+          f'relative sea-level change and the shoreline move in '
+          f'{n - bad} of {n}')
+    # Land area again from the result
+    worst = 0.0
+    for k in range(1, len(r.steps)):
+        z = r.abs_top[k]
+        wet = z < r.sea[k]
+        sea = _edge_joined(wet)
+        a = (~sea).sum() * r.cellside ** 2 * 1e-6
+        worst = max(worst, abs(a - land[k - 1]))
+    print(f'  land area of every step = the result (sea joined to the grid '
+          f'edge) within {worst:.4f} km2')
+    # Maps of the result
+    maps = {'SYSTEMS_TRACT': [], 'ACCOMMODATION': [], 'A_TO_S': []}
+    for k, v in read_gridb(os.path.join(folder, 'result.gridb')):
+        if k in maps:
+            maps[k].append(np.asarray(v))
+    code = {'FSST': 1, 'LST': 2, 'TST': 3, 'HST': 4}
+    ok = sum(set(np.unique(m[m > 0]).tolist()) <= {code.get(tr[k], 0)}
+             for k, m in enumerate(maps['SYSTEMS_TRACT']))
+    th = np.diff(r.surf, axis=0)                   # layers left at the end
+    print(f'  SYSTEMS_TRACT maps: {len(maps["SYSTEMS_TRACT"])}, the tract '
+          f'of the step wherever it left 1 cm or more in {ok}')
+    # strat_analysis.py along the dip section through the middle river
+    if sa is None:
+        print('  strat_analysis.py (SedArchPostPro) not found: tracts along '
+              'the dip section not compared')
+    else:
+        m = sa.Model(r.cellside, r.time, r.sea, np.array([s['top'] for s in
+                                                          r.steps]),
+                     tect=np.array(r.cum))
+        sec = sa.Section(m)
+        st = sa.systems_tracts(m, sec)
+        py = st['tract'][1:]
+        same = sum(a == b for a, b in zip(py, tr))
+        print(f'  strat_analysis.py, shoreline along the dip section through '
+              f'the middle: the same tract in {same} of {n} steps')
+    vol = {t: 0.0 for t in code}
+    for k in range(n):
+        if tr[k] in vol:
+            vol[tr[k]] += np.clip(th[k], 0, None).sum() * r.cellside ** 2
+    print('  deposit left at the end of each tract (km3): ' +
+          ', '.join(f'{t} {v * 1e-9:.4f}' for t, v in vol.items()))
+    step = float(rows[0]['time_ka']) - r.time[0]
+    surf = [(float(row['time_ka']) - step, row['key_surface'])
+            for row in rows if row['key_surface']]
+    print('  key surfaces (at the base of the step): ' +
+          '; '.join(f'{s} at {t:g} ka' for t, s in surf))
+
+    col = {'FSST': (0.85, 0.35, 0.25), 'LST': (0.95, 0.75, 0.25),
+           'TST': (0.35, 0.65, 0.35), 'HST': (0.30, 0.50, 0.85)}
+    if sa is not None:
+        col = {t: sa.TRACT_COLOURS.get(t, c) for t, c in col.items()}
+    t = np.array([float(row['time_ka']) for row in rows])
+    dt = t[0] - r.time[0]
+    fig, ax = plt.subplots(3, 1, figsize=(10, 10),
+                           gridspec_kw=dict(height_ratios=[1, 1, 1.6]))
+    a = ax[0]
+    for k in range(n):
+        if tr[k] in col:
+            a.axvspan(t[k] - dt, t[k], color=col[tr[k]], alpha=0.35, lw=0)
+    a.plot(r.time, r.sea, 'b-', label='sea level')
+    a.set_ylabel('sea level (m)')
+    b = a.twinx()
+    b.plot(t, np.cumsum(np.nan_to_num(move)) * 1e-3, 'k-',
+           label='shoreline (cumulative move)')
+    b.set_ylabel('shoreline, + basinward (km)')
+    a.legend(loc='upper left', fontsize=8)
+    b.legend(loc='upper right', fontsize=8)
+    a.set_title(f'{name}: shoreline trajectory and systems tracts')
+    a = ax[1]
+    a.bar(t - dt / 2, move, width=dt * 0.9,
+          color=[col.get(x, (0.6, 0.6, 0.6)) for x in tr])
+    a.axhline(still, color='k', lw=0.5, ls=':')
+    a.axhline(-still, color='k', lw=0.5, ls=':')
+    a.set_ylabel('shoreline move in the step (m)')
+    a.set_xlabel('time (ka)')
+    a.legend(handles=[Patch(color=c, label=x) for x, c in col.items()],
+             fontsize=8, ncol=4)
+    a = ax[2]
+    d = sec.from_land() * 1e-3
+    o = np.argsort(d)
+    sv = sec.values(r.surf)                        # (n+1, npts)
+    for k in range(n):
+        if tr[k] in col:
+            a.fill_between(d[o], sv[k][o], sv[k + 1][o], color=col[tr[k]],
+                           lw=0)
+    for k in range(0, n + 1, 5):
+        a.plot(d[o], sv[k][o], 'k-', lw=0.3)
+    a.plot(d[o], sv[0][o], 'k-', lw=1)
+    a.set_xlabel('distance from the landward end (km)')
+    a.set_ylabel('elevation (m)')
+    a.set_title('dip section through the middle: layers by systems tract',
+                fontsize=10)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def import_report(r, name, folder, path):
+    """Imported interpretation: reads the fault traces and horizons the run
+    file takes from interpretation files (world coordinates), places them
+    on the model grid as SedArch does, and checks that the faults moved the
+    ground along the traces (the steepest step of the uplift across each
+    trace) and that the rock unit at the surface is the one the imported
+    base puts there"""
+    import tomllib
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from scipy.interpolate import griddata
+
+    root = os.path.dirname(HERE)
+    with open(os.path.join(HERE, name, 'run.toml'), 'rb') as f:
+        run = tomllib.load(f)
+    g = run.get('grid', {})
+    cs = g.get('cellside', 100.0)
+    x0, y0 = g.get('xorigin', 0.0), g.get('yorigin', 0.0)
+    rot = np.radians(g.get('rotation', 0.0))
+
+    def to_model(x, y):
+        dx, dy = np.asarray(x) - x0, np.asarray(y) - y0
+        return (dx * np.cos(rot) - dy * np.sin(rot),
+                dx * np.sin(rot) + dy * np.cos(rot))
+
+    nodes_x = np.arange(r.nx) * cs
+    nodes_y = np.arange(r.ny) * cs
+    wx = x0 + nodes_x[:, None] * np.cos(rot) + nodes_y[None, :] * np.sin(rot)
+    wy = y0 - nodes_x[:, None] * np.sin(rot) + nodes_y[None, :] * np.cos(rot)
+    print(f'  grid placed at ({x0:.0f}, {y0:.0f}), turned '
+          f'{np.degrees(rot):g} degrees clockwise')
+    uplift = r.cum[-1]                              # (nx, ny), m
+
+    def at(mx, my):                                 # bilinear in the grid
+        fx = np.clip(mx / cs, 0, r.nx - 1.001)
+        fy = np.clip(my / cs, 0, r.ny - 1.001)
+        i, j = fx.astype(int), fy.astype(int)
+        a, b = fx - i, fy - j
+        return (uplift[i, j] * (1 - a) * (1 - b) + uplift[i + 1, j] * a *
+                (1 - b) + uplift[i, j + 1] * (1 - a) * b +
+                uplift[i + 1, j + 1] * a * b)
+
+    traces = []
+    for k, fl in enumerate(run.get('fault', [])):
+        t = fl.get('trace')
+        if not isinstance(t, dict):
+            continue
+        lines = read_lines_file(os.path.join(root, t['file']))
+        want = str(t.get('name', ''))
+        ln = next((v for v in lines if v[0] == want), None) if want else \
+            lines[0]
+        if ln is None and want.isdigit():
+            ln = lines[int(want) - 1]
+        pts = np.array(ln[1])
+        mx, my = to_model(pts[:, 0], pts[:, 1])
+        side = fl.get('hw_side', 1)
+        offs, steps = [], np.arange(-800, 801, 10.0)
+        for i in range(len(mx) - 1):
+            seg = np.hypot(mx[i + 1] - mx[i], my[i + 1] - my[i])
+            ux, uy = (mx[i + 1] - mx[i]) / seg, (my[i + 1] - my[i]) / seg
+            nx_, ny_ = uy * side, -ux * side        # towards the hanging wall
+            for f in np.linspace(0.1, 0.9, 9):
+                px, py = mx[i] + f * seg * ux, my[i] + f * seg * uy
+                qx, qy = px + steps * nx_, py + steps * ny_
+                ok = (qx > cs) & (qx < (r.nx - 2) * cs) & (qy > cs) & \
+                    (qy < (r.ny - 2) * cs)
+                if not ok.all():
+                    continue
+                d = np.diff(at(qx, qy))
+                offs.append(0.5 * (steps[np.argmin(d)] +
+                                   steps[np.argmin(d) + 1]))
+        offs = np.abs(np.array(offs))
+        traces.append((fl.get('factor', 0), mx, my))
+        km = np.hypot(np.diff(mx), np.diff(my)).sum() / 1000
+        fname = t['file'].split('/')[-1]
+        print(f'  fault {k + 1}: trace "{ln[0]}" of {fname}'
+              f' ({len(mx)} points, {km:.2f} km): the uplift steps down '
+              f'across the trace '
+              f'within {offs.mean():.0f} m on average, at most '
+              f'{offs.max():.0f} m ({len(offs)} profiles)')
+    for k, u in enumerate(run.get('bedrock_unit', [])):
+        b = u.get('base')
+        if not isinstance(b, (str, dict)) or (isinstance(b, str) and
+                                              b.endswith('.grid')):
+            continue
+        file = b['file'] if isinstance(b, dict) else b
+        zf = b.get('z_factor', 1.0) if isinstance(b, dict) else 1.0
+        p = np.array([[float(v) for v in ln.split()[:3]] for ln in
+                      open(os.path.join(root, file))
+                      if ln.strip() and ln.strip()[0] not in '#!'])
+        base = griddata(p[:, :2], p[:, 2] * zf, (wx, wy), method='linear')
+        top = r.steps[0]['top']
+        unit = r.unit[0]
+        above = top > base
+        agree = ((unit == k + 1) == above).mean()
+        print(f'  bedrock unit {k + 1}: base from {file.split("/")[-1]} '
+              f'({len(p)} points, z x {zf:g}): {base.min():.1f} to '
+              f'{base.max():.1f} m on the grid; the unit is at the surface '
+              f'at the start where the ground is above it at '
+              f'{agree * 100:.2f} % of the nodes '
+              f'({(unit == k + 1).mean() * 100:.0f} % of the area)')
+
+    fig, ax = plt.subplots(1, 2, figsize=(12, 4.6))
+    ext = [-cs / 2000, (r.nx - 0.5) * cs / 1000, -cs / 2000,
+           (r.ny - 0.5) * cs / 1000]
+    im = ax[0].imshow(uplift.T, origin='lower', extent=ext, cmap='RdBu',
+                      vmin=-np.abs(uplift).max(), vmax=np.abs(uplift).max())
+    for _, mx, my in traces:
+        ax[0].plot(mx / 1000, my / 1000, 'k-o', ms=3, lw=1.2)
+    fig.colorbar(im, ax=ax[0], label='uplift since the start (m)')
+    ax[0].set_title('fault motion and the imported traces')
+    im = ax[1].imshow(r.unit[-1].T, origin='lower', extent=ext,
+                      cmap='Pastel1', vmin=0, vmax=8)
+    th = r.thickness().sum(axis=0)
+    ax[1].contour(nodes_x / 1000, nodes_y / 1000, th.T, [1, 5, 10, 20],
+                  colors='k', linewidths=0.6)
+    for _, mx, my in traces:
+        ax[1].plot(mx / 1000, my / 1000, 'k-', lw=1)
+    ax[1].set_title('top of the rock at the end (blue: unit 1, pink: '
+                    'below all units); deposit 1, 5, 10, 20 m', fontsize=10)
+    for a in ax:
+        a.set_xlabel('x (km, model)')
+        a.set_ylabel('y (km, model)')
+        a.set_aspect('equal')
+    fig.suptitle(f'{name}: imported interpretation')
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+    print(f'  wrote {os.path.relpath(path, HERE)}')
+
+
 def main(argv):
     names = argv or sorted(n for n in os.listdir(HERE)
                            if n[:2].isdigit() and os.path.isdir(
@@ -845,6 +1552,14 @@ def main(argv):
             facies_report(r, name, out, os.path.join(out, 'facies.png'))
         if any(f.endswith('.ckpt') for f in os.listdir(out)):
             checkpoint_report(name, out)
+        if os.path.exists(os.path.join(out, 'model.grdecl')):
+            export_report(r, name, out, os.path.join(out, 'reservoir.png'))
+        if os.path.exists(os.path.join(out, 'budget.csv')):
+            budget_report(r, name, out, os.path.join(out, 'budget.png'))
+        if os.path.isdir(os.path.join(HERE, name, 'interpretation')):
+            import_report(r, name, out, os.path.join(out, 'imported.png'))
+        if os.path.exists(os.path.join(out, 'sequence.csv')):
+            sequence_report(r, name, out, os.path.join(out, 'sequence.png'))
 
 
 if __name__ == '__main__':

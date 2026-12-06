@@ -231,6 +231,11 @@ def initial_state(cfg: RunConfig, log=sys.stderr) -> ModelState:
             top = np.array(cfg.bathymetry, REAL)
         else:
             top = _empty_grid()
+        if cfg.import_notes:
+            print('Imported in world coordinates:', file=log)
+            for n in cfg.import_notes:
+                print(f'  {n}', file=log)
+            print(file=log)
         if not top.size:
             raise InputError('the run needs [bathymetry] (or continue_from)')
         t = cfg.time

@@ -16,7 +16,7 @@ from ..core.geometry import (add, angdif, dist, dist2, distptseg, dot_abs,
 from ..core.grid_ops import (get_adjacent4, get_adjacent8, interpolate_grid,
                              slope_in_cell, slope_in_cell_center,
                              value_in_cell)
-from ..numerics import REAL, HUGE, round_half_away
+from ..numerics import COMPLEX, REAL, HUGE, round_half_away
 
 _ZERO = REAL(0.0)
 _ONE = REAL(1.0)
@@ -262,24 +262,38 @@ def shift_path(path, top, deltxy, sealevel, dfact, afact, sfact,
 
 
 def avulse_path(path, width) -> int:
+    """Cut the loops of a path: from each point i, the points between it
+    and the first later point (from i + 2) closer than width are removed;
+    the scan goes on at the same index in the shortened path, the first
+    point there untested. Returns the number of points removed."""
     width = REAL(width)
     width2 = width * width
     num = 0
     if len(path) < 3:
         return 0
+    arr = np.array(path, dtype=COMPLEX)
+    x = arr.real.astype(REAL)
+    y = arr.imag.astype(REAL)
     i = 0
     while i < len(path) - 2:
-        away = False
-        j = i + 1
-        while j < len(path):
-            d2 = REAL(dist2(path[i], path[j]))
-            if d2 < width2 and away:
-                del path[i + 1:j]
-                num += j - i - 1
-                away = False
-            else:
-                away = True
-            j += 1
+        dx = x - x[i]
+        dy = y - y[i]
+        close = (dx * dx + dy * dy) < width2
+        n = len(path)
+        j = i + 2
+        while j < n:
+            hit = np.flatnonzero(close[j:n])
+            if not hit.size:
+                break
+            k = j + int(hit[0])
+            del path[i + 1:k]
+            cut = k - i - 1
+            num += cut
+            close = np.concatenate((close[:i + 1], close[k:]))
+            x = np.concatenate((x[:i + 1], x[k:]))
+            y = np.concatenate((y[:i + 1], y[k:]))
+            n -= cut
+            j = k + 2  # same index, now shorter; k + 1 is not tested
         i += 1
     return num
 

@@ -265,8 +265,8 @@ def birdsfoot_lobes():
         analog='Wax Lake and Atchafalaya deltas, Louisiana (shoal-water '
                'lobes of the Mississippi delta plain)',
         check='Lobate to digitate delta built into water a few m deep, '
-              'distributary channels with sandy mouth bars, mud between '
-              'them and offshore, shoreline advancing about 1-2 km.',
+              'distributary channels with sandy mouth bars, mud between them '
+              'and offshore, shoreline advancing about 1-3 km.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.0, 0.4, 0.6]) + _time(2, 50, 0) +
@@ -655,7 +655,7 @@ def incised_valley_fill():
         analog='Gironde estuary incised valley, France',
         check='During the fall the river cuts a valley about 1 km wide and '
               '5-8 m deep across the exposed shelf and feeds a thick sandy '
-              'lowstand wedge (up to 25-30 m) below the shelf edge; as sea '
+              'lowstand wedge (up to about 20 m) below the shelf edge; as sea '
               'level rises the valley fills with sand at the base and '
               'estuarine to marine mud above, partly filled as in the '
               'Gironde today.',
@@ -819,16 +819,16 @@ def compacting_mud_delta():
                 'muds compacting as they are buried',
         analog='Mississippi River delta plain, Louisiana (subsidence by '
                'compaction of Holocene muds)',
-        check='Mud-rich delta (about 75 % mud) about 10 m thick across '
-              'the subsiding shelf and up to about 40 m in the valley fill '
-              'at the river entry; shoreline about 0.2 km farther out. '
-              'Horizons sink after they form where mud thickens over them, '
-              'by up to about 3.6 m under the valley fill (summary: horizon '
-              'lowering by compaction); the surface budget of the run shows '
-              'compaction taking about 3 % of the net deposit (0.020 of '
-              '0.60 km3). The rates are far below the mm/a of the Holocene '
-              'Mississippi delta plain, whose muds were laid down much '
-              'faster.',
+        check='Mud-rich delta (about 75 % mud) about 10 m thick across the '
+              'subsiding shelf and up to about 19 m in a lobe 2-4 km off the '
+              'old shoreline; the shoreline builds about 1 km out at the '
+              'river mouth, 0.2 km on average. Horizons sink after they form '
+              'where mud thickens over them, by up to about 2 m (summary: '
+              'horizon lowering by compaction); the surface budget of the '
+              'run shows compaction taking about 4 % of the net deposit '
+              '(0.023 of 0.60 km3). The rates are far below the mm/a of the '
+              'Holocene Mississippi delta plain, whose muds were laid down '
+              'much faster.',
         maps={'bathymetry': ('BATHYMETRY', z), 'subsidence': ('TECTONICS',
                                                               sub)},
         curves=_curves('disp_level'),
@@ -916,19 +916,18 @@ def flexural_sag_delta():
         analog='post-rift deltas of the Nile and Niger margins, whose '
                'thick deltaic wedges are carried by flexural and thermal '
                'subsidence',
-        check='Thermal subsidence grows eastward with the stretching, '
-              'from about 1.3 m in the west to about 4.7 m over the most '
+        check='Thermal subsidence grows eastward with the stretching, from '
+              'about 1.3 m in the west to about 4.7 m over the most '
               'stretched area (x = 12 km) in 200 ka (summary: thermal '
               'subsidence at the end). The plate bends down under the '
-              'shelf-edge wedge (up to about 23 m thick) by up to about '
-              '1.9 m, over a band wider than the wedge, and rises by up '
-              'to about 1.3 m under the eroded upland in the west '
-              '(summary: flexural deflection at the end, positive down). '
-              'Together they lower the margin by up to about 6.6 m '
-              '(TECTONICS is minus the sum of FLEX_DEFLECTION and '
-              'THERMAL_SUBS). The river channels cross the sinking shelf '
-              'and build the wedge on the slope (about 0.52 km3); the '
-              'shoreline steps about 0.4 km back.',
+              'shelf-edge wedge (up to about 22 m thick) by up to about 1.9 '
+              'm, over a band wider than the wedge, and rises by up to about '
+              '1.3 m under the eroded upland in the west (summary: flexural '
+              'deflection at the end, positive down). Together they lower '
+              'the margin by up to about 6.6 m (TECTONICS is minus the sum '
+              'of FLEX_DEFLECTION and THERMAL_SUBS). The river channels '
+              'cross the sinking shelf and build the wedge on the slope '
+              '(about 0.53 km3); the shoreline steps about 0.4 km back.',
         maps={'bathymetry': ('BATHYMETRY', z), 'beta': ('THERMAL_BETA',
                                                         beta)},
         curves=_curves('disp_level'),
@@ -964,16 +963,16 @@ def offset_fan_belt():
               '0): the blocks only slide, and the log budget shows the '
               'lateral motion. Each block carries its columns 1 km, the '
               'eastern one south and the western one north: the base is '
-              'offset by -1 to 1 km in y and none in x, the mid-run layer '
-              'by half that (summary: lateral offset). The rivers leave the '
+              'offset by -1 to 1 km in y and none in x, the mid-run layer by '
+              'half that (summary: lateral offset). The rivers leave the '
               'upland at the fault; their fans are dragged south with the '
-              'eastern block while new fans build at the river exits, so '
-              'the deposit (about 0.31 km3, up to about 13 m thick) forms a '
-              'belt stretched along the fault (south-north section at x = '
-              '5.5 km) rather than two round fans, with a sharp seam at the '
-              'fault where the layers of the two blocks meet. Where a block '
-              'moves in over the grid edge (south-west, north-east) the '
-              'edge columns are copied in.',
+              'eastern block while new fans build at the river exits, so the '
+              'deposit (about 0.30 km3, up to about 14 m thick) forms a belt '
+              'stretched along the fault (south-north section at x = 5.5 km) '
+              'rather than two round fans, with a sharp seam at the fault '
+              'where the layers of the two blocks meet. Where a block moves '
+              'in over the grid edge (south-west, north-east) the edge '
+              'columns are copied in.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 50, 0) +
@@ -1041,14 +1040,13 @@ def blind_thrust_fold():
               'm of slip. After 200 m of slip the fold crest at x = 7.5 km '
               'stands about 70 m higher, the backlimb falls off westward and '
               'a forelimb about 2.5 km wide drops to the foreland (west-east '
-              'section at y = 5 km); the tip rises from 1.2 to 1.0 km, '
-              'which steepens the forelimb. The fold plunges to the north '
-              'and south (elliptical taper, south-north section at x = '
-              '8 km). The rivers are ponded behind the fold: a backlimb '
-              'basin with up to about 9 m of gravel, sand and mud at x = '
-              '3-6 km; the crest is bare or eroded, a thin coarse strip '
-              'lies on the upper forelimb and little sediment reaches the '
-              'foreland.',
+              'section at y = 5 km); the tip rises from 1.2 to 1.0 km, which '
+              'steepens the forelimb. The fold plunges to the north and '
+              'south (elliptical taper, south-north section at x = 8 km). '
+              'The rivers are ponded behind the fold: a backlimb basin with '
+              'up to about 10 m of gravel, sand and mud at x = 3-6 km; the '
+              'crest is bare or eroded, a thin coarse strip lies on the '
+              'upper forelimb and little sediment reaches the foreland.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 50, 0) +
@@ -1084,13 +1082,13 @@ def footwall_uplift_gulf():
               'the fault centre (step about sin(50) = 0.77 of the slip), '
               'less toward the tips. After 150 m of slip the footwall next '
               'to the fault has risen about 17 m, still about 9 m 2.5 km '
-              'away, and the hanging wall has sunk about 85 m, still 20 m '
-              '8 km away: broad, smooth flanks, unlike the decay profile. '
-              'The rivers cut into the rising upland; the coast stays at '
-              'the fault scarp, worn back about 0.5 km; the eroded sediment '
+              'away, and the hanging wall has sunk about 85 m, still 20 m 8 '
+              'km away: broad, smooth flanks, unlike the decay profile. The '
+              'rivers cut into the rising upland; the coast stays at the '
+              'fault scarp, worn back about 0.8 km; the eroded sediment '
               'builds a coarse wedge up to about 75 m thick against the '
-              'fault and fan deltas spreading into the gulf, mud farther '
-              'out (west-east section at y = 5 km).',
+              'fault and fan deltas spreading into the gulf, mud farther out '
+              '(west-east section at y = 5 km).',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 50, 0) +
@@ -1212,20 +1210,20 @@ def thrust_range_foreland():
         analog='young ranges at thrust fronts with transverse rivers, '
                'such as the Siwalik front of the Himalaya and the '
                'foothills of western Taiwan',
-        check='The log gives 0.5 m of uplift per m of slip (sin 30) over '
-              'the range (x = 2.5-6.5 km, y = 1.5-8.5 km, less toward its '
-              'ends): 250 m in 500 ka at the centre. Stream power lowers '
-              'it by about 1.7 km3 (a third of the 5.6 km3 of uplift): the '
-              'crest only by about 20 m, the steep front and back by 80 to '
-              '100 m, cut into valleys about 20-30 m deep that reach back '
-              'into the range (south-north profile at x = 6 km). The '
-              'debris builds gravelly fans up to about 100 m thick at the '
-              'foot of the front (x = 6.6-7.5 km) and up to about 85 m '
-              'thick in the trough behind the range (x = 1-2.4 km), sand '
-              'over the coastal plain, and moves the coast about 1.7 km '
-              'out (mean shoreline x = 8.8 to 10.5 km), with mud spread '
-              'offshore. About 0.43 km3 reaches the sea and 0.17 km3 is '
-              'carried off the grid, mostly mud in the plume.',
+        check='The log gives 0.5 m of uplift per m of slip (sin 30) over the '
+              'range (x = 2.5-6.5 km, y = 1.5-8.5 km, less toward its ends): '
+              '250 m in 500 ka at the centre. Stream power lowers it by '
+              'about 1.7 km3 (a third of the 5.6 km3 of uplift): the crest '
+              'only by about 20 m, the steep front and back by 80 to 100 m, '
+              'cut into valleys about 20-30 m deep that reach back into the '
+              'range (south-north profile at x = 6 km). The debris builds '
+              'gravelly fans up to about 90 m thick at the foot of the front '
+              '(x = 6.6-7.5 km) and up to about 85 m thick in the trough '
+              'behind the range (x = 1-2.4 km), sand over the coastal plain, '
+              'and moves the coast about 1.7 km out (mean shoreline x = 8.8 '
+              'to 10.5 km), with mud spread offshore. About 0.43 km3 reaches '
+              'the sea and 0.17 km3 is carried off the grid, mostly mud in '
+              'the plume.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves={'disp_level': ([[-200, 0.5], [-60, 1], [-30, 2], [-15, 4],
                                 [-5, 8], [0, 10], [5, 0.2], [400, 0.2]],
@@ -1257,24 +1255,23 @@ def thrust_load_foredeep():
                'belts: the Ebro basin (Pyrenees), the Swiss Molasse '
                '(Alps) and the Ganges foredeep (Himalaya), at a small '
                'scale',
-        check='The log gives 0.5 m of uplift per m of slip over the sheet '
-              '(x = 1-5 km) and lists the structural uplift density '
-              '2600 kg/m3 for the flexure. The plate bends down by up to '
-              'about 200 m under the range (x = 3 km, y = 5 km), about '
-              '135 m at the thrust front, fading eastward to nothing at '
-              'x = 13 km with a slight bulge (about 3 m up) beyond '
-              '(summary: flexural deflection at the end, positive down; '
-              'less toward the north and south ends of the grid, where '
-              'the load stops). The range still rises to about 390 m. '
-              'The foredeep in front of it sinks below sea level, the '
-              'shoreline steps back about 3.4 km to the thrust front '
-              '(mean x = 8.9 to 5.5 km), and the debris of the range '
-              '(about 3.8 km3 eroded) fills it with a wedge that thickens '
-              'toward the front: about 200 m of gravel and sand at its '
-              'foot, thinning to about 10 m of mud 4 km out (west-east '
-              'section at y = 5 km); a river keeps a gap through the '
-              'range near y = 4 km, and the hinterland trough behind the '
-              'range fills with up to about 75 m.',
+        check='The log gives 0.5 m of uplift per m of slip over the sheet (x '
+              '= 1-5 km) and lists the structural uplift density 2600 kg/m3 '
+              'for the flexure. The plate bends down by up to about 200 m '
+              'under the range (x = 3 km, y = 5 km), about 135 m at the '
+              'thrust front, fading eastward to nothing at x = 13 km with a '
+              'slight bulge (about 3 m up) beyond (summary: flexural '
+              'deflection at the end, positive down; less toward the north '
+              'and south ends of the grid, where the load stops). The range '
+              'still rises to about 390 m. The foredeep in front of it sinks '
+              'below sea level, the shoreline steps back about 3.6 km to the '
+              'thrust front (mean x = 8.9 to 5.3 km), and the debris of the '
+              'range (about 3.8 km3 eroded) fills it with a wedge that '
+              'thickens toward the front: about 200 m of gravel and sand at '
+              'its foot, thinning to about 10 m of mud 4 km out (west-east '
+              'section at y = 5 km); a river keeps a gap through the range '
+              'near y = 4 km, and the hinterland trough behind the range '
+              'fills with up to about 75 m.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves={'disp_level': ([[-200, 0.5], [-60, 1], [-30, 2], [-15, 4],
                                 [-5, 8], [0, 10], [5, 0.2], [400, 0.2]],
@@ -1489,9 +1486,9 @@ def thrust_stack_repeat():
               'one, at 160 ka). Each sheet moves east over its footwall by '
               'its heave: FAULT_BURIED shows a strip east of each trace '
               'where the basin fill of the footwall now lies under the '
-              'sheet, about 0.5 km wide and 5-25 m thick (thicker towards '
+              'sheet, about 0.5 km wide and 3-26 m thick (thicker towards '
               'the basin) at x = 6 km, about 0.3 km wide and 10-20 m thick '
-              'at x = 9 km, about 0.12 km3 in all (structure_analysis.py). '
+              'at x = 9 km, about 0.13 km3 in all (structure_analysis.py). '
               'Without stack_thrusts the sheet stops at the trace and the '
               'overridden columns are lost.',
         maps={'bathymetry': ('BATHYMETRY', z)},
@@ -1643,19 +1640,18 @@ def macrotidal_estuary():
                 'the water is quiet',
         analog='Severn estuary and Bristol Channel (UK); Cobequid Bay - '
                'Salmon River estuary, Bay of Fundy (Canada)',
-        check='Peak tidal currents (TIDE_VELOCITY_MAP) reach 2.5 m/s in '
-              'the first step and settle at 1.2-1.5 m/s as the channels '
-              'deepen to fit the prism; they stay near 0.2 m/s on the '
-              'flats. Two channels, 300-400 m wide, cut along the estuary '
-              'and deepen seaward (thalweg 5 m at x = 6 km, 8 m at 8 km, '
-              '11-12 m at the mouth, 1-6 m below the start) around a sand '
-              'bar up to 7 m thick at x = 9-12 km. The rest of the estuary '
-              'fills with mud flats, 1.8 m on average, and the intertidal '
-              'area grows from 17 % to 49 % of the estuary. The channels '
-              'keep 80 % sand, the flats 17 %. Without [tide] the river '
-              'sand spreads over the estuary floor (64 % sand), there are '
-              'no channels deeper than 3 m and the intertidal area stays '
-              'near 20 %.',
+        check='Peak tidal currents (TIDE_VELOCITY_MAP) reach 2.5 m/s in the '
+              'first step and settle at 1.2-1.5 m/s as the channels deepen '
+              'to fit the prism; they stay near 0.2 m/s on the flats. Two '
+              'channels, 300-400 m wide, cut along the estuary and deepen '
+              'seaward (thalweg 4 m at x = 6 km, 8 m at 8 km, 11-12 m at the '
+              'mouth, 1-6 m below the start) around a sand bar up to 5 m '
+              'thick at x = 9-12 km. The rest of the estuary fills with mud '
+              'flats, 1.7 m on average, and the intertidal area grows from '
+              '17 % to 47 % of the estuary. The channels keep 76 % sand, the '
+              'flats 23 %. Without [tide] the river sand spreads over the '
+              'estuary floor (59 % sand), there are no channels deeper than '
+              '3 m and the intertidal area stays below 20 %.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(2, 50, 0) +
@@ -1804,19 +1800,18 @@ def salt_withdrawal_minibasins():
                'minibasins); Lower Congo Basin, Angola',
         check='The salt (SALT_THICKNESS, 65.7 km3, the same at the end) '
               'flows toward the three thin-roofed spots, which rise as '
-              'diapirs: 31 m in the first 50 ka and 82-92 m in 200 ka '
-              '(about 0.45 m/ka; TECTONICS), domes about 1.5 km wide '
-              'whose crests come up from 24-32 m to 0-4 m below the sea; '
-              'there the roof is stripped (SALT_ROOF 0) and the salt, up '
-              'to 690 m thick, reaches the floor. Rim synclines 9-15 m '
-              'deep ring them and hold the thickest deposit (12-16 m), '
-              'with the older layers arched over the domes. The delta '
-              'lobe (x = 5-9 km) sinks 6 m on average (up to 14 m) and '
-              'keeps 5.1 m of sediment, against 2.7 m without the salt, '
-              'and the salt edge (x = 4.5-5 km) sinks into an 8 m trough '
-              'filled with 4.5 m (0.8 m without salt). The run keeps '
-              '0.42 km3 of deposit, 0.28 km3 without the salt. The salt '
-              'thins to no less than 500 m (no welds).',
+              'diapirs: 31 m in the first 50 ka and 82-90 m in 200 ka (about '
+              '0.45 m/ka; TECTONICS), domes about 1.5 km wide whose crests '
+              'come up from 24-32 m to 0-4 m below the sea; there the roof '
+              'is stripped (SALT_ROOF 0) and the salt, up to 690 m thick, '
+              'reaches the floor. Rim synclines 9-15 m deep ring them and '
+              'hold the thickest deposit (12-15 m), with the older layers '
+              'arched over the domes. The delta lobe (x = 5-9 km) sinks 5 m '
+              'on average (up to 10 m) and keeps 4.8 m of sediment, against '
+              '3.2 m without the salt, and the salt edge (x = 4.5-5 km) '
+              'sinks into an 8 m trough filled with 4.5 m (1.5 m without '
+              'salt). The run keeps 0.46 km3 of deposit, 0.30 km3 without '
+              'the salt. The salt thins to no less than 500 m (no welds).',
         maps={'bathymetry': ('BATHYMETRY', z), 'salt': ('SALT', salt),
               'roof': ('ROOF', roof)},
         curves=_curves('disp_level'),
@@ -1842,22 +1837,21 @@ def backstripped_shelf_margin():
                 'cycles; after the run the deposits are backstripped',
         analog='backstripping of passive-margin wells, US Atlantic margin '
                '(COST B-2) and North Sea',
-        check='The margin sinks 0 to 40 m in 200 ka (0.2 m/ka x the '
-              'ramp from x = 2 to 14 km); backstripping gives it as the '
-              'water-loaded subsidence, rho_m / (rho_m - rho_w) = 1.45 '
-              'times more: 0 to 58 m. Over the 90 km2 under the sea all '
-              'run long (x > 6 km) BACKSTRIP_SUBSIDENCE at the end is '
-              'within 0.9 m RMS of that (95 % within 1.6 m; max 58.4 '
-              'against 58.1 m), and within 0.4 to 1.1 m RMS at every '
-              'step, the most when sea level changes fastest (the plate '
-              'takes the water load a step late). In the west the river '
-              'cuts its valley into the upland (0.46 km3 eroded) and the '
-              'plate rises up to 38 m under it (FLEX_DEFLECTION); the '
-              'deposits do not record that, and the backstrip there is up '
-              'to about 48 m off. The deposit (up to 26 m, 72 % mud) '
-              'compacts: horizons sink by up to 1.2 m; where the sea '
-              'floor only built up, the deposit of the first 100 ka was '
-              'up to 0.9 m (13 %) thicker at 100 ka than now, and '
+        check='The margin sinks 0 to 40 m in 200 ka (0.2 m/ka x the ramp '
+              'from x = 2 to 14 km); backstripping gives it as the '
+              'water-loaded subsidence, rho_m / (rho_m - rho_w) = 1.45 times '
+              'more: 0 to 58 m. Over the 90 km2 under the sea all run long '
+              '(x > 6 km) BACKSTRIP_SUBSIDENCE at the end is within 0.9 m '
+              'RMS of that (95 % within 1.5 m; max 58.3 against 58.1 m), and '
+              'within 0.4 to 1.1 m RMS at every step, the most when sea '
+              'level changes fastest (the plate takes the water load a step '
+              'late). In the west the river cuts its valley into the upland '
+              '(0.46 km3 eroded) and the plate rises up to 38 m under it '
+              '(FLEX_DEFLECTION); the deposits do not record that, and the '
+              'backstrip there is up to about 48 m off. The deposit (up to '
+              '28 m, 71 % mud) compacts: horizons sink by up to 1.5 m; where '
+              'the sea floor only built up, the deposit of the first 100 ka '
+              'was up to 0.9 m (12 %) thicker at 100 ka than now, and '
               'BACKSTRIP_THICKNESS gives its thickness then within 0.3 m.',
         maps={'bathymetry': ('BATHYMETRY', z), 'subsidence': ('TECTONICS',
                                                               sub)},
@@ -1913,22 +1907,22 @@ def cuesta_scarp_retreat():
                'Staircase of the Colorado Plateau (Utah) and the Cotswold '
                'and Chiltern escarpments of southern England',
         check='BEDROCK_UNIT_MAP shows the outcrop belts: the upper shale '
-              'over most of the land at first, then the upper sandstone, '
-              'the middle shale (from about 100 ka) and the lower sandstone '
+              'over most of the land at first, then the upper sandstone, the '
+              'middle shale (from about 100 ka) and the lower sandstone '
               '(from about 250 ka) come out in the west as the land is cut '
               'down. The scarp at the top of the lower sandstone (the east '
-              'edge of the middle shale) moves east from x = 1.9 to 4.4 km '
+              'edge of the middle shale) moves east from x = 1.8 to 4.6 km '
               'between 100 and 500 ka: it retreats down the dip. Against a '
               'run without the units (the same input with no '
               '[[bedrock_unit]]), the sandstone outcrops end steeper (mean '
-              'slope 31 against 24 m/km on the upper, 63 against 52 m/km '
-              'on the lower sandstone), the middle shale gentler (21 against '
-              '35 m/km), and the hard rock holds the crest at 140 m against '
-              '119 m. The debris fills the sea (the coast moves from x = '
-              '11 km to the east edge), and the shales shed mud: the fill '
-              '(x = 11-16 km) is 6 % gravel and 37 % mud against 37 % '
-              'gravel and 13 % mud without the units. Stream power lowers the land by '
-              '8.9 km3; most of the debris (7.2 km3) is carried off the '
+              'slope 33 against 24 m/km on the upper, 68 against 54 m/km on '
+              'the lower sandstone), the middle shale gentler (22 against 36 '
+              'm/km), and the hard rock holds the crest at 142 m against 119 '
+              'm. The debris fills the sea (the coast moves from x = 11 km '
+              'to the east edge), and the shales shed mud: the fill (x = '
+              '11-16 km) is 7 % gravel and 36 % mud against 33 % gravel and '
+              '14 % mud without the units. Stream power lowers the land by '
+              '9.2 km3; most of the debris (7.5 km3) is carried off the '
               'grid.',
         maps={'bathymetry': ('BATHYMETRY', z), 'uplift': ('TECTONICS', up),
               **{k: ('BASE', v) for k, v in bases.items()}},
@@ -2104,22 +2098,23 @@ def synthetic_seismic_margin():
                 '(LAS)',
         analog='high-resolution seismic of the Late Quaternary '
                'shelf-margin wedges of the Gulf of Lions (Rhone shelf)',
-        check='The delta bypasses the shelf (2 m at W1_shelf) and builds a '
-              'wedge of up to 60 m at the shelf margin (1.7 km3, 32 % '
-              'sand). In seismic.png the dip line shows the sea floor, '
-              'clinoforms dipping basinward and downlapping onto the '
-              'basement reflection between x = 10 and 15 km, and the '
-              'strike line the mounded, overlapping lobes. Rock physics: '
+        check='The delta bypasses the shelf (5 m at W1_shelf) and builds a '
+              'wedge of up to 53 m at the shelf margin (1.2 km3, 29 % sand); '
+              'where the river enters (x = 0-1 km) a sandy fan piles up to '
+              'about 90 m above the plain. In seismic.png the dip line shows '
+              'the sea floor, clinoforms dipping basinward and downlapping '
+              'onto the basement reflection between x = 10 and 15 km, and '
+              'the strike line the mounded, overlapping lobes. Rock physics: '
               'the sea-floor muds (porosity 0.69) are slower than the water '
               '(1452 m/s, as measured in high-porosity clays), the sands '
-              '1740-1850 m/s; the sea-floor reflection is about +0.19 on '
-              'mud and +0.37 on sand. W3_slope: 46.1 m of deposit in 54.5 '
-              'ms (mean velocity 1692 m/s). The SEG-Y trace at each well '
-              'matches the SYN log (r = 0.9999); velocity and density made '
-              'again from the logged porosity and fractions agree within '
-              '0.02 % (the rounding of the log), and the trace made again '
-              'from the logged impedance matches the SEG-Y trace (r = '
-              '0.998 to 1.000). With the 250 Hz wavelet (about 7 m '
+              '1740-1850 m/s; the sea-floor reflection is about +0.19 on mud '
+              'and +0.37 on sand. W3_slope: 39.2 m of deposit in 51.0 ms '
+              '(mean velocity 1537 m/s, mostly mud). The SEG-Y trace at each '
+              'well matches the SYN log (r = 0.9999); velocity and density '
+              'made again from the logged porosity and fractions agree '
+              'within 0.02 % (the rounding of the log), and the trace made '
+              'again from the logged impedance matches the SEG-Y trace (r = '
+              '0.994 to 0.999). With the 250 Hz wavelet (about 7 m '
               'wavelength in the sediment) beds thinner than a quarter '
               'wavelength (about 1.7 m) merge into one loop.',
         maps={'bathymetry': ('BATHYMETRY', z), 'subsidence': ('TECTONICS',
@@ -2169,25 +2164,25 @@ def rift_provenance_fans():
                'rift (Greece) and the Gulf of Suez rift (Egypt), where '
                'clast and heavy-mineral provenance separates footwall from '
                'axial supply',
-        check='The border fault drops the hanging wall by up to 72 m and '
-              'the trough fills with a wedge of up to 63 m (0.82 km3 of '
-              'deposit, 33 % gravel). The log gives the source of the '
-              'deposit: bedrock 0.445 km3 (54 %: the footwall scarp and '
-              'the dip slope eroded and reworked), footwall fans 0.234 '
-              'km3 (29 %), axial river 0.105 km3 (13 %), dip-slope stream '
-              '0.036 km3 (4 %); check_examples.py finds the same parts '
-              'from the PROV_ maps of each step (within 1 %) and that they '
-              'sum to 1 (within 3e-7). In provenance.png the sections show '
-              'the fill starting with reworked bedrock and dip-slope sand, '
-              'then footwall gravel along the fault interfingering with '
-              'axial sand that spreads south from the north end of the '
-              'trough. The wells log the sources with depth (PROV_ curves): '
-              'W1_fault, 48.6 m, mostly footwall (51 %) with axial (17 %), '
-              'bedrock (19 %) and dip-slope (13 %) beds; W2_axial, 18.1 m, '
-              'axial 31 %, footwall 42 %. Run without [provenance] the '
-              'model is the same to roundoff (channel paths, sensitive to '
-              'roundoff, move a little); a [[measure]] with sources = '
-              '"axial" gives 0.1046 km3, as the log.',
+        check='The border fault drops the hanging wall by up to 72 m and the '
+              'trough fills with a wedge of up to 64 m (0.82 km3 of deposit, '
+              '32 % gravel). The log gives the source of the deposit: '
+              'bedrock 0.442 km3 (54 %: the footwall scarp and the dip slope '
+              'eroded and reworked), footwall fans 0.225 km3 (28 %), axial '
+              'river 0.099 km3 (12 %), dip-slope stream 0.045 km3 (6 %); '
+              'check_examples.py finds the same parts from the PROV_ maps of '
+              'each step (within 1 %) and that they sum to 1 (within 3e-7). '
+              'In provenance.png the sections show the fill starting with '
+              'reworked bedrock and dip-slope sand, then footwall gravel '
+              'along the fault interfingering with axial sand that spreads '
+              'south from the north end of the trough. The wells log the '
+              'sources with depth (PROV_ curves): W1_fault, 48.5 m, mostly '
+              'footwall (54 %) with axial (17 %), bedrock (17 %) and '
+              'dip-slope (12 %) beds; W2_axial, 18.0 m, axial 35 %, footwall '
+              '47 %. Run without [provenance] the model is the same to '
+              'roundoff (channel paths, sensitive to roundoff, move a '
+              'little); a [[measure]] with sources = "axial" gives 0.0994 '
+              'km3, as the log.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.3, 0.4, 0.3]) + _time(2, 50, 0) +
@@ -2254,29 +2249,29 @@ def shoreface_facies_cycles():
                'Cretaceous Book Cliffs (Utah, USA) and the Late Quaternary '
                'Rhone shelf, where shoreface sands of each cycle are cut off '
                'from the next by transgressive mud',
-        check='0.64 km3 of deposit, up to 29 m, as sea level falls to -15 '
-              'm and rises to +5 m twice. The log gives the volume of each '
-              'facies: offshore mud 0.38 km3 (60 %), offshore transition '
-              '0.14 (22 %), shelf sand 0.058 (9 %), shoreface 0.049 (8 %), '
-              'floodplain 0.009 and fluvial channel 0.007 (1 % each); net '
-              '0.113 km3, net-to-gross 0.18. The net forms 2683 bodies, but '
-              'only 3 hold 1 % of the net or more: the largest, 0.094 km3 '
-              '(84 % of the net), joins the shoreface and shelf sands '
-              'over the delta front from 6 to 13 km (CONNECTED_FRACTION '
-              'near 1 there); the river-mouth channel sands near the '
-              'coast form separate small bodies, the next 0.002 km3 or '
-              'less. In facies.png net-to-gross is highest along the '
-              'river course and the mouth; the section shows thin '
-              'shoreface tongues at 7-10 km and shelf sand beds at 9-13 km '
-              'inside transition and mud, capped by mud; the wells log '
-              'transition with a 1.3 m shoreface bed (W1), transition and '
-              'mud (W2) and mud over a basal shelf sand (W3, 15 % shelf '
-              'sand). check_examples.py classes the deposits again from '
-              'the SED maps and water depth (96 % agree: SED holds the top '
-              'layer of a step), finds the net within 1.1 % of '
-              'NET_THICKNESS, joins the bodies again (2673, the largest '
-              '84 % of the net) and the same largest body as NET_BODY in '
-              '99.6 % of the layers.',
+        check='0.62 km3 of deposit, up to 15 m, as sea level falls to -15 m '
+              'and rises to +5 m twice. The log gives the volume of each '
+              'facies: offshore mud 0.37 km3 (60 %), shelf sand 0.10 (16 %), '
+              'offshore transition 0.098 (16 %), shoreface 0.038 (6 %), '
+              'fluvial channel 0.008 and floodplain 0.006 (1 % each); net '
+              '0.146 km3, net-to-gross 0.24. The net forms 2692 bodies, but '
+              'only 5 hold 1 % of the net or more: the largest, 0.123 km3 '
+              '(84 % of the net), joins the shoreface and shelf sands over '
+              'the delta front and shelf from 5 to 15 km (CONNECTED_FRACTION '
+              'near 1 there); the channel sands of the river course and the '
+              'coast form separate small bodies, the next 0.005 km3 or less. '
+              'In facies.png net-to-gross is highest along the river course '
+              'and the mouth; the section shows thin shoreface tongues at '
+              '8-11 km and shelf sand beds at 10-15 km inside transition and '
+              'mud; the wells log transition with thin shoreface beds (W1, '
+              '14 %), transition and mud with a 0.9 m shoreface bed (W2), '
+              'and mud and transition between shelf sands at the top and the '
+              'base (W3, 24 % shelf sand). check_examples.py classes the '
+              'deposits again from the SED maps and water depth (96 % agree: '
+              'SED holds the top layer of a step), finds the net within 0.9 '
+              '% of NET_THICKNESS, joins the bodies again (2572, the largest '
+              '86 % of the net) and the same largest body as NET_BODY in '
+              '99.4 % of the layers.',
         maps={'bathymetry': ('BATHYMETRY', z),
               'subsidence': ('TECTONICS', sub)}, curves=curves,
         toml=toml +
@@ -2322,16 +2317,16 @@ def delta_supply_ensemble():
               'member, sensitivity.csv the Morris mu* (mean of the '
               'absolute elementary effects, in measure units per whole '
               'range), mu and sigma. Sea level controls the shoreline: mu* '
-              '6.1 km over the 40 m range (mu negative: a fall moves it '
-              'out), from 0.7-1.4 km at +20 m to 4.7-11.5 km at -20 m, '
+              '5.8 km over the 40 m range (mu negative: a fall moves it '
+              'out), from 0.8-1.4 km at +20 m to 4.4-10.7 km at -20 m, '
               'where the shelf is laid bare (forced regression); then '
-              'dispersion (1.2 km, landward when stronger), subsidence (0.7 '
-              'km) and sand supply (0.23 km). Sand supply controls the sand '
-              'fraction (mu* 0.10: 0.19-0.24 at 0.2 m3/s, 0.32-0.33 at 1 '
+              'dispersion (1.0 km, landward when stronger), subsidence (0.8 '
+              'km) and sand supply (0.17 km). Sand supply controls the sand '
+              'fraction (mu* 0.11: 0.20-0.24 at 0.2 m3/s, 0.32-0.33 at 1 '
               'm3/s; the others below 0.02); dispersion controls the delta '
-              'volume (0.24 km3, more erosion of the upland) and the '
-              'offshore mud (4.3 m). Net-to-gross at the well responds to '
-              'all four alike (mu* 0.13-0.16) with sigma above mu*: the '
+              'volume (0.21 km3, more erosion of the upland) and the '
+              'offshore mud (3.8 m). Net-to-gross at the well responds to '
+              'all four (mu* 0.14-0.26) with sigma above mu*: the '
               'parameters interact there. 40 members, 4 at a time, take '
               'about 40 s.',
         maps={'bathymetry': ('BATHYMETRY', z), 'subsidence': ('TECTONICS',
@@ -2444,12 +2439,12 @@ TRUTH_51 = ['channel[1].sources[1][5]=0.7', 'tectonics[1].factor=-0.3',
 CHECK_51 = ('members.csv holds the values, measures and misfit of each run '
             'in the order run (stage: start, reflect, expand, contract_out, '
             'contract_in, shrink), best.csv the best member. From 0.3 '
-            'm3/s, -0.1 and +10 m (misfit 52) the search stops after 20 '
-            'iterations and 94 runs (simplex below 0.02 of each range) at '
-            'sand supply 0.67 m3/s, subsidence -0.292 and sea level -7.2 m '
-            '(truth 0.7, -0.3 and -6), misfit 0.39: the sand fraction '
-            '(0.284 against 0.286) and the shoreline (3.92 against 3.94 km) '
-            'fit within their sigma, the maps to 2.4 m (isopach) and 2.8 m '
+            'm3/s, -0.1 and +10 m (misfit 46) the search stops after 19 '
+            'iterations and 86 runs (simplex below 0.02 of each range) at '
+            'sand supply 0.60 m3/s, subsidence -0.316 and sea level -6.4 m '
+            '(truth 0.7, -0.3 and -6), misfit 0.58: the sand fraction '
+            '(0.279 against 0.281) and the shoreline (3.80 against 3.86 km) '
+            'fit within their sigma, the maps to 2.9 m (isopach) and 3.1 m '
             '(top) RMS. The maps cannot fit closer: the lobes of the delta '
             'move with any change of the values, so the map misfit is '
             'about 2.5-4 m away from the truth itself (0.4 m at the truth: '
@@ -2462,7 +2457,7 @@ CHECK_51 = ('members.csv holds the values, measures and misfit of each run '
             'About 100 s with 4 runs at a time.')
 
 # The measures of the truth run (make_examples.py --truth)
-OBSERVED_51 = {'sand_fraction': 0.285568, 'shoreline_km': 3.935}
+OBSERVED_51 = {'sand_fraction': 0.281419, 'shoreline_km': 3.855}
 
 ENSEMBLE_51 = """# Calibration of {D}/run.toml to observations made by a run with known
 # values (a twin experiment): can the values be found again?
@@ -2665,13 +2660,13 @@ def ria_stability_control():
               '3553 passes, above their own cap of 2000 and under the '
               'raised cap of 30000; there is no warning. Delete the '
               '[stability] table and the run takes each scheme\'s own '
-              'increments: dispersion 12 a step at most, the number '
-              'reaches 0.271, above the limit 0.25, and 0.019 % of the '
-              'ties turn round (at most 0.92 m), and the tides stop at '
-              '2000 passes in 3 steps (the first is step 4) with mud '
-              'still moving; the log warns about both. The valley '
-              'fills a little differently (the surface differs by 0.4 m '
-              'on average, up to 7 m where the river took another way). '
+              'increments: dispersion 13 a step at most, the number '
+              'reaches the limit 0.25 and 0.015 % of the ties turn '
+              'round (at most 0.84 m), and the tides stop at 2000 '
+              'passes in step 5 with mud still moving; the log warns '
+              'about the tides. The valley fills a little differently '
+              '(the surface differs by 0.31 m on average, up to 5 m '
+              'where the river took another way). '
               'With --set '
               'stability.cap_factor=1 --set stability.on_limit=\'"stop"\' '
               'the run stops after step 5, the first step the tides need '
@@ -2679,8 +2674,9 @@ def ria_stability_control():
               'the step and the cap, and python -m sedarch ends with an '
               'error (the steps written stay in the result). The numbers '
               'are those of double precision; with SEDARCH_PRECISION=32 '
-              'the tides need up to 22894 passes and the run with the '
-              'cap of 2000 stops after step 4.',
+              'the tides need up to 22894 passes, without the table they '
+              'stop at their cap in 3 steps (the first is step 4), and '
+              'the run with the cap of 2000 stops after step 4.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(2, 40, 0) +
@@ -2692,6 +2688,312 @@ def ria_stability_control():
         _hillslope(40, comment='soil creep on the plateau and walls') +
         _tide(6, 0.02, [1.0, 0.3, 0.07], 'semidiurnal tide; slow mud'))
 
+
+# Reservoir export: the final layers as a corner-point grid, horizons as
+# grids and points, the layers as a table
+@example
+def deltaic_reservoir_export():
+    z = profile([0, 5, 16], [30, 0, -45]) + noise(0.3, 57, 6)
+    sl = [[0, 0], [10, -3], [20, -8], [30, -12], [40, -9], [50, -3],
+          [60, 2]]
+    src = [_river(7500, 500, 0.02, 0.6, 0.5),   # sandy river, north
+           _river(2500, 400, 0.0, 0.15, 0.9)]   # muddy river, south
+    return dict(
+        title='Deltaic reservoir export: corner-point grid, horizon grids '
+              'and layer table',
+        process='two rivers build a wave-influenced delta on a shelf '
+                'through a 12 m fall and rise of sea level, with '
+                'compaction, facies (channel and delta-front sands '
+                'net) and the source of the deposit; after the run '
+                'the final layers are exported as an Eclipse corner-point '
+                'grid (model.grdecl: geometry, ACTNUM, PORO, grain '
+                'fractions, facies, NTG, sources), the horizons as ZMAP+ '
+                'and CPS-3 grids and as points, and the layers as a table',
+        analog='the forced-regressive and transgressive deltaic wedges of '
+               'the Late Pleistocene Rhone and Ebro shelves, built into '
+               'reservoir grids for flow simulation and geomodelling',
+        check='0.354 km3 of deposit, up to 11 m, mostly the shelf reworked '
+              'by the waves (82 %, the rivers 10 % and 8 %); the log gives '
+              'the facies (shelf mud 55 %, prodelta 30 %, delta front 9 %, '
+              'floodplain 4 %, channel sand 2 %) and the net, and lists the '
+              'five exported files. model.grdecl is a corner-point grid of '
+              '160 x 100 x 12 cells (one per node and step, K = 1 the top): '
+              'check_examples.py reads it back and finds the corner depths '
+              'within 0.5 mm of the mean of the horizons around each corner, '
+              'no corner with its base above its top, 68744 active cells '
+              '(every layer of 1 cm or more) holding 0.3532 of the 0.3535 '
+              'km3, the corner-point bulk volume 0.3535 km3, PORO within '
+              '5e-5 of the Athy law of [compaction] worked out again from '
+              'the grain fractions and depths (0.40 to 0.70, pore volume '
+              '0.21 km3), FACIES and NETBODY as in the result in every '
+              'active cell, NTG giving 0.035 km3 of net (net-to-gross 0.099) '
+              'and PROV1-3 within 5e-5 of the PROV_ maps. The 13 horizons of '
+              'model_zmap/ (ZMAP+), model_cps/ (CPS-3) and model.xyz, the '
+              'top in model.zmap and model.cps, and the thickness and '
+              'porosity of the 192000 rows of model.csv all match the result '
+              'within 5e-5 m. reservoir.png shows the cells along the sandy '
+              'river by porosity and by net, and the top horizon read from '
+              'model.zmap. The numbers are those of double precision; with '
+              'SEDARCH_PRECISION=32 they differ a little.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves={**_curves('disp_level'),
+                'sealevel': (sl, 'sea level (time ka, m): 12 m fall and '
+                             'rise')},
+        top='export = [  # after the run: reservoir and mapping formats\n'
+            '  "{D}/output/model.grdecl",\n  "{D}/output/model.zmap",\n'
+            '  "{D}/output/model.cps",\n  "{D}/output/model.csv",\n'
+            '  "{D}/output/model.xyz",\n]\n',
+        toml=_sed(CLASTIC, [0.0, 0.4, 0.6]) +
+        _time(5, 12, 0, 'sealevel') + _disp(0.04) +
+        _channel(src, rework=0.08, comment='sandy north, muddy south') +
+        _wave(90, 1.0, 8, 1.0, 0.5) +
+        _facies('channel_sand', 'above sea level, sandy', (-1000, 0),
+                [1, 2], (0.6, 1), net=True) +
+        _facies('floodplain', 'above sea level, the rest', (-1000, 0)) +
+        _facies('delta_front', 'shallow marine sand', (0, 12), [1, 2],
+                (0.5, 1), net=True) +
+        _facies('prodelta', 'heterolithic', (0, 30), [1, 2], (0.2, 1)) +
+        _facies('shelf_mud', 'everything else') +
+        '[provenance]  # names of the sources\n'
+        'basement = "shelf"  # the older shelf and what is eroded from it\n'
+        'channel = ["north", "south"]  # in the order of the channel '
+        'sources\n' +
+        _compaction([0.40, 0.45, 0.70], [2000, 1500, 500]))
+
+
+@example
+def shelf_sediment_budget():
+    z = profile([0, 4, 16], [25, 0, -40]) + noise(0.3, 58, 6)
+    sub = np.clip((XK - 4.0) / 8.0, 0, 1)               # basinward ramp
+    sl = [[0, 0], [20, -10], [30, -15], [40, -10], [60, 0]]
+    src = [_river(5000, 500, 0.03, 0.3, 0.5)]
+    return dict(
+        title='Shelf sediment budget: volume of each grain class by '
+              'process and step',
+        process='a river and waves build a shelf through a 15 m fall and '
+                'rise of sea level on a basinward-subsiding margin, with '
+                'compaction; [budget] measures in every step how much of '
+                'each grain class every process added to or took from the '
+                'layers above the basement, and writes the table to '
+                'budget.csv',
+        analog='sediment budgets of late Quaternary shelves through a '
+               'sea-level cycle, such as the Gulf of Lions and the Adriatic '
+               'shelf, where supply, shoreface erosion and compaction are '
+               'weighed against each other',
+        check='0.318 km3 of sediment added above the basement: the river '
+              '0.262 km3 (82 %), dispersion 0.045, the waves 0.014 (both '
+              'take it from the old shelf), compaction -0.002; gravel 0.002, '
+              'sand 0.129, mud 0.187 km3. The log ends with this table per '
+              'process and class, and the sum of the processes equals the '
+              'change of the grid between start and end. budget.csv has one '
+              'row per step and process: the river adds 2 to 20 million m3 a '
+              'step (0.153 km3 during the fall, 0.109 in the rise; it takes '
+              'gravel away in steps 7, 27 and 30), the waves 0.012 km3 '
+              'during the fall and 0.0025 in the rise, compaction takes '
+              'about 0.07 million m3 a step. check_examples.py checks every '
+              'row (all = the sum of the classes), the run totals against '
+              'the log table (within the 4 decimals) and the classes against '
+              'the final layers read from the result (thickness times grain '
+              'fractions): these hold 0.315 km3, 1.1 % less, as a node '
+              'eroded below its last surface and filled again within one '
+              'step keeps a layer that the surfaces written at the step ends '
+              'do not show. budget.png shows the change of each process per '
+              'step and the cumulative change of each class with sea level. '
+              'The numbers are those of double precision; with '
+              'SEDARCH_PRECISION=32 they differ a little.',
+        maps={'bathymetry': ('BATHYMETRY', z), 'subsidence': ('TECTONICS',
+                                                              sub)},
+        curves={**_curves('disp_level'),
+                'sealevel': (sl, 'sea level (time ka, m): 15 m fall and '
+                             'rise')},
+        toml=_sed(CLASTIC, [0.0, 0.4, 0.6]) +
+        _time(2, 30, 0, 'sealevel') + _disp(0.03) +
+        _channel(src, rework=0.08, comment='trunk river') +
+        _wave(90, 1.0, 8, 1.0, 0.5) +
+        '[[tectonics]]\nfactor = -0.2  # m/ka x map: basinward '
+        'subsidence\nmap = "{D}/maps/subsidence.grid"\n' +
+        _compaction([0.40, 0.45, 0.70], [2000, 1500, 500]) +
+        '[budget]  # per step, per process and grain class\n'
+        'file = "{D}/output/budget.csv"\n')
+
+
+# World placement of example 59: UTM origin of node (0, 0) and the grid
+# turned 20 degrees clockwise
+W59 = dict(x0=612000.0, y0=4210000.0, rot=20.0)
+
+
+def to_world(mx, my, w=W59):
+    """Model coordinates (m) to world coordinates (as SedArch's grid)"""
+    r = np.radians(w['rot'])
+    mx, my = np.asarray(mx, float), np.asarray(my, float)
+    return (w['x0'] + mx * np.cos(r) + my * np.sin(r),
+            w['y0'] - mx * np.sin(r) + my * np.cos(r))
+
+
+F59 = {'F1': [[5200, 300], [4900, 2500], [4700, 5000], [4900, 7500],
+              [5300, 9700]],                 # border fault, hanging wall E
+       'F2': [[11500, 8500], [11300, 5500], [11600, 2500]],  # antithetic
+       'F3': [[8200, 1500], [8000, 4500]]}   # intra-basin, from the .xyz
+# Base of the soft pre-rift cover: a plane in world coordinates (depth
+# below sea level positive down, as interpreted in depth)
+P59 = dict(d0=-35.0, gx=0.004, gy=0.0015)    # m, and m/m east and north
+
+
+def cover_base_depth(x, y, w=W59, p=P59):
+    return p['d0'] + p['gx'] * (x - w['x0']) + p['gy'] * (y - w['y0'])
+
+
+@example
+def imported_fault_interpretation():
+    z = profile([0, 4.8, 5.2, 16], [70, 45, -10, -25]) + noise(1.0, 59, 6)
+    src = [_river(9800, 300, 0.01, 0.1, 0.2, x=8000)]  # axial, from N
+    # Faults from a Petrel-style CSV (F1, F2) with depth column
+    csv = ['Fault,X,Y,Z']
+    for name in ('F1', 'F2'):
+        tx, ty = to_world(*np.array(F59[name]).T)
+        csv += [f'{name},{x:.2f},{y:.2f},0.00' for x, y in zip(tx, ty)]
+    # F3 and a stray stick in an XYZ file with 999 separators
+    tx, ty = to_world(*np.array(F59['F3']).T)
+    xyz = ['# fault sticks, X Y Z; lines end with 999 999 999']
+    xyz += [f'{x:.2f} {y:.2f} -120.0' for x, y in zip(tx, ty)]
+    xyz += ['999.000000 999.000000 999.000000']
+    sx, sy = to_world([14000, 14300], [9000, 9500])
+    xyz += [f'{x:.2f} {y:.2f} -80.0' for x, y in zip(sx, sy)]
+    xyz += ['999.000000 999.000000 999.000000']
+    # Cover base: depths on a 250 m north-up lattice over the grid
+    cx, cy = to_world([0, 15900, 0, 15900], [0, 0, 9900, 9900])
+    gx = np.arange(np.floor(cx.min() / 250) * 250, cx.max() + 500, 250)
+    gy = np.arange(np.floor(cy.min() / 250) * 250, cy.max() + 500, 250)
+    pts = ['# base of the pre-rift cover, depth (m below sea level)',
+           '# X Y DEPTH']
+    for y in gy:
+        for x in gx:
+            pts.append(f'{x:.1f} {y:.1f} {cover_base_depth(x, y):.3f}')
+    D = '{D}'
+    return dict(
+        title='Imported fault interpretation: a half-graben from '
+              'interpreted traces and horizons',
+        process='a half-graben on a grid placed in UTM coordinates and '
+                'turned 20 degrees; its three normal faults are read from '
+                'interpretation exports (a Petrel-style CSV of fault '
+                'traces, an X Y Z file of fault sticks separated by 999 '
+                'rows) and the base of the soft pre-rift cover from a '
+                'depth horizon of scattered points; the footwall is cut by '
+                'stream power, faster in the cover than in the rock under '
+                'it, and an axial river fills the basin',
+        analog='half-graben basins built from seismic interpretation, as '
+               'the Viking Graben tilted fault blocks (North Sea) and the '
+               'Gulf of Corinth rift',
+        check='The log lists what was imported: the cover base (4712 points, '
+              'resampled on the turned grid), F1 and F2 from faults.csv (5 '
+              'and 3 points) and line 1 of fault_sticks.xyz (2 points; the '
+              'second stick is not used). The border fault lowers its '
+              'hanging wall by up to 45 m and lifts the footwall by 6 m; the '
+              'half-graben fills with up to 49 m of mostly muddy deposit '
+              '(0.82 km3) while stream power cuts the footwall, through the '
+              'soft cover first: the cover is the rock at the top on 79 km2 '
+              'at the end. check_examples.py reads the interpretation files '
+              'again, places them on the grid as SedArch does (origin '
+              '612000, 4210000, turned 20 degrees) and finds the uplift '
+              'stepping down across each imported trace within about 40 m of it on '
+              'average (at most 85 m, under one cell; 63 profiles), and the '
+              'cover at the surface at the start exactly where the ground is '
+              'above the base resampled from the depth points (100 % of the '
+              'nodes). imported.png shows the fault motion with the traces '
+              'and the rock under the deposit at the end.',
+        grid='xorigin = 612000  # m (UTM) of node (0, 0)\n'
+             'yorigin = 4210000\n'
+             'rotation = 20  # degrees clockwise\n',
+        files={'interpretation/faults.csv': '\n'.join(csv) + '\n',
+               'interpretation/fault_sticks.xyz': '\n'.join(xyz) + '\n',
+               'interpretation/cover_base_depth.xyz': '\n'.join(pts) + '\n'},
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.1, 0.4, 0.5]) + _time(2.5, 40, 0) +
+        _disp(0.03) +
+        _channel(src, rework=0.1, comment='axial river') +
+        _stream_power(60, 1.0, 1e10, comment='rivers cutting the footwall') +
+        _bedrock_unit('{ file = "' + D + '/interpretation/cover_base_depth.'
+                      'xyz", z_factor = -1 }  # depths: positive down', 4.0,
+                      [0, 0.2, 0.8], 'soft pre-rift cover') +
+        _fault(0.6, [], 'border fault', type='"normal"', dip=60,
+               hw_side=1, hw_decay=4000, fw_decay=2000, fw_ratio=0.15,
+               taper='"elliptical"').replace(
+            'trace = [\n\n]\n', 'trace = { file = "' + D +
+            '/interpretation/faults.csv", name = "F1" }\n') +
+        _fault(0.25, [], 'antithetic fault', type='"normal"', dip=60,
+               hw_side=1, hw_decay=2000, fw_decay=1000, fw_ratio=0.1,
+               taper='"elliptical"').replace(
+            'trace = [\n\n]\n', 'trace = { file = "' + D +
+            '/interpretation/faults.csv", name = "F2" }\n') +
+        _fault(0.15, [], 'intra-basin fault: the first line of the sticks',
+               type='"normal"', dip=60, hw_side=1, hw_decay=1500,
+               fw_decay=800, fw_ratio=0.1, taper='"elliptical"').replace(
+            'trace = [\n\n]\n', 'trace = { file = "' + D +
+            '/interpretation/fault_sticks.xyz", name = 1 }\n'))
+
+
+@example
+def shelf_systems_tracts():
+    z = _shelf(4)
+    sub = np.clip((XK - 4.0) / 8.0, 0, 1)               # basinward ramp
+    sl = [[0, 0], [24, 0], [40, -2], [56, -2], [64, 0], [110, 0]]
+    src = [_river(5000)]
+    return dict(
+        title='Shelf systems tracts: shoreline trajectory through a '
+              'sea-level cycle',
+        process='a mud-rich river builds a delta into a shallow bay through '
+                'a stillstand, a 2 m fall, a lowstand, a rise and a second '
+                'stillstand, on a slowly basinward-subsiding margin; '
+                '[sequence] measures the shoreline of the whole grid in '
+                'every step, names the systems tract of the step from the '
+                'relative sea-level change at the shoreline and the move of '
+                'the shoreline, and maps the accommodation, A/S and the '
+                'tract of each layer',
+        analog='the shoreline-trajectory classes (Helland-Hansen and '
+               'Martinsen 1996) and systems tracts (Catuneanu 2006) of late '
+               'Quaternary shelf deltas built through a sea-level cycle, '
+               'such as the forced-regressive wedges and lowstand deltas '
+               'of the Rhone and Po shelves',
+        check='The log ends with the tracts: HST 35 steps (0.142 km3 '
+              'deposited), FSST 16 (0.041), TST 4 (0.010) and no LST, and '
+              'the key surfaces in the order of the cycle: BSFR at 24 ka '
+              '(sea level starts to fall), SB and MRS together at 56 ka (the '
+              'rise starts while the lowstand shoreline is still, so there '
+              'is no lowstand tract) and MFS at 64 ka (after the flooding '
+              'the shoreline first moves 71 m basinward). The shoreline '
+              'advances 0.85 km in the first highstand and 2.1 km in the '
+              'fall (190-320 m a step), is still during the lowstand (20-30 '
+              'm landward a step, under still_move, so the FSST goes on), '
+              'goes back 1.8 km in the 8 ka rise and barely moves in the '
+              'last 46 ka (under 0.1 km: the delta fills the flooded bay; a '
+              'still shoreline keeps the tract). sequence.csv has a row a '
+              'step; check_examples.py checks that every tract follows the '
+              'rules from its relative sea-level change and shoreline move '
+              '(55 of 55), works out the land area of every step again from '
+              'the result (the same within 0.0001 km2) and checks the '
+              'SYSTEMS_TRACT maps (55 of 55); strat_analysis.py '
+              '(SedArchPostPro), from the shoreline along the dip section '
+              'through the river only, picks the same tract in 49 of 55 '
+              'steps. Of the deposit left at the end 0.102 km3 is HST, 0.025 '
+              'FSST and 0.005 TST. sequence.png shows sea level, the '
+              'shoreline and its move in each step coloured by tract, and '
+              'the dip section with the layers by tract. The numbers are '
+              'those of double precision; with SEDARCH_PRECISION=32 the '
+              'lowstand shoreline moves basinward again (an LST of 4 steps, '
+              'SB at 48 ka, MRS at 56 ka, MFS at 72 ka).',
+        maps={'bathymetry': ('BATHYMETRY', z), 'subsidence': ('TECTONICS',
+                                                              sub)},
+        curves={**_curves('disp_level'),
+                'sealevel': (sl, 'sea level (time ka, m): stillstand, 2 m '
+                             'fall, lowstand, rise, stillstand')},
+        toml=_sed(CLASTIC, [0.0, 0.4, 0.6]) +
+        _time(2, 55, 0, 'sealevel') + _disp(0.02) +
+        _channel(src, rework=0.05, comment='trunk river') +
+        '[[tectonics]]\nfactor = -0.02  # m/ka x map: basinward '
+        'subsidence\nmap = "{D}/maps/subsidence.grid"\n' +
+        '[sequence]  # shoreline trajectory and systems tracts\n'
+        'file = "{D}/output/sequence.csv"\n')
 
 ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'birdsfoot_lobes', 'cuspate_wavefront', 'tidal_funnel',
@@ -2716,7 +3018,9 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'cemented_platform_top', 'delta_supply_ensemble',
          'delta_calibration', 'synthetic_seismic_margin',
          'rift_provenance_fans', 'shoreface_facies_cycles',
-         'gulf_rift_checkpoints', 'ria_stability_control']
+         'gulf_rift_checkpoints', 'ria_stability_control',
+         'deltaic_reservoir_export', 'shelf_sediment_budget',
+         'imported_fault_interpretation', 'shelf_systems_tracts']
 
 
 def folder(i, name):
@@ -2733,14 +3037,19 @@ def build(i, name):
         write_grid(os.path.join(d, 'maps', f + '.grid'), key, arr)
     for f, (rows, comment) in e['curves'].items():
         write_curve(os.path.join(d, 'curves', f + '.toml'), rows, comment)
+    for f, text in e.get('files', {}).items():  # e.g. interpretation files
+        os.makedirs(os.path.dirname(os.path.join(d, f)), exist_ok=True)
+        with open(os.path.join(d, f), 'w') as out:
+            out.write(text)
     D = f'examples/{fname}'
     body = e['toml'].replace('{D}', D)
     head = (f'# {e["title"]}\n# Analog: {e["analog"]}\n'
             f'# Run from the SedArch_Python_GUI_v1 folder:\n'
             f'#   python -m sedarch {D}/run.toml\n\n'
             f'title = "{e["title"]}"\n'
-            f'output = "{D}/output/result.gridb"\n\n'
-            f'[grid]\ncellside = {CS:g}  # m\n\n'
+            f'output = "{D}/output/result.gridb"\n'
+            + e.get('top', '').replace('{D}', D) + '\n' +
+            f'[grid]\ncellside = {CS:g}  # m\n' + e.get('grid', '') + '\n'
             f'[bathymetry]\nfile = "{D}/maps/bathymetry.grid"\n\n')
     body = body.replace('\n[', '\n\n[')
     with open(os.path.join(d, 'run.toml'), 'w') as f:

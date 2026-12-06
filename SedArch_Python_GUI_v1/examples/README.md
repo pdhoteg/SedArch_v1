@@ -1,6 +1,6 @@
 # Depositional-system examples
 
-Fifty-two runs, each a classic depositional setting, from alluvial fans to atolls,
+Sixty runs, each a classic depositional setting, from alluvial fans to atolls,
 rift lakes, sinking margins, eroding uplands and sea-level cycles. Each one names its nearest real-world analog and
 says what to look for in the result, so you can check the model against geology
 you know.
@@ -10,7 +10,7 @@ All examples use the same grid and time span:
 | | |
 |---|---|
 | Grid | 160 × 100 nodes, 100 m cells (16 km west–east × 10 km south–north) |
-| Time | 50 steps of 2 ka (100 ka); examples 27, 45 and 46: 40 steps of 5 ka (200 ka); examples 34–36: 50 steps of 10 ka (500 ka); example 37: 60 steps of 10 ka (600 ka); example 38: 100 steps of 2.5 ka (250 ka); examples 39, 41 and 49: 100 steps of 2 ka (200 ka); examples 43, 44 and 47: 50 steps of 10 ka (500 ka) |
+| Time | 50 steps of 2 ka (100 ka); examples 27, 45 and 46: 40 steps of 5 ka (200 ka); examples 34–36: 50 steps of 10 ka (500 ka); example 37: 60 steps of 10 ka (600 ka); example 38: 100 steps of 2.5 ka (250 ka); examples 39, 41 and 49: 100 steps of 2 ka (200 ka); examples 43, 44 and 47: 50 steps of 10 ka (500 ka); example 57: 12 steps of 5 ka (60 ka); example 58: 30 steps of 2 ka (60 ka); example 59: 40 steps of 2.5 ka (100 ka); example 60: 55 steps of 2 ka (110 ka) |
 | Orientation | x west → east, y south → north; land in the west unless stated |
 | Sediments | gravel 2 mm, sand 0.25 mm, mud 0.02 mm, plus carbonate (1 mm) grown in place |
 
@@ -74,6 +74,10 @@ All examples use the same grid and time span:
 | [54_shoreface_facies_cycles](54_shoreface_facies_cycles/NOTE.md) | **Shoreface facies cycles**: a wave-influenced delta and shelf wedge through two sea-level cycles, its deposit classed by `[[facies]]` rules into fluvial channel, floodplain, shoreface, offshore transition, shelf sand and offshore mud; net-to-gross, connected sand bodies and three wells logging the facies | Dispersion · Channels · Waves · Tectonics · Compaction · Facies · Synthetic wells | regressive–transgressive shoreface cycles of the Book Cliffs (Utah) and the Late Quaternary Rhône shelf |
 | [55_gulf_rift_checkpoints](55_gulf_rift_checkpoints/NOTE.md) | **Gulf rift checkpoints**: two normal faults that link half way through the run, a river through the relay ramp, waves, compaction, flexure, facies and a well; `[checkpoint]` writes the full state every 15 steps and `python -m sedarch --restart` continues the run from any of them to the same bytes | Dispersion · Channels · Waves · Faults · Flexure · Compaction · Facies · Synthetic wells · Checkpoints | linked border faults and fan deltas of the Gulf of Corinth rift (Greece) |
 | [56_ria_stability_control](56_ria_stability_control/NOTE.md) | **Ria stability control**: a drowned river valley with steep walls fills with river sand and mud, slope dispersion, soil creep and a 6 m tide whose mud is slow to settle; `[stability] diffusion_number = 0.2` keeps the dispersion stable and `cap_factor = 15` lets the tide spread its load to the end; the log ends with the stability table | Dispersion · Channels · Hillslope · Tides · Stability | the rias of Galicia (NW Spain) and the drowned valleys of south-west England (Fal, Dart) |
+| [57_deltaic_reservoir_export](57_deltaic_reservoir_export/NOTE.md) | **Deltaic reservoir export**: two rivers build a wave-influenced delta through a 12 m fall and rise of sea level, with compaction, facies and provenance; after the run the final layers go to an Eclipse corner-point grid (`model.grdecl`: ACTNUM, PORO, grain fractions, facies, NTG, sources), the horizons to ZMAP+ and CPS-3 grids and points, the layers to a table | Dispersion · Channels · Waves · Compaction · Facies · Provenance · Export | the Late Pleistocene Rhone and Ebro shelf wedges, built into reservoir grids |
+| [58_shelf_sediment_budget](58_shelf_sediment_budget/NOTE.md) | **Shelf sediment budget**: a river and waves build a shelf through a 15 m fall and rise of sea level on a subsiding margin, with compaction; `[budget]` writes, per step, the volume of each grain class that every process added or took away (`budget.csv`), and the log ends with the run totals | Dispersion · Channels · Waves · Compaction · Tectonics · Budget | late Quaternary shelf budgets through a sea-level cycle (Gulf of Lions, Adriatic) |
+| [59_imported_fault_interpretation](59_imported_fault_interpretation/NOTE.md) | **Imported fault interpretation**: a half-graben on a grid placed in UTM coordinates and turned 20°; its three normal faults come from interpretation exports (a Petrel-style CSV of traces, X Y Z fault sticks with 999 separators) and the base of the soft pre-rift cover from a depth horizon of scattered points; stream power strips the footwall cover, an axial river fills the basin | Dispersion · Channels · Stream power · Bedrock units · Faults · Import | half-graben basins built from seismic interpretation (Viking Graben, Gulf of Corinth) |
+| [60_shelf_systems_tracts](60_shelf_systems_tracts/NOTE.md) | **Shelf systems tracts**: a mud-rich river builds a delta into a shallow bay through a stillstand, a 2 m fall, a lowstand, a rise and a second stillstand; `[sequence]` measures the shoreline in every step, names the systems tract (HST, FSST, LST, TST, HST) and the key surfaces (BSFR, SB, MRS, MFS), and maps the accommodation, A/S and the tract of every layer | Dispersion · Channels · Tectonics · Sequence | shoreline trajectories and systems tracts of late Quaternary shelf deltas (Rhone, Po) |
 
 Each folder holds:
 
@@ -82,9 +86,9 @@ Each folder holds:
 | `run.toml` | The run file |
 | `maps/*.grid` | Bathymetry and any growth, tectonics, subsidence, stretching-factor or bedrock-unit base maps |
 | `curves/*.toml` | Dispersion, carbonate and sea-level curves |
-| `NOTE.md` | Setting, nearest analog and what to check |
+| `NOTE.md` | Setting, nearest analog and what to check (the numbers are approximate: most come from a single-precision run, `SEDARCH_PRECISION=32`; a note that says so gives those of the stored double-precision result, and runs with channels can take another way in the other precision) |
 | `ensemble.toml` | (50 and 51 only) The ensemble of the run file: its parameters and measures (51: and the observed targets) |
-| `output/` | The result (`result.gridb`), the run log (`run.log`) and the summary figure (`summary.png`); for 52 also the synthetic seismic (`*.sgy`), wells (`*.las`) and their figure (`seismic.png`); for 53 the wells and the provenance figure (`provenance.png`); for 54 the wells and the facies figure (`facies.png`); for 50 and 51 the members (`ensemble/members.csv`, `ensemble/sensitivity.csv` or `ensemble/best.csv`, `ensemble/member_*/`) instead of a result |
+| `output/` | The result (`result.gridb`), the run log (`run.log`) and the summary figure (`summary.png`); for 52 also the synthetic seismic (`*.sgy`), wells (`*.las`) and their figure (`seismic.png`); for 53 the wells and the provenance figure (`provenance.png`); for 54 the wells and the facies figure (`facies.png`); for 57 the exported files (`model.grdecl`, `model.zmap`, `model.cps`, `model.csv`, `model.xyz`, `model_zmap/`, `model_cps/`) and `reservoir.png`; for 58 `budget.csv` and `budget.png`; for 59 `imported.png`; for 60 `sequence.csv` and `sequence.png`; for 50 and 51 the members (`ensemble/members.csv`, `ensemble/sensitivity.csv` or `ensemble/best.csv`, `ensemble/member_*/`) instead of a result |
 
 ## Running
 
@@ -108,7 +112,7 @@ python examples/run_examples.py -j 2 10_lagoon_ring 15_halfgraben_lake
 
 With numba, carbonate-only runs take 7–90 s and runs with channels, faults or stream power
 1–6 min each; the whole set takes about 45 min on four cores. Each result
-(`output/result.gridb`) is 13–65 MB, about 1 GB for all 49.
+(`output/result.gridb`) is 13–65 MB, about 1.2 GB for all 58.
 
 ## Checking the results
 
@@ -156,7 +160,7 @@ The inputs are made by `make_examples.py`. Edit the example there and rebuild:
 python examples/make_examples.py 05_cuspate_wavefront
 ```
 
-Without names it rebuilds all 49.
+Without names it rebuilds all 60.
 
 ## Modelling notes
 
@@ -252,20 +256,49 @@ Without names it rebuilds all 49.
   (`--set "flexure.elastic_thickness=4000"`) and the restart is refused.
   `check_examples.py` lists the checkpoints with their step and the part
   of the result written up to them.
-- Every run ends its log with the stability table: what each explicit
-  scheme needed and used, the diffusion number against its limit, the
-  calls cut short by a cap and warnings. By default slope and wave
-  dispersion take 4 x their number count of increments (at least 5),
-  which lets the diffusion number reach 0.25 to 0.28: most examples warn
-  about it (`[stability] diffusion_number = 0.2` keeps it lower, with a
-  slightly different result); `42_macrotidal_estuary` also warns that
-  its tides reach the cap of passes in 5 steps.
-  `56_ria_stability_control` shows the settings: delete its
-  `[stability]` table and the number reaches 0.271, about twice as many
-  ties turn round and the tides stop at their cap of 2000 passes in 3
-  steps, with warnings; add `--set stability.cap_factor=1 --set
-  'stability.on_limit="stop"'` and the run stops at step 5 with a
-  message.
+- Every run ends its log (`output/run.log` when run by
+  `run_examples.py`) with the stability table: what each explicit scheme
+  needed and used, the diffusion number against its limit, the calls cut
+  short by a cap and warnings. Slope and wave dispersion keep the
+  explicit limit 0.25 by default; only `42_macrotidal_estuary` warns (its
+  tides reach the cap of passes in 7 steps). `56_ria_stability_control`
+  shows the settings: delete its `[stability]` table and the number
+  reaches 0.25, about twice as many ties turn round (by up to 0.94 m
+  against 0.80 m) and the tides stop at their cap of 2000 passes in 3
+  steps, with a warning; add `--set
+  stability.cap_factor=1 --set 'stability.on_limit="stop"'` and the run
+  stops at step 4 with a message.
+- `57_deltaic_reservoir_export` writes its final state to the reservoir
+  and mapping formats (`export` in the run file): `model.grdecl`, a
+  corner-point grid of 160 × 100 × 12 cells to open in Petrel, ResInsight
+  or OPM; `model.zmap` and `model.cps` with every horizon in `model_zmap/`
+  and `model_cps/`; `model.csv` (one row per node and layer) and
+  `model.xyz` (horizon points). `check_examples.py` reads them all back
+  (corner depths within 0.5 mm of the horizons, porosity within 5e-5 of
+  the Athy law again, facies, net and sources as in the result) and draws
+  `reservoir.png`.
+- `58_shelf_sediment_budget` writes `budget.csv` (`[budget]`): one row
+  per step and process with the change of each grain class above the
+  basement. Sediment a process takes from the basement counts as its
+  gain (the basement is as thick as needed), so the waves and dispersion
+  gain what they cut from the old shelf. `check_examples.py` checks the
+  rows, the run totals against the log and the classes against the final
+  layers of the result, and draws `budget.png`.
+- `59_imported_fault_interpretation` keeps its interpretation exports in
+  `interpretation/` (world coordinates: `faults.csv`, `fault_sticks.xyz`,
+  `cover_base_depth.xyz`) and its grid in `[grid]` (`xorigin`, `yorigin`,
+  `rotation`). `check_examples.py` reads the files again, places them on
+  the grid and checks that the faults moved the ground along the imported
+  traces and that the cover is at the surface where the imported base
+  puts it; it draws `imported.png`.
+- `60_shelf_systems_tracts` writes `sequence.csv` (`[sequence]`): one
+  row per step with the sea level, the relative sea-level change at the
+  shoreline, the land area, the shoreline length and move, the tract and
+  the key surface. `check_examples.py` checks every tract against the
+  rules, works out the land area again from the result, checks the
+  `SYSTEMS_TRACT` maps, compares the tracts with those
+  `strat_analysis.py` picks along the dip section through the river, and
+  draws `sequence.png`.
 - The cemented grains of `49_cemented_platform_top` are a class of their own
   (SED5) with a diameter of 10 m, so that transport hardly moves them; the
   result layers keep the composition they had when written, so the cement

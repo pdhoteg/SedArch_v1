@@ -17,6 +17,7 @@ with the horizon volumes (model/horizons.py) and, with [backstrip] or
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import sys
@@ -47,6 +48,9 @@ from .state import ModelState, initial_state
 from .structure import Structure
 from .facies import Facies, facies_on
 from .stability import Stability
+from .sequence import Sequence, _rows_up_to
+from ..io.result_export import (ExportError, ExportOptions, export_result,
+                                read_result_steps)
 from . import checkpoint as ckpt
 from ..processes import channel_paths
 from .synthetic import setup_synthetic, write_synthetics
@@ -78,6 +82,31 @@ class Budget:
     raised: float = 0.0   # m3
     lowered: float = 0.0  # m3
     used: bool = False
+    # [budget]: change of the volume of each grain class in the grid (m3),
+    # summed over the run and over the step under way
+    change: list = None
+    step: list = None
+    in_step: bool = False
+
+
+def class_inventory(columns, cellside) -> list:
+    """[budget]: volume of each grain class in the layers above the basement
+    (m3), summed in double precision node by node (iy, then ix) and layer by
+    layer up, as the C++ engine sums it"""
+    nsed = SedColumn.nsed
+    g = SedColumn.group_size()
+    layers = [x for c in columns.cols for x in c.layers[1:]]
+    if layers:
+        a = np.concatenate(layers).astype(np.float64).reshape(-1, nsed)
+        # accumulate (not sum) keeps the sums in order
+        typ = np.add.accumulate(a, axis=0)[-1].tolist()
+    else:
+        typ = [0.0] * nsed
+    area = float(cellside) * float(cellside)
+    cls = [0.0] * SedColumn.num_classes()
+    for is_ in range(nsed):
+        cls[is_ // g] += typ[is_] * area
+    return cls
 
 
 class Simulation:
@@ -129,6 +158,12 @@ class Simulation:
         self.bedrock = False
         self.bedrock_units = BedrockUnits()
         self.facies = Facies()
+        # [budget]: volume of each grain class after the last process and at
+        # the start of the run (m3); the file of the rows of every step
+        self.inventory = []
+        self.inventory_start = []
+        self.budget_csv = None
+        self.sequence = Sequence()
 
 
     @property
@@ -156,6 +191,12 @@ class Simulation:
                 self.ok = False
                 return False
             state = self.state
+        if self.cfg.budget_file and not self.open_budget_file(first):
+            self.ok = False
+            return False
+        if not self.sequence.open_file(first, self.err):
+            self.ok = False
+            return False
         self.say('\nRunning...')
         stab = state.stability
         for istep in range(first, self.nsteps):
@@ -201,6 +242,7 @@ class Simulation:
             self.write_measure_file()
         if cfg.synthetic.on and self.ok:
             self.write_synthetic_files()
+        self.export_result()
         self.postprocess()
         return True
 
@@ -378,6 +420,9 @@ class Simulation:
                          'only their fractions are used')
         if facies_on(cfg.facies):
             self.facies.describe(self.say)
+        self.sequence.setup(cfg.sequence, cfg.resolve(cfg.sequence.file),
+                            state.cellside)
+        self.sequence.describe(self.say)
         state.stability.describe(self.say)
         if cfg.synthetic.on:
             sy = cfg.synthetic
@@ -407,6 +452,12 @@ class Simulation:
         names.extend(self.structure.parts())
         self.structure_row = self.budget_row('tectonics, faults')
         self.lateral_row = self.budget_row('lateral motion')
+        if cfg.budget_file:
+            for b in self.budget:
+                b.change = [0.0] * SedColumn.num_classes()
+                b.step = [0.0] * SedColumn.num_classes()
+            self.inventory = class_inventory(state.columns, state.cellside)
+            self.inventory_start = list(self.inventory)
         self.say('Processes:' + (' ' + ', '.join(names) if names else
                                  ' none'))
 
@@ -423,7 +474,8 @@ class Simulation:
     _SAVED = ('cfg', 'state', 'transport', 'structure', 'horizons', 'budget',
               'top_before', 'step_change', 'exhumation', 'last_top',
               'sealevel_last', 'timelast', 'bs_water', 'bs_sea', 'bs_layers',
-              'layer_times', 'bedrock_units', 'facies')
+              'layer_times', 'bedrock_units', 'facies', 'inventory',
+              'inventory_start', 'sequence')
 
     def _streams(self):
         return {'err': self.err, 'stderr': sys.stderr, 'stdout': sys.stdout}
@@ -582,6 +634,11 @@ class Simulation:
               file=self.err)
         t = StepTime(istep, s.time, dur, REAL(s.time + dur))
         sealevel_end = interpolate_value(self.cfg.time.sealevel_curve, t.end)
+        if self.sequence.on():
+            self.sequence.begin_step(
+                s.top, s.tectonics, s.columns,
+                interpolate_value(self.cfg.time.sealevel_curve, t.begin),
+                t.begin)
         s.columns.add_empty_layer()
         self.top_before = s.top.copy()
         self.horizons.begin_step(s.top)
@@ -623,7 +680,8 @@ class Simulation:
             dz = s.tectonics if not before.size else s.tectonics - before
             if not self.after_process(self.structure_row, istep, dz):
                 return False
-        return self.write_step(sealevel_end)
+        self.write_budget_step(istep)
+        return self.write_step(istep, sealevel_end)
 
     def run_transport(self, t) -> bool:
         s = self.state
@@ -674,6 +732,14 @@ class Simulation:
         b.used = True
         self.top_before = top.copy()
         self.horizons.after_process(top)
+        if self.cfg.budget_file:
+            inv = class_inventory(self.state.columns, self.state.cellside)
+            for k, x in enumerate(inv):
+                d = x - self.inventory[k]
+                b.change[k] += d
+                b.step[k] += d
+            b.in_step = True
+            self.inventory = inv
         return True
 
     def move_columns(self, src, told):
@@ -701,7 +767,85 @@ class Simulation:
         if facies_on(self.cfg.facies):
             self.facies.gather([int(j) for j in src])
 
-    def write_step(self, sealevel_end) -> bool:
+    # [budget]
+
+    def open_budget_file(self, first) -> bool:
+        """Open the budget CSV; a restart from step first keeps the rows up
+        to it"""
+        path = self.cfg.resolve(self.cfg.budget_file)
+        keep = _rows_up_to(path, first)
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        try:
+            self.budget_csv = open(path, 'w', encoding='latin-1', newline='')
+        except OSError:
+            self.say(f"ERROR: [budget] cannot write '{path}'")
+            return False
+        f = self.budget_csv
+        f.write('step,time_ka,process' +
+                ''.join(f',SED{k + 1}'
+                        for k in range(SedColumn.num_classes())) + ',all\n')
+        for line in keep:
+            f.write(line + '\n')
+        return True
+
+    def write_budget_step(self, istep):
+        if not self.cfg.budget_file:
+            return
+        f = self.budget_csv
+        time = format_g(REAL(self.state.time + self.cfg.time.step_duration))
+        for b in self.budget:
+            if not b.in_step:
+                continue
+            total = 0.0
+            row = [f'{istep + 1},{time},"{b.name}"']  # quoted: names may
+            for d in b.step:                          # hold commas
+                row.append(f',{d:.3f}')
+                total += d
+            row.append(f',{total:.3f}\n')
+            f.write(''.join(row))
+            b.step = [0.0] * len(b.step)
+            b.in_step = False
+        f.flush()
+
+    def report_class_budget(self):
+        if not self.cfg.budget_file:
+            return
+        nc = SedColumn.num_classes()
+        self.say('Grain-class budget of the run (km3; change by each process '
+                 'of the volume of each class in the layers above the '
+                 'basement (sediment taken from the basement counts as '
+                 "supply); per step in "
+                 f"'{self.cfg.resolve(self.cfg.budget_file)}'):")
+        self.say(f'  {"process":<20}' +
+                 ''.join(f'{"SED" + str(k + 1):>11}' for k in range(nc)) +
+                 f'{"all":>11}')
+
+        def km3(x):  # no -0.0000
+            return 0.0 if abs(x) < 5e-14 else x * 1e-9
+
+        def row(name, v):
+            total = 0.0
+            line = f'  {name:<20}'
+            for k in range(nc):
+                line += f'{km3(v[k]):11.4f}'
+                total += v[k]
+            self.say(line + f'{km3(total):11.4f}')
+
+        sums = [0.0] * nc
+        for b in self.budget:
+            if not b.used:
+                continue
+            row(b.name, b.change)
+            for k in range(nc):
+                sums[k] += b.change[k]
+        row('sum', sums)
+        end = class_inventory(self.state.columns, self.state.cellside)
+        row('grid end - start', [end[k] - self.inventory_start[k]
+                                 for k in range(nc)])
+
+    def write_step(self, istep, sealevel_end) -> bool:
         s = self.state
         out = s.output
         if not gw.write_string(out, '', ''):
@@ -740,6 +884,12 @@ class Simulation:
         if facies_on(self.cfg.facies):
             gw.write_grid(out, 'FACIES', self.facies.after_step(
                 s.columns, s.top, sealevel_end))
+        if self.sequence.on():  # The surface includes the tectonics
+            acc, ats, tract = self.sequence.end_step(
+                istep, s.time, s.top, s.tectonics, s.columns, sealevel_end)
+            gw.write_grid(out, 'ACCOMMODATION', acc)
+            gw.write_grid(out, 'A_TO_S', ats)
+            gw.write_grid(out, 'SYSTEMS_TRACT', tract)
         for name, m in (('WAVE_ERG_MAP', s.wave_energy),
                         ('WAVE_ERGVX_MAP', s.wave_energy_x),
                         ('WAVE_ERGVY_MAP', s.wave_energy_y),
@@ -785,6 +935,52 @@ class Simulation:
         for i, p in enumerate(self.transport):
             if self.budget[self.transport_row[i]].used:
                 p.report_totals()
+        self.report_class_budget()
+        self.sequence.report(self.say)
+
+    # Export
+
+    def export_result(self):
+        """[export] files (ParaView, NetCDF, reservoir and mapping grids)"""
+        cfg = self.cfg
+        if not cfg.exports:
+            return
+        output = self.state.output
+        if not output:
+            self.say('WARNING: [export] needs a result file (the result went '
+                     'to the standard output); nothing exported')
+            return
+        every = max(1, int(math.floor(float(cfg.export_every) + 0.5)))
+        try:
+            res = read_result_steps(output)
+        except ExportError as e:
+            self.say(f'WARNING: export failed: {e}')
+            return
+        # Porosity law of the layers for the reservoir export: that of
+        # [synthetic], else that of [compaction]
+        opt = ExportOptions()
+        if cfg.synthetic.on:
+            opt.porosity = [float(x) for x in cfg.synthetic.porosity]
+            opt.decay = [float(x) for x in cfg.synthetic.decay]
+        elif self.compaction:
+            opt.porosity = [float(x) for x in cfg.compaction.porosity]
+            opt.decay = [float(x) for x in cfg.compaction.decay]
+        # With provenance the values are per copy (class-major): one per class
+        prov = cfg.provenance
+        ngroup = len(prov.sources)
+        if ngroup > 1:
+            for name in ('porosity', 'decay'):
+                v = getattr(opt, name)
+                if len(v) == prov.nclass * ngroup:
+                    setattr(opt, name, [v[k * ngroup]
+                                        for k in range(prov.nclass)])
+        for e in cfg.exports:
+            path = cfg.resolve(e)
+            try:
+                export_result(res, path, every, opt)
+                self.say(f"Exported '{path}'")
+            except ExportError as err:
+                self.say(f'WARNING: export failed: {err}')
 
     # Postprocessing
 

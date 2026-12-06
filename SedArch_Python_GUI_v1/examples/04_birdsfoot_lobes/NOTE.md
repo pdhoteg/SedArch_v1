@@ -4,7 +4,7 @@
 
 **Nearest analog.** Wax Lake and Atchafalaya deltas, Louisiana (shoal-water lobes of the Mississippi delta plain).
 
-**What to check.** Lobate to digitate delta built into water a few m deep, distributary channels with sandy mouth bars, mud between them and offshore, shoreline advancing about 1-2 km.
+**What to check.** Lobate to digitate delta built into water a few m deep, distributary channels with sandy mouth bars, mud between them and offshore, shoreline advancing about 1-3 km.
 
 Run (from `SedArch_Python_GUI_v1`):
 

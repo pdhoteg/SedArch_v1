@@ -107,6 +107,19 @@ def count_node_types(top):
 _EXPLICIT_LIMIT = 0.25
 
 
+def _stable_increments(timeinc, max_coeff, cellside):
+    """Increments that keep the explicit scheme stable for the largest
+    dispersion coefficient: a diffusion number of at most 1/4 per increment
+    (rounded up), at least 5"""
+    with np.errstate(invalid='ignore', over='ignore'):
+        n = np.ceil(REAL(4) * REAL(timeinc) * REAL(100.0) *
+                    SedColumn.max_trans() * REAL(max_coeff) /
+                    (REAL(cellside) * REAL(cellside)))
+    if not n < 1.0e8:  # also a non-number
+        return 100000000 if n > 0 else 5
+    return max(int(n), 5)
+
+
 def _increments(numinct, timeinc, max_coeff, cellside, st):
     """Increments with a largest diffusion number of an increment set by
     [stability] (never fewer than numinct, the scheme's own count)"""
@@ -164,11 +177,9 @@ def disperse_sediment(top, columns, cellside, timebeg, timeend,
             max_disp_map = max_element(g.map)
         factor = REAL(g.factor) * interpolate_value(g.time_curve, time, 1.0)
         max_disp_sum = max_disp_sum + factor * max_disp_level * max_disp_map
-    numinct = int(REAL(4) * timeinc * scoeff * SedColumn.max_trans() *
-                  max_disp_sum / (cellside * cellside))
-    if numinct < 5:
-        numinct = 5
-    numinct = _increments(numinct, timeinc, max_disp_sum, cellside, st)
+    numinct = _increments(_stable_increments(timeinc, max_disp_sum,
+                                             cellside),
+                          timeinc, max_disp_sum, cellside, st)
     coeff = timeinc * scoeff / (cellside * cellside * REAL(numinct))
 
     columns.add_empty_layer()
@@ -239,12 +250,7 @@ def disperse_by_waves(top, columns, cellside, timebeg, timeend,
     scoeff = REAL(100.0)
     emax = wave_erg_map.max() if wave_erg_map.size else REAL('nan')
     max_disp_sum = emax * wave_sed_factor
-    with np.errstate(invalid='ignore', over='ignore'):
-        val = REAL(4) * timeinc * scoeff * SedColumn.max_trans() * \
-            max_disp_sum / (cellside * cellside)
-    numinct = int(val) if np.isfinite(val) else 0
-    if numinct < 5:
-        numinct = 5
+    numinct = _stable_increments(timeinc, max_disp_sum, cellside)
     if wave_erg_map.size:
         numinct = _increments(numinct, timeinc, max_disp_sum, cellside, st)
     coeff = timeinc * scoeff / (cellside * cellside * REAL(numinct))

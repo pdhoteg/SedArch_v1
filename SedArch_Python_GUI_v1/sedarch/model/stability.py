@@ -13,9 +13,9 @@ run without the monitor.
 [stability] changes the increments:
   diffusion_number  largest diffusion number of an increment of slope and
                     wave dispersion and hillslope diffusion; the increments
-                    are those that keep it (without it: dispersion takes the
-                    whole part of 4 x its number count, at least 5, which
-                    lets the number reach about 0.3; hillslope keeps 0.25)
+                    are those that keep it (without it: dispersion takes 4 x
+                    its number rounded up, at least 5, and hillslope as
+                    many: both keep 0.25)
   cap_factor        factor on every cap of increments and passes
   on_limit          "warn" (default) or "stop": stop the run when a cap cut
                     a call short

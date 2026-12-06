@@ -8,6 +8,9 @@ file, resampled on the model grid.
   with # or ! and lines not starting with a number are skipped; points with
   |z| >= 9999900 (null) are skipped
 z is multiplied by zfactor (-1 for depths positive downwards).
+
+read_polylines reads named lines (e.g. fault traces from an interpretation)
+in world coordinates.
 """
 
 from __future__ import annotations
@@ -245,3 +248,169 @@ def import_surface(path, zfactor, fitorigin, geom: GridGeometry,
     if not fit_geometry(x, y, fitorigin, geom, ostr):
         return None
     return regrid_surface(x, y, z, geom, ostr)
+
+
+# Lines (fault traces) from an interpretation file
+
+class Polyline:
+    """A named line (e.g. a fault trace) in world coordinates"""
+
+    def __init__(self, name=''):
+        self.name = name
+        self.x: list[float] = []
+        self.y: list[float] = []
+
+
+def _split_fields(line):
+    """Fields of a row: split at commas, semicolons or tabs (empty fields
+    kept) if it has any, else at blanks"""
+    out = []
+    delim = any(c in line for c in ',;\t')
+    cur = []
+    any_ = False
+
+    def push():
+        out.append(''.join(cur).strip(' \r'))
+        cur.clear()
+
+    for c in line:
+        sep = c in ',;\t' if delim else c in ' \r'
+        if sep:
+            if delim or any_:
+                push()
+                any_ = False
+        else:
+            cur.append(c)
+            any_ = True
+    if any_ or (delim and cur):
+        push()
+    return out
+
+
+_STRTOD = re.compile(r'[ \t\n\v\f\r]*[+-]?((\d+\.?\d*|\.\d+)([eE][+-]?\d+)?'
+                     r'|inf(inity)?|nan)', re.IGNORECASE)
+
+
+def _to_double(s):
+    """The number of all of s (as strtod reads it), or None"""
+    m = _STRTOD.match(s)
+    if m is None or m.end() != len(s):
+        return None
+    return float(s)
+
+
+def _unquote(s):
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        s = s[1:-1]
+    return s
+
+
+_X_NAMES = ('x', 'easting', 'east', 'x_utm', 'xcoord', 'x_coord')
+_Y_NAMES = ('y', 'northing', 'north', 'y_utm', 'ycoord', 'y_coord')
+_LINE_NAMES = ('name', 'fault', 'fault_name', 'id', 'line', 'polyline',
+               'segment', 'stick')
+
+
+def read_polylines(path):
+    """Lines (e.g. fault traces) of a text file:
+    - CSV or text with a header line naming the columns: x (or easting,
+      east, x_utm), y (or northing, north, y_utm) and optionally the line
+      (name, fault, fault_name, id, line, polyline, segment, stick); the
+      rows of one line follow each other
+    - otherwise X Y [Z] rows (blanks, tabs, commas or semicolons), lines
+      separated by a blank line, a line starting with > (GMT; the text after
+      it names the line) or a row 999 999 (Petrel and IRAP lines)
+    Lines starting with # or ! are skipped. Unnamed lines are named by their
+    number from 1. Returns the list of Polyline; raises ValueError with the
+    reason of a failure."""
+    try:
+        with open(path, 'r', encoding='latin-1', newline='') as f:
+            text = f.read()
+    except OSError:
+        raise ValueError(f"cannot open '{path}'")
+    rows = text.split('\n')
+    if rows and rows[-1] == '':
+        rows.pop()
+    lines: list[Polyline] = []
+    ix = iy = iname = -1  # header columns
+    header = False
+    first = True
+    open_ = False
+
+    def start(n):
+        nonlocal open_
+        if open_ and lines and not lines[-1].x:
+            if n:
+                lines[-1].name = n
+        else:
+            lines.append(Polyline(n))
+        open_ = True
+
+    for nline, line in enumerate(rows, 1):
+        b = len(line) - len(line.lstrip(' \t\r'))
+        if b == len(line):  # blank: ends a line
+            open_ = False
+            continue
+        c0 = line[b]
+        if c0 in '#!':
+            continue
+        if c0 == '>':  # GMT segment header
+            n = line[b + 1:]
+            n = '' if not n.rstrip(' \t\r') else \
+                n.lstrip(' \t').rstrip(' \t\r')
+            open_ = False
+            start(n)
+            continue
+        f = _split_fields(line[b:])
+        if first:
+            first = False
+            if f and _to_double(f[0]) is None:  # header line
+                header = True
+                for k, h in enumerate(f):
+                    h = _unquote(h.lower())
+                    if ix < 0 and h in _X_NAMES:
+                        ix = k
+                    elif iy < 0 and h in _Y_NAMES:
+                        iy = k
+                    elif iname < 0 and h in _LINE_NAMES:
+                        iname = k
+                if ix < 0 or iy < 0:
+                    raise ValueError(f'{path}: the header names no x and y '
+                                     'columns (x or easting, y or northing)')
+                continue
+        if header:
+            x = y = None
+            if len(f) > max(ix, iy):
+                x, y = _to_double(f[ix]), _to_double(f[iy])
+            if x is None or y is None:
+                raise ValueError(f'{path}: line {nline}: no x and y')
+            n = ''
+            if 0 <= iname < len(f):
+                n = _unquote(f[iname])
+            if not open_ or (iname >= 0 and n != lines[-1].name):
+                open_ = False
+                start(n)
+        else:
+            x = y = None
+            if len(f) >= 2:
+                x, y = _to_double(f[0]), _to_double(f[1])
+            if x is None or y is None:
+                raise ValueError(f'{path}: line {nline}: expected X Y [Z] '
+                                 'numbers')
+            if x == 999.0 and y == 999.0:  # Petrel and IRAP line separator
+                open_ = False
+                continue
+            if not open_:
+                start('')
+        p = lines[-1]
+        if p.x and p.x[-1] == x and p.y[-1] == y:
+            continue  # repeated point
+        p.x.append(x)
+        p.y.append(y)
+    kept = [p for p in lines if p.x]  # drop empty lines; number unnamed
+    for i, p in enumerate(kept):
+        if not p.name:
+            p.name = str(i + 1)
+    if not kept:
+        raise ValueError(f'{path}: no lines found')
+    return kept

@@ -10,7 +10,9 @@ Relative paths in a run file start from `folder` ("" = the current folder).
 
 from __future__ import annotations
 
+import io
 import os
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -19,6 +21,8 @@ from .errors import InputError
 from .io import toml
 from .io.grid_file import GridFile, has_extension, is_grid_path, read_grid_file
 from .io.numbers import parse_int, parse_prefix, same_real
+from .io.surface_import import (GridGeometry, read_polylines,
+                                read_surface_points, regrid_surface)
 from .io.toml import TABLE, TomlError, Value
 from .numerics import COMPLEX, REAL
 
@@ -317,6 +321,15 @@ class CheckpointSettings:
 
 
 @dataclass
+class SequenceSettings:
+    """[sequence]: shoreline trajectory and systems tracts (model/sequence.py)"""
+    on: bool = False
+    file: str = ''  # CSV of every step ("": none)
+    still_move: REAL = REAL(-1)  # m; below: a still shoreline (-1: half a
+    # cell side)
+
+
+@dataclass
 class StabilitySettings:
     """[stability]: increments and caps of the explicit schemes
     (model/stability.py)"""
@@ -454,7 +467,7 @@ class RunConfig:
     title: str | None = None
     output: str = ''
     postprocess: str = ''
-    exports: list[str] = field(default_factory=list)  # read, not written
+    exports: list[str] = field(default_factory=list)  # files to export to
     export_every: REAL = REAL(1)
     continue_from: str = ''
     grid: GridSettings = field(default_factory=GridSettings)
@@ -500,6 +513,10 @@ class RunConfig:
     checkpoint: CheckpointSettings = field(
         default_factory=CheckpointSettings)
     stability: StabilitySettings = field(default_factory=StabilitySettings)
+    budget_file: str = ''  # [budget] file: grain-class budget per step
+    sequence: SequenceSettings = field(default_factory=SequenceSettings)
+    # Maps and fault traces imported from points and lines (for the log)
+    import_notes: list[str] = field(default_factory=list)
     map_erosion: bool = False  # [maps] erosion: EROSION, EXHUMATION
     thrust_seq: ThrustSequenceSettings = field(
         default_factory=ThrustSequenceSettings)
@@ -532,6 +549,11 @@ FAULT_PROFILES = {'decay': 1, 'inclined_shear': 2, 'trishear': 3,
 STRUCT_ORDERS = {'end': 0, 'start': 1}
 SEQUENCE_RULES = {'slip': 1, 'taper': 2}
 
+# Export formats (model/result_export.py)
+EXPORT_EXTENSIONS = ('.pvd', '.vts', '.nc', '.grdecl', '.zmap', '.cps', '.csv',
+                     '.xyz')
+EXPORT_NAMES = '.pvd, .vts, .nc, .grdecl, .zmap, .cps, .csv or .xyz'
+
 # Grid geometry keys and their defaults
 _GEOM_DEFAULTS = {'cellside': '100', 'xorigin': '0', 'yorigin': '0',
                   'rotation': '0', 'nx': '', 'ny': ''}
@@ -560,6 +582,9 @@ class _Reader:
         self.folder = folder
         self.geom: dict[str, str] = {}  # geometry key -> number text
         self.geom_from: dict[str, str] = {}
+        self.points_bathymetry = False  # bathymetry imported from points
+        self.fit_origin = False  # its origin from the data
+        self.notes: list[str] = []  # imported maps and traces (for the log)
 
     @staticmethod
     def fail(v, msg=None):
@@ -752,9 +777,6 @@ class _Reader:
     def grid_rows(self, v, what, adopt) -> list[str]:
         """Value rows of a map (a .grid file or { values = [[...]] })"""
         if v.is_string():
-            if not is_grid_path(v.text):
-                self.fail(v, what + ': grid files have the extension .grid '
-                          '(or .gridb, binary)')
             try:
                 g = read_grid_file(self.path(v.text))
             except InputError as e:
@@ -772,13 +794,135 @@ class _Reader:
                     self.fail(r, what + ': all rows must have the same length')
             g.path = v.where()
         else:
-            self.fail(v, what + ' must be a .grid file name or '
-                      '{ values = [[...], ...] } (rows south to north)')
+            self.fail(v, what + ' must be a .grid file name, '
+                      '{ values = [[...], ...] } (rows south to north) or '
+                      'points in world coordinates ("points.xyz" or '
+                      '{ file = ..., z_factor = ... })')
         self.check_grid_header(g, adopt)
         return g.rows
 
     def map(self, v, what, adopt=False) -> np.ndarray:
+        """A map: "file.grid", { values = [[...], ...] }, or points in world
+        coordinates: "points.xyz" (X Y Z, CSV, IRAP) or { file = "...",
+        z_factor = -1 }"""
+        if v.is_string() and not is_grid_path(v.text):
+            return self.import_map(v, v.text, 1.0, what)
+        if v.is_table() and v.find('file') is not None:
+            f = v.find('file')
+            zf = 1.0
+            self.check_keys(v, what, {'file', 'z_factor'})
+            if not f.is_string():
+                self.fail(v, what + ' must be { file = "points.xyz", '
+                          'z_factor = ... }')
+            z = v.find('z_factor')
+            if z is not None:
+                zf = float(self.number(z, 'z_factor'))
+            if is_grid_path(f.text):
+                self.fail(f, what + ': a .grid map is given as "file.grid"; '
+                          '{ file = ... } is for points')
+            return self.import_map(f, f.text, zf, what)
         return grid_from_rows(self.grid_rows(v, what, adopt))
+
+    # Points and lines in world coordinates
+
+    def placed_grid(self, v, what, needsize) -> GridGeometry:
+        """The model grid in world coordinates, for points and lines read
+        from interpretation files; with needsize also its number of
+        nodes"""
+        size = 'nx' in self.geom and 'ny' in self.geom
+        if self.points_bathymetry and (self.fit_origin or
+                                       (needsize and not size)):
+            self.fail(v, what + ': points and lines from a file need the '
+                      'grid placed first; the bathymetry is imported from '
+                      'points, so give xorigin, yorigin, nx and ny in [grid]')
+        if needsize and not size:
+            self.fail(v, what + ': points from a file need nx and ny (in '
+                      '[grid] or from a .grid bathymetry)')
+
+        def num(k, d):
+            return float(_float(self.geom[k])) if k in self.geom else d
+        g = GridGeometry()
+        g.cellside = num('cellside', 100.0)
+        g.xorigin = num('xorigin', 0.0)
+        g.yorigin = num('yorigin', 0.0)
+        g.rotation = num('rotation', 0.0)
+        g.nx = int(num('nx', 0)) if size else 0
+        g.ny = int(num('ny', 0)) if size else 0
+        return g
+
+    def import_map(self, v, file, zfactor, what) -> np.ndarray:
+        """A map from scattered points or an IRAP grid in world
+        coordinates, resampled on the model grid"""
+        g = self.placed_grid(v, what, True)
+        log = io.StringIO()
+        pts = read_surface_points(self.path(file), zfactor, log)
+        grid = None
+        if pts is not None:
+            grid = regrid_surface(*pts, g, log)
+        if grid is None:
+            last = ''
+            for line in log.getvalue().split('\n'):
+                if 'ERROR' in line:
+                    last = line
+            self.fail(v, what + ': ' + (last if last else
+                                        f"cannot import '{file}'"))
+        self.notes.append(f"{what} map from '{file}' ({len(pts[0])} points)")
+        for line in log.getvalue().split('\n'):
+            if 'WARNING' in line:
+                self.notes.append(f'  {what}: {line}')
+        return grid
+
+    def trace(self, v) -> np.ndarray:
+        """A fault trace: rows [x, y] (m, model coordinates) or a line of an
+        interpretation file in world coordinates: { file = "faults.csv",
+        name = "F1" } (name: the line's name or number; not needed when the
+        file holds one line)"""
+        if not v.is_table():
+            return self.curve(v, 'trace')
+        f = v.find('file')
+        self.check_keys(v, 'trace', {'file', 'name'})
+        if f is None or not f.is_string():
+            self.fail(v, 'trace must be rows [x, y] (m, model coordinates) '
+                      'or { file = "faults.csv", name = "F1" } (world '
+                      'coordinates)')
+        g = self.placed_grid(v, 'trace', False)
+        try:
+            lines = read_polylines(self.path(f.text))
+        except ValueError as e:
+            self.fail(f, str(e))
+        names = ', '.join(f'"{p.name}"' for p in lines[:20])
+        p = None
+        n = v.find('name')
+        if n is not None:
+            want = n.text
+            for line in lines:
+                if line.name == want:
+                    p = line
+                    break
+            if p is None and n.is_number():
+                m = re.match(r'[ \t\n\v\f\r]*[+-]?\d+', want)  # atoi
+                k = int(m.group(0)) if m else 0
+                if 1 <= k <= len(lines):
+                    p = lines[k - 1]
+            if p is None:
+                self.fail(n, f"'{f.text}' has no line '{want}' (it has "
+                          f'{names})')
+        elif len(lines) == 1:
+            p = lines[0]
+        else:
+            self.fail(v, f"'{f.text}' holds {len(lines)} lines: give name "
+                      f'({names})')
+        if len(p.x) < 2:
+            self.fail(v, f"line '{p.name}' of '{f.text}' has fewer than 2 "
+                      'points')
+        cur = np.zeros(len(p.x), COMPLEX)
+        cs = g.cellside
+        for i in range(len(p.x)):
+            gx, gy = g.grid_xy(p.x[i], p.y[i])
+            cur[i] = complex(REAL(gx * cs), REAL(gy * cs))
+        self.notes.append(f"fault trace '{p.name}' from '{f.text}' "
+                          f'({len(p.x)} points)')
+        return cur
 
 
 def grid_from_rows(rows: list[str]) -> np.ndarray:
@@ -811,7 +955,7 @@ def _group_keys(r: _Reader, gname, t, g):
         elif k == 'sources':
             g.sources = r.matrix(v, k, 3)
         elif k == 'trace':
-            g.trace = r.curve(v, k)
+            g.trace = r.trace(v)
         elif k == 'type':
             g.type = r.choice(v, k, FAULT_TYPES)
         elif k == 'taper':
@@ -851,6 +995,8 @@ _GROUPS = [
 
 def _read_groups(r: _Reader, root: Value, cfg: RunConfig):
     for gname, attr, cls, keys in _GROUPS:
+        if gname == 'fault':  # [[bedrock_unit]] comes before the faults
+            _read_bedrock_units(r, root, cfg)
         v = root.find(gname)
         if v is None:
             continue
@@ -918,6 +1064,8 @@ def _read_bathymetry(r: _Reader, root: Value, cfg: RunConfig):
             cfg.bathymetry = r.map(v, 'bathymetry', adopt=True)
         else:
             cfg.bathymetry_file = r.string(v, 'file')
+            r.points_bathymetry = True
+            r.fit_origin = 'xorigin' not in r.geom and 'yorigin' not in r.geom
     elif b.find('values') is not None:
         v = b.find('values')
         t = Value(TABLE, v.file, v.line)
@@ -1083,7 +1231,7 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
              'bedrock_unit', 'maps', 'thrust_sequence', 'synthetic',
              'seismic', 'well', 'provenance', 'wave_currents',
              'compaction', 'tide', 'facies', 'checkpoint',
-             'stability'}
+             'stability', 'budget', 'sequence'}
     known.update(g[0] for g in _GROUPS)
     r.check_keys(root, '', known)
 
@@ -1092,8 +1240,7 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
         if v is not None:
             setattr(cfg, key, r.string(v, key))
 
-    # Export of the result (.pvd, .vts, .nc): checked; not written by the
-    # Python engine
+    # Export of the result: "file" or ["file", ...] (model/result_export.py)
     v = root.find('export')
     if v is not None:
         if v.is_string():
@@ -1102,14 +1249,13 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
             names = list(v.items)
         else:
             r.fail(v, 'export must be a file name or an array of file names '
-                   '(.pvd, .vts or .nc)')
+                   f'({EXPORT_NAMES})')
         for x in names:
             if not x.is_string():
                 r.fail(x, 'export must hold file names (strings)')
-            if os.path.splitext(x.text)[1].lower() not in ('.pvd', '.vts',
-                                                           '.nc'):
-                r.fail(x, f"export file '{x.text}' must end in .pvd, .vts "
-                       'or .nc')
+            if os.path.splitext(x.text)[1].lower() not in EXPORT_EXTENSIONS:
+                r.fail(x, f"export file '{x.text}' must end in "
+                       f'{EXPORT_NAMES}')
             cfg.exports.append(x.text)
     v = root.find('export_every')
     if v is not None:
@@ -1197,7 +1343,6 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
 
     _read_structure(r, root, cfg)
     _read_groups(r, root, cfg)
-    _read_bedrock_units(r, root, cfg)
 
     # Wave-induced currents
     v = root.find('wave_currents')
@@ -1229,6 +1374,9 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
     _read_facies(r, root, cfg)
     _read_checkpoint(r, root, cfg)
     _read_stability(r, root, cfg)
+    _read_budget(r, root, cfg)
+    _read_sequence(r, root, cfg)
+    cfg.import_notes = r.notes
     return cfg
 
 
@@ -1257,6 +1405,40 @@ def _read_stability(r: _Reader, root: Value, cfg: RunConfig):
         if k not in ('warn', 'stop'):
             r.fail(x, '[stability] on_limit must be "warn" or "stop"')
         st.stop = k == 'stop'
+
+
+def _read_budget(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('budget')
+    if v is None:
+        return
+    t = r.single(v, 'budget', {'file'})
+    x = t.find('file')
+    if x is None:
+        r.fail(t, '[budget] needs file (a .csv file name)')
+    if not x.is_string():
+        r.fail(x, 'file must be a string')
+    if not x.text:
+        r.fail(x, '[budget] file must not be empty')
+    cfg.budget_file = x.text
+
+
+def _read_sequence(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('sequence')
+    if v is None:
+        return
+    t = r.single(v, 'sequence', {'file', 'still_move'})
+    q = cfg.sequence
+    q.on = True
+    x = t.find('file')
+    if x is not None:
+        if not x.is_string():
+            r.fail(x, 'file must be a string')
+        q.file = x.text
+    x = t.find('still_move')
+    if x is not None:
+        q.still_move = r.number(x, 'still_move')
+        if not q.still_move >= 0:
+            r.fail(x, '[sequence] still_move must be 0 or more (m)')
 
 
 def _read_checkpoint(r: _Reader, root: Value, cfg: RunConfig):

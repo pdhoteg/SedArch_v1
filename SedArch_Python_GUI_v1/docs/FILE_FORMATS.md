@@ -5,6 +5,8 @@
 | `.toml` | run file (input) and curve files |
 | `.grid` | maps (input) and results (output), text |
 | `.gridb` | results and maps, binary (32-bit floats) |
+| `.pvd`, `.vts`, `.nc` | exported results for ParaView and NetCDF readers (section 6) |
+| `.grdecl`, `.zmap`, `.cps`, `.csv`, `.xyz` | exported final layers and horizons for reservoir and mapping programs (section 6) |
 | `ensemble.toml`, `.csv` | ensemble file (input; a `.toml` file) and the measures, sensitivity and calibration of an ensemble (output, section 7) |
 
 ## 1. Run file (`.toml`)
@@ -63,7 +65,9 @@ and `nan` are not supported. A key given twice is an error.
 |---|---|
 | `title` | run title, written to the result |
 | `output` | result file, `.grid` (text) or `.gridb` (binary); the folder is created |
-| `postprocess` | shell command run after the model |
+| `postprocess` | shell command run after the model (after the export) |
+| `export` | a file name or a list: after the run the result is exported to each (`.pvd`, `.vts`, `.nc`, `.grdecl`, `.zmap`, `.cps`, `.csv` or `.xyz`; section 6). Needs `output` |
+| `export_every` | with a `.pvd` export, write every n-th time step (default 1; the last step is always written) |
 | `continue_from` | an earlier result (`.grid` or `.gridb`): the run continues from its last state (with compaction or lateral motion of faults, its surfaces are first moved by its `HORIZON_SHIFT`, and each layer takes its composition from where it was written, by `HORIZON_DX` and `HORIZON_DY`). `[grid]`, `[bathymetry]` and `[sediments]` are then not allowed |
 | `include` | a file name or a list of TOML files merged into this one (keys already present win); also allowed inside a table |
 | `initial_tectonics` | map: uplift of the initial state (m); not with `continue_from` |
@@ -109,6 +113,8 @@ and `nan` are not supported. A key given twice is an error.
 | `[cementation]` `from`, `to`, `marine_rate`, `marine_depth`, `marine_max_depth`, `meteoric_rate`, `meteoric_depth`, `time_curve` | early cementation, one table (section 4m): `from` (sediments cemented, 1 = SED1) and `to` (the cemented sediment of each, required), `marine_rate` and `meteoric_rate` (part of the grains cemented per ka, 1/ka; one of them required), `marine_depth` (m below the sea floor, default 1), `marine_max_depth` (m of water at most, default 30), `meteoric_depth` (m below the surface, default 10), `time_curve` (factor of both rates vs time) |
 | `[checkpoint]` `every`, `times`, `keep` | checkpoints for a restart, one table (section 4q): `every` (a whole number of steps, 1 or more: after steps n, 2n, ...) and/or `times` (ka: after the step that ends within half a step of each); `keep` `"last"` (default: a new checkpoint removes the one this run wrote before) or `"all"`. One of `every`, `times` is required |
 | `[stability]` `diffusion_number`, `cap_factor`, `on_limit` | increments of the explicit schemes, one table (section 4r): `diffusion_number` (largest diffusion number of an increment of slope and wave dispersion and hillslope diffusion, above 0 and at most 0.25; absent: each scheme's own count), `cap_factor` (factor on every cap of increments and passes, 1 to 1000, default 1), `on_limit` `"warn"` (default) or `"stop"` (stop the run when a cap cut a call short) |
+| `[budget]` `file` | grain-class budget, one table (section 4s): `file` (required) the CSV written in every step, one row per process, of the change of each grain class above the basement; the log ends with the totals |
+| `[sequence]` | shoreline trajectory and systems tracts (section 4t): `file` (optional) a CSV written in every step; `still_move` (m, default half a cell side) a shoreline move below which the shoreline counts as still; maps `ACCOMMODATION`, `A_TO_S` and `SYSTEMS_TRACT` in every step and a table at the end of the log |
 | `[maps]` `erosion` | `erosion = true` writes `EROSION` and `EXHUMATION` with every step (section 5) |
 | `[thermal]` `beta`, `rift_end`, `time_constant`, `e0` | thermal subsidence after rifting, one table (section 4b): `beta` (required) a map of the stretching factor (1 or more), `rift_end` (required) the time stretching ended (ka; before or during the run), `time_constant` (ka, default 62800), `e0` (m; default 3200, or 3200·(ρm − ρw)/ρm with `[flexure]`) |
 
@@ -119,8 +125,11 @@ and `nan` are not supported. A key given twice is an error.
   `[[a, b], [c, d], ...]`, or `{ include = "file.toml" }`, a TOML file holding
   one array key (`examples/*/curves/*.toml` use `curve = [...]`). Curves are
   interpolated linearly and hold their first or last value outside their range.
-- **Maps** (`map`, `base_fractions` entries): a `.grid` file or
-  `{ values = [[...], ...] }`. All maps must have the size of the bathymetry.
+- **Maps** (`map`, `base`, `base_fractions` entries, ...): a `.grid` file,
+  `{ values = [[...], ...] }`, or points in world coordinates (an
+  interpreted horizon: X Y Z, CSV or IRAP, resampled on the grid; section
+  3): `"top_reservoir.xyz"` or `{ file = "top.xyz", z_factor = -1 }` for
+  depths positive down. All maps must have the size of the bathymetry.
 - **Paths** are relative to the current folder (the run folder), or to the run
   file's folder when the environment variable `SEDARCH_RUN_RELATIVE` is set.
 - **Checks.** The run stops with `file:line` and a message on an unknown key,
@@ -191,6 +200,43 @@ interpolation in their Delaunay triangulation (exact integer geometry, so the
 result is the same on every platform). Nodes outside the data take the value
 of the nearest point; the log gives their count.
 
+**Horizons and fault traces from an interpretation.** Any map of the run
+file (a `[[bedrock_unit]] base`, a `[[tectonics]] map`, `initial_tectonics`,
+...) can be such a points file too:
+
+```toml
+[[bedrock_unit]]
+base = { file = "interpretation/cover_base_depth.xyz", z_factor = -1 }
+```
+
+and a fault trace (section 4) can be a line of an interpretation export:
+
+```toml
+[[fault]]
+trace = { file = "interpretation/faults.csv", name = "F1" }
+```
+
+The lines are read from
+
+- a CSV or text file with a header naming the columns: `x` (or `easting`,
+  `east`, `x_utm`), `y` (or `northing`, `north`, `y_utm`) and the line
+  (`name`, `fault`, `fault_name`, `id`, `line`, `polyline`, `segment`,
+  `stick`); the rows of one line follow each other (e.g. a Petrel export
+  `Fault,X,Y,Z`);
+- otherwise X Y [Z] rows, the lines separated by a blank line, a line
+  starting with `>` (GMT; the text after it names the line) or a row
+  `999 999` (Petrel and IRAP lines).
+
+`name` is the line's name, or its number from 1 (unnamed lines are named
+by their number); it may be left out when the file holds one line. Z is
+not used: the trace is where the fault meets the surface. The points are
+turned into model coordinates with the grid's origin, rotation and cell
+side; the log lists every map and trace imported. The grid must be placed
+when they are read: with `[bathymetry]` imported from points as well,
+give `xorigin`, `yorigin`, `nx` and `ny` in `[grid]` (a `.grid`
+bathymetry gives the size, `[grid]` the origin and rotation). Example:
+`59_imported_fault_interpretation`.
+
 ## 4. Faults
 
 Each `[[fault]]` table is one fault. Its vertical displacement is added to the
@@ -199,7 +245,7 @@ tectonic uplift every step, so faults combine with `[[tectonics]]` groups.
 | Key | Meaning | Default |
 |---|---|---|
 | `factor` | slip rate on the fault plane (m/ka); 0 switches the fault off | required |
-| `trace` | surface trace, rows `[x, y]` in m (model coordinates), at least 2 points | required |
+| `trace` | surface trace, rows `[x, y]` in m (model coordinates), at least 2 points, or a line of an interpretation file in world coordinates, `{ file = "faults.csv", name = "F1" }` (section 3) | required |
 | `type` | `"normal"`, `"reverse"`, `"dextral"`, `"sinistral"`, `"rake"` | normal |
 | `rake` | degrees, for type `"rake"`: −90 normal, +90 reverse, 180 dextral, 0 sinistral | 0 |
 | `dip` | degrees, 0 < dip < 90 | 60 normal, 45 reverse, 70 strike-slip |
@@ -1062,12 +1108,11 @@ needed and used, and the log ends with a table and warnings
 ```
 Stability of the explicit schemes (...):
   scheme               calls        most   number   limit  capped
-  slope dispersion        40          12    0.271   0.250       0
+  slope dispersion        40          13    0.250   0.250       0
   hillslope               40           1    0.008   0.250       0
-  tides                   40        2000        -       -       4
-  slope dispersion: 3140 of 15235200 ties between neighbours (0.021 %) turned the other way round by more than 1 cm in one increment, at most 1.13 m
-WARNING: slope dispersion: the diffusion number reached 0.271, above the explicit limit 0.25: ...
-WARNING: tides: 4 call(s) cut short by the cap of passes (first in step 6); ...
+  tides                   40        2000        -       -       3
+  slope dispersion: 2437 of 16504800 ties between neighbours (0.015 %) turned the other way round by more than 1 cm in one increment, at most 0.936 m
+WARNING: tides: 3 call(s) cut short by the cap of passes (first in step 4); ...
 ```
 
 - `most`: the most increments (or passes) of one call;
@@ -1085,11 +1130,12 @@ WARNING: tides: 4 call(s) cut short by the cap of passes (first in step 6); ...
   a stable increment too (a node between a high and a low neighbour);
   above the limit the count and the largest turn grow.
 
-Recording does not change the result. Slope dispersion takes the whole
-part of 4 × its diffusion number over the step, at least 5 increments,
-which lets the number of an increment reach about 0.3 (0.26 to 0.28 in
-most of the examples); a pit or a peak then overshoots. `[stability]`
-changes the increments:
+Recording does not change the result. Slope and wave dispersion take
+4 × their diffusion number over the step, rounded up, at least 5
+increments, which keeps the number of an increment at most 0.25 (the
+explicit limit: the scheme is stable and makes no new highs or lows); a
+single pit or peak can still turn round by a little in an increment
+above 0.2. `[stability]` changes the increments:
 
 ```toml
 [stability]
@@ -1117,6 +1163,132 @@ not a diffusion, and the tides and slope failure run passes until the
 load has settled.
 
 Example: `56_ria_stability_control`.
+
+## 4s. Grain-class budget
+
+The log of every run ends with the surface budget: how much each process
+raised and lowered the surface. `[budget]` adds the budget of each grain
+class: before and after each process of each step it sums the volume of
+every class in the layers of every column above the basement (thickness
+× cell area; the copies of a class from different sources, section 4o,
+count as the class), and the difference is the change made by that
+process.
+
+```toml
+[budget]
+file = "output/budget.csv"   # relative to the run file
+```
+
+`budget.csv` has a row per step and process that ran in the step:
+
+```
+step,time_ka,process,SED1,SED2,SED3,all
+1,2,"channels",39883.872,2793567.619,4642677.005,7476128.496
+1,2,"waves",0.000,348133.342,522200.027,870333.369
+```
+
+`time_ka` is the end of the step, the changes are in m³ (3 decimals),
+`all` their sum; process names are quoted (`"tectonics, faults"`). The
+log ends with the totals of the run in km³ per process and class, their
+sum and the change of the grid between the start and the end, which is
+the same.
+
+What a row means: the basement is not reduced by erosion (it is as
+thick as needed), so sediment a process takes from it counts as a gain
+of the process, and sediment it carries over an open edge as a loss. A
+river row is thus its supply plus what it cut from the basement less
+what left the grid; waves and dispersion gain what they take from the
+old shelf; compaction loses volume (the solid stays, the pores close);
+lateral motion of the columns gains or loses what moves over the edges.
+
+The layers read from the result (the surfaces written at the end of
+each step times the grain fractions) hold a little less: a node eroded
+below its last surface and filled again within one step keeps a layer
+that the surfaces do not show (1–2 % in example 58).
+
+Without the table the run is the same as before, to the byte, and the
+results are the same with it. The table is part of the run file checked
+by a restart (section 4q): a checkpoint written with it keeps the totals,
+and the restart keeps the rows of `budget.csv` up to the checkpoint and
+writes the rest, the same bytes as the full run. In an ensemble
+(section 7) each member writes `budget.csv` in its own folder.
+
+Example: `58_shelf_sediment_budget`.
+
+## 4t. Shoreline trajectory and systems tracts
+
+`[sequence]` measures the shoreline of the whole grid at the start and
+at the end of every step and names the systems tract of the step.
+
+```toml
+[sequence]
+file = "output/sequence.csv"   # optional, relative to the run file
+still_move = 50                # m (default: half a cell side)
+```
+
+The sea is the water (nodes below sea level) joined, by the four
+neighbours of each node, to water at the grid edge; water not joined to
+it (a lake, a flooded valley cut off from the sea) counts as land, and
+when no water touches the edge all water is sea. The shoreline is the
+contour of sea level between the sea and the land (marching squares).
+In each step:
+
+- the shoreline move (m, + basinward: regression) is the land gained
+  in the step divided by the mean length of the shoreline at the start
+  and at the end;
+- the relative sea-level change at the shoreline (m) is the change of
+  sea level less the mean uplift of the step (the change of
+  `TECTONICS`) at the sea nodes next to the land at the start.
+
+The tract of the step follows from both:
+
+| tract | code | when |
+|---|---|---|
+| FSST (falling-stage) | 1 | relative sea level falls |
+| LST (lowstand) | 2 | it rises (or stands) and the shoreline moves basinward by more than `still_move`, after a forced regression |
+| TST (transgressive) | 3 | it rises and the shoreline moves landward by more than `still_move` |
+| HST (highstand) | 4 | it rises (or stands) and the shoreline moves basinward by more than `still_move`, after a transgression (or at the start) |
+
+and a still shoreline keeps the tract of the step before (HST in the
+first step). The rules are those of `strat_analysis.py`, which applies
+them to the shoreline along one section. Where the tract changes, the
+base of the step is a key surface: BSFR (basal surface of forced
+regression) into an FSST; SB (sequence boundary) out of an FSST, with
+MRS (maximum regressive surface) when the next tract is a TST; MRS into
+a TST otherwise; MFS (maximum flooding surface) out of a TST.
+
+Maps of each step in the result (section 5):
+
+- `ACCOMMODATION`: the accommodation made in the step (m), the change
+  of sea level less the uplift of the node;
+- `A_TO_S`: the accommodation over the deposit of the step, where the
+  step left 1 cm or more (0 elsewhere): above 1 the deposit did not fill
+  what was made, below 0 it was built while accommodation was lost;
+- `SYSTEMS_TRACT`: the code of the tract (table above) where the step
+  left 1 cm or more, 0 elsewhere.
+
+`sequence.csv` has a row per step:
+
+```
+step,time_ka,sea_level_m,rel_sea_level_change_m,land_area_km2,shoreline_length_km,shoreline_move_m,tract,key_surface
+24,48,-2.000,0.022,84.3200,12.427,-14.8,FSST,
+25,50,-2.000,0.022,84.3200,12.496,77.6,LST,SB
+```
+
+`time_ka`, `sea_level_m`, the land area and the shoreline length are at
+the end of the step; the key surface is at its base (`"SB, MRS"` is
+quoted). A step without a shoreline (all land or all sea) has no tract
+(`-`, code 0). The log ends with the number of steps and the volume
+deposited in each tract and the key surfaces with their times.
+
+The measures do not change the run: the result is the same with
+`[sequence]`, plus its maps. The section is part of the run file checked
+by a restart (section 4q): the checkpoint keeps the tract so far and the
+table, and the restart keeps the rows of `sequence.csv` up to the
+checkpoint. In an ensemble (section 7) each member writes its own
+`sequence.csv`.
+
+Example: `60_shelf_systems_tracts`.
 
 ## 5. Results (`.grid`)
 
@@ -1159,6 +1331,7 @@ SED1 = ... SEDn = ...
 [BEDROCK_UNIT_MAP]                                          ! with bedrock units (unit at the top of the rock)
 [PROV_<NAME>]                                               ! with [provenance], one per source (0-1)
 [FACIES]                                                    ! with [[facies]] (class of the deposit, 0 none)
+[ACCOMMODATION, A_TO_S, SYSTEMS_TRACT]                      ! with [sequence] (m, ratio, tract code 0-4)
 [TECTONICS]                                                 ! when present
 [FAULT_THROW = ...]
 [FLEX_DEFLECTION = ...]         ! with flexure (m, + down, since the first run)
@@ -1195,6 +1368,10 @@ SED1 = ... SEDn = ...
   none) of the deposit of the step. After the last step `NET_TO_GROSS`,
   `NET_THICKNESS`, `CONNECTED_FRACTION` (maps) and `NET_BODY` (one grid
   per step, as `CEMENT_FRACTION`): section 4p.
+- `ACCOMMODATION`, `A_TO_S` and `SYSTEMS_TRACT` (with `[sequence]`):
+  the accommodation made in the step, its ratio to the deposit of the
+  step and the systems tract of the step where it left 1 cm or more
+  (section 4t).
 - `FAULT_BURIED` (with `stack_thrusts`): the sediment thickness (m) of the
   footwall columns buried under thrust sheets since the start of the run,
   at the node where each was covered (section 4).
@@ -1214,7 +1391,7 @@ SED1 = ... SEDn = ...
   compacted. A horizon at the end of the run lies at its surface plus the
   later `TECTONICS` less its `HORIZON_SHIFT`, then cut by the later
   surfaces. Where erosion cut a surface, its shift stops growing (the later
-  surfaces mark the horizon there).
+  surfaces mark the horizon there). The export (section 6) applies it.
   With lateral motion of faults it is also written, as the surface written
   less the horizon that lies at the node at the end of the run (moved
   there with the columns; either sign), so the same rule gives the
@@ -1223,8 +1400,8 @@ SED1 = ... SEDn = ...
   `HORIZON_SHIFT`): how far (m, x east, y north) the deposit of each step
   that lies at a node at the end of the run has moved since it was
   written. Its composition is the `SED<i>` of its step at the node it was
-  written at, (ix, iy) less the offset in cells. `continue_from`, the
-  example scripts and the GUI Check tab apply it.
+  written at, (ix, iy) less the offset in cells. The export,
+  `continue_from`, the example scripts and the GUI Check tab apply it.
 - `BACKSTRIP_THICKNESS`, `BACKSTRIP_SUBSIDENCE` (with `[backstrip]`;
   grids, one per time step of the run, the initial block not counted,
   written once after the last step): the decompacted thickness of the
@@ -1266,6 +1443,96 @@ Layout, little-endian:
 
 Continuing from a `.gridb` result starts from the unrounded state, so it can
 differ slightly from a run continued from the text result.
+
+## 6. Export for ParaView, NetCDF, reservoir and mapping programs
+
+A result can be exported at the end of a run (`export = ["output/x.pvd", "output/x.nc"]` in the run file). The output name chooses the format (`sedarch/io/result_export.py`):
+
+| Name | Contents |
+|---|---|
+| `x.pvd` | ParaView time series (open `x.pvd` in ParaView). One VTK structured grid per written time step in the folder `x_vts/` (`x_0000.vts`, ...) with the layers deposited until then, the surfaces eroded by the surfaces written up to that step; and one sea-level plane per step (`x_sea_0000.vts`, ...). With `export_every`, every n-th step and the last one |
+| `x.vts` | VTK structured grid of the final state (all layers) |
+| `x.nc` | NetCDF, classic 64-bit offset format (CDF-2), CF-1.8 attributes; all time steps in one file |
+
+VTK grids (XML, appended raw binary, little-endian):
+
+- Points are the grid nodes in world coordinates (`XORIGIN`, `YORIGIN`, `ROTATION` clockwise, `CELLSIDE`; double precision); the k-th layer of points is surface k (k = 0: bathymetry), eroded by the later surfaces (and lowered by `HORIZON_SHIFT` with compaction; for the state at an earlier step, by the part of the shift that came before it). Point data: `ELEVATION`.
+- Cell k lies between surfaces k and k + 1 and holds the layer deposited in step k + 1. Cell data: every per-step map of the result (`SED1`…, `TECTONICS`, `WAVE_*_MAP`, …), each the mean of the four node values; `THICKNESS` (m), `DEPOSITION_TIME` (ka), `LAYER` (1, 2, ...); with sediment fractions, `DOMINANT_SED` (1 = SED1, ...; 0 = none) and `MEAN_DIAMETER` (fraction-weighted mean of `SED_DIAMETERS`, mm). Layers removed by erosion have `THICKNESS` 0 (use a ParaView *Threshold* on `THICKNESS` > 0 to hide them).
+- Time step 0 (before the first step) is the bathymetry as one layer of flat cells holding the base fractions.
+- Field data: `TIME` (ka) and `SEALEVEL` (m).
+
+NetCDF (`x.nc`), dimensions `x`, `y` (nodes) and `time`:
+
+| Variable | Dimensions | Contents |
+|---|---|---|
+| `x`, `y` | `x`, `y` | distances along the grid rows/columns from the grid origin (m) |
+| `time` | `time` | time of each step (ka) |
+| `x_world`, `y_world` | `y, x` | world coordinates of the nodes (m) |
+| `sealevel` | `time` | sea level (m) |
+| `surface` | `time, y, x` | surface written at the end of the step (step 0: bathymetry), not eroded |
+| `horizon` | `time, y, x` | the same surface eroded by all later surfaces and lowered by `HORIZON_SHIFT` (final stratigraphy) |
+| `thickness` | `time, y, x` | final thickness of the layer deposited in the step (step 0: 0) |
+| `SED1`, …, other maps | `time, y, x` | the per-step maps of the result, unchanged; missing values are NaN (`_FillValue`) |
+
+Global attributes: `title`, `cellside`, `xorigin`, `yorigin`, `rotation`, `sed_diameters`. ParaView opens the file with its *NetCDF Reader* (CF): a 2D grid in grid coordinates with all variables and one time step per step (choose that reader if ParaView offers another one); other programs (Python `xarray`/`netCDF4`/`scipy`, QGIS, ...) read it as well.
+
+### Reservoir and mapping formats (`.grdecl`, `.zmap`, `.cps`, `.csv`, `.xyz`)
+
+These hold the final state: the layers and horizons as they lie at the end
+of the run (`sedarch/io/result_export.py`). Horizon k is the surface
+written at the end of step k (k = 0: the bathymetry), eroded by the later
+surfaces and lowered by compaction (`HORIZON_SHIFT`), as in the VTK grids;
+layer L lies between horizons L − 1 and L and holds the deposit of step L.
+With lateral motion the values of a layer are those of the node it came
+from.
+
+| Name | Contents |
+|---|---|
+| `x.grdecl` | Eclipse corner-point grid (ASCII GRDECL, for Petrel, ResInsight, OPM, Eclipse and other reservoir programs) |
+| `x.zmap` | ZMAP+ grid of the top horizon; every horizon in `x_zmap/` (`x_0000.zmap` = bathymetry, ...) |
+| `x.cps` | CPS-3 grid of the top horizon; every horizon in `x_cps/` |
+| `x.csv` | one row per node and layer: `ix`, `iy`, `x`, `y`, `layer`, `time_ka`, `top`, `base`, `thickness` (m), `porosity` (when known, as `PORO` below), then every map of the step of the layer (`SED1`…, `FACIES`, `PROV_`…, …; empty where missing), and `NET_BODY` with `[[facies]]` |
+| `x.xyz` | the horizons as points, one per line: `x y z horizon` (world coordinates, elevation in m, horizon 0 = bathymetry); no header |
+
+Corner-point grid (`x.grdecl`):
+
+- One cell per grid node and layer: `SPECGRID` nx ny nz, I west–east along
+  the grid rows, J south–north, K = 1 the layer of the last step (top) down
+  to K = nz the layer of the first step. Cells are centred on the nodes:
+  the pillars (`COORD`) stand at the cell corners, half a cell from the
+  nodes (the grid is one cell side wider and longer than the node grid),
+  in world coordinates (`XORIGIN`, `YORIGIN`, `ROTATION`), vertical, from
+  the top horizon to the bathymetry (at least 1 m long).
+- `ZCORN`: the depth of each horizon at a corner is the mean of the
+  horizon at the (up to four) nodes around it, so neighbouring cells share
+  their corners and a layer that thins out at a node thins out between the
+  cells. Depths are in m below elevation 0, positive down (`MAPUNITS` and
+  `GRIDUNIT` METRES), to 1 mm.
+- `ACTNUM`: 1 where the layer is 1 cm thick or more at the node, else 0.
+  Thin and eroded layers are inactive cells of no thickness; connect the
+  layers across them with `PINCH` in the simulation deck.
+- Cell properties (0 in inactive cells): `PORO` (when the porosity law is
+  known: that of `[synthetic]`, else of `[compaction]`): the mean over the
+  layer of φ₀ exp(−z / c), z the depth below the top horizon, φ₀ and c
+  weighted by the grain fractions `SED<i>` of the step's deposit (a
+  constant φ₀ without decay lengths); `SED1`…`SEDn` (fractions); `DOMSED`
+  (1 = SED1, ...) and `MEANDIAM` (mm), as in the VTK grids; `DEPTIME`
+  (ka) and `LAYER`; with `[[facies]]`, `FACIES` (class, 1 = the first
+  table), `NTG` (1 in the net bodies, 0 elsewhere) and `NETBODY` (rank of
+  the body, from `NET_BODY`); with `[provenance]`, `PROV1`… (the part from
+  each source; the header comments name them). The header comments also
+  give the grain diameters.
+
+ZMAP+ (`x.zmap`): header `@HORIZON_<k> HEADER, GRID, 5`, field width 15,
+null value 1.0E+30, 4 decimals; nodes ny (rows) × nx (columns) from
+`XORIGIN`, `YORIGIN` to the last node; the values column by column from
+the west, each column from the north down, five to a line. CPS-3 (`x.cps`):
+`FSASCI`, `FSATTR`, `FSLIMI` (x, y and z limits), `FSNROW` ny nx, `FSXINC`
+(cell side), `->HORIZON_<k>`, then the values row by row from the north,
+each row from the west. Both are node-registered grids without rotation:
+a rotated grid cannot be written to them (use `.xyz` or `.csv`).
+
+The export does not change the result file. It reads the result file just written, so it needs `output`.
 
 ## 7. Command line, measures, ensembles and calibration
 

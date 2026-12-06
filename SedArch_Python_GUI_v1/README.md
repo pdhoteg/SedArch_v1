@@ -38,9 +38,11 @@ to build, run, visualise and compare simulations.
 | **Provenance** | sediment tagged by where it came from (the basement and what is eroded from it, each channel source, growth, pelagic rain, bedrock units; named sources): maps of the part of each step's deposit from each source, source volumes in the log, source logs in the synthetic wells and measures per source |
 | **Facies, net-to-gross and sand bodies** | the deposit of every step classed by user rules (grain fractions, water depth, bed thickness) into named facies; net-to-gross, net thickness and connected sand bodies after the run (the part of the net in the largest body), facies logs in the synthetic wells |
 | **Checkpoints and restarts** | the full state of a run written at chosen steps; a stopped run continues from any of them, or a finished one runs on to a later time, with the same result byte for byte as a run without a stop |
+| **Sediment budget** | the log of every run ends with how much each process raised and lowered the surface; `[budget]` adds, for every step, process and grain class, the volume added to or taken from the deposit (a CSV table and the run totals in the log) |
+| **Sequence stratigraphy** | `[sequence]` measures the shoreline of the whole grid in every step, names the systems tract of the step (falling-stage, lowstand, transgressive, highstand) from the relative sea-level change at the shoreline and the move of the shoreline, picks the key surfaces (BSFR, SB, MRS, MFS) and maps the accommodation, A/S and the tract of every layer |
 | **Stability control** | every run records how many increments each explicit scheme (dispersion, hillslope, salt, sheet flow, stream power, growth, tides, slope failure) needed and used, the diffusion number it reached against its explicit limit and the calls cut short by a cap, and warns at the end; `[stability]` sets the largest diffusion number of an increment, raises the caps, or stops the run when a cap is reached |
-| **Input** | TOML run files; maps as `.grid`; bathymetry import from X Y Z points or IRAP grids |
-| **Output** | `.grid` (text) or `.gridb` (binary) results, with optional erosion and exhumation maps; synthetic seismic (`.sgy`) and wells (`.las`); ensemble measures and sensitivity (`.csv`); PNG export at 200 dpi |
+| **Input** | TOML run files; maps as `.grid`; bathymetry, horizons and fault traces from interpretation exports in world coordinates (X Y Z points, IRAP grids, fault-stick and trace tables) on a grid that can be placed and turned (`xorigin`, `yorigin`, `rotation`) |
+| **Output** | `.grid` (text) or `.gridb` (binary) results, with optional erosion and exhumation maps; export for ParaView (`.pvd`, `.vts`), as NetCDF (`.nc`) and for reservoir and mapping programs (Eclipse corner-point grid `.grdecl` with porosity, facies and net, ZMAP+ and CPS-3 horizon grids, `.csv` and `.xyz` tables); synthetic seismic (`.sgy`) and wells (`.las`); sediment budget and systems tracts (`.csv`); ensemble measures and sensitivity (`.csv`); PNG export at 200 dpi |
 | **GUI** | PySide6 (Qt 6): TOML editor with curve editors, runner with live preview, batch runs, result check against the expected result, viewer, run comparison |
 | **Visualisation** | 9 plot types: maps, cross-sections, time series, strat columns, net-change maps |
 | **Speed** | Optional numba compilation: the 160 × 100-node examples run in seconds to a few minutes |
@@ -312,7 +314,7 @@ See [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) for the complete reference.
 
 ## Examples
 
-[`examples/`](examples/README.md) holds 53 runs (160 × 100 nodes of 100 m, most of them
+[`examples/`](examples/README.md) holds 60 runs (160 × 100 nodes of 100 m, most of them
 50 steps of 2 ka), one per classic depositional setting, each with its nearest real-world
 analog and what to check:
 
@@ -331,6 +333,8 @@ analog and what to check:
 | Facies and net-to-gross | shoreface facies cycles (shoreface, shelf and channel sands, net-to-gross and connected sand bodies through two sea-level cycles) |
 | Checkpoints and restarts | gulf rift checkpoints (a linked-fault rift run written in four restartable parts) |
 | Stability control | ria stability control (steep valley walls, slope dispersion and a slow-mud tide, with the increments that keep the schemes stable) |
+| Export, budget and import | deltaic reservoir export (corner-point grid, horizon grids and layer table) · shelf sediment budget (each grain class by process and step through a sea-level cycle) · imported fault interpretation (a half-graben on a UTM grid from interpreted fault traces and a depth horizon) |
+| Sequence stratigraphy | shelf systems tracts (a bay-head delta through a stillstand, a fall, a lowstand, a rise and a second stillstand, with its tracts and key surfaces) |
 
 Each folder holds the run file, its maps and curves, a note, and the result with a summary
 figure (`output/summary.png`: maps, thickness, composition and two sections; for the
@@ -384,8 +388,13 @@ checkpoint that a run with `[checkpoint]` wrote after step 30 (example 55) to th
 result as the run without a stop; with a larger `step_count` it runs a finished run on.
 The log of every run ends with a stability table: a warning names the scheme and what to
 change, e.g. `[stability] diffusion_number = 0.2` for more dispersion increments or
-`cap_factor` for a cap that was reached (example 56). See section 7, 4n, 4o, 4p, 4q and
-4r of [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md).
+`cap_factor` for a cap that was reached (example 56). `export = "output/model.grdecl"` writes
+the final layers for reservoir programs, or the whole run for ParaView (`.pvd`) or as NetCDF
+(`.nc`) (example 57); `[budget]` writes the volume of each grain class every process added
+or took away in each step (example 58); fault traces and horizons can come from
+interpretation files (`trace = { file = "faults.csv", name = "F1" }`, example 59);
+`[sequence]` names the systems tract of each step and maps it (example 60). See section 6,
+7, 4n, 4o, 4p, 4q, 4r, 4s and 4t of [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md).
 
 The engine can also be used from Python, with a callback after every step (see
 [`docs/ENGINE.md`](docs/ENGINE.md)):

@@ -520,6 +520,8 @@ class Runner:
         self.done = 0  # members finished (progress lines)
         self.t0 = time.monotonic()
         self.lock = threading.Lock()
+        self.budget = False  # the run has [budget]: one file per member
+        self.sequence = False  # [sequence] with a file: one per member
 
     def run(self, values, total=0):
         """Run one member per vector of values as the next members; total:
@@ -551,6 +553,13 @@ class Runner:
                     args += ['--set', s]
                 args += ['--set', f"output='{result}'", '--measures',
                          self.ensfile]
+                # One budget and sequence file per member
+                if self.budget:
+                    path = os.path.join(folder, 'budget.csv')
+                    args += ['--set', f"budget.file='{path}'"]
+                if self.sequence:
+                    path = os.path.join(folder, 'sequence.csv')
+                    args += ['--set', f"sequence.file='{path}'"]
                 try:
                     with open(os.path.join(folder, 'run.log'), 'w') as log:
                         rc = subprocess.run(args, stdout=log,
@@ -818,7 +827,7 @@ def run_ensemble(file, program=None) -> bool:
     first = [p.start if p.has_start else value_at(p, 0.5)
              for p in e.params] if cal else d.values[0]
     try:
-        read_run(e.run, run_folder(e.run), member_settings(e, first))
+        base = read_run(e.run, run_folder(e.run), member_settings(e, first))
     except InputError as ex:
         _say(f'ERROR: {ex}')
         return False
@@ -830,6 +839,8 @@ def run_ensemble(file, program=None) -> bool:
 
     runner = Runner(e, program, os.path.abspath(file),
                     e.max_runs if cal else n)
+    runner.budget = bool(base.budget_file)
+    runner.sequence = base.sequence.on and bool(base.sequence.file)
     threads = e.threads if e.threads > 0 else (os.cpu_count() or 1)
     runner.threads = max(threads, 1)
     if cal:
