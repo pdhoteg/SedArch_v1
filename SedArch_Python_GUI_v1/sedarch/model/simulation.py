@@ -3,13 +3,16 @@ steps and write the result.
 
 Each time step adds a layer on top of every sediment column and runs the
 transport processes (model/processes.py): channel refill, waves, wave
-currents, dispersion, channel flow, sheet flow, stream power, growth. The
-structure (model/structure.py: tectonics, faults, thermal subsidence,
+currents, dispersion, channel flow, sheet flow, tides, hillslope, stream
+power, growth, pelagic rain, slope failure, karst, cementation, organic
+matter; bedrock units set the rock at the top of each column first. The
+structure (model/structure.py: tectonics, faults, salt, thermal subsidence,
 flexure) moves once at the end of the step, or, with [structure] order
 "start" or several sub-steps, at the start or the end of each sub-step.
 Compaction follows. Each step writes TIME, SEALEVEL, SURFACE_<time>, SED,
 the maps of the processes, TECTONICS and the structure maps; the run ends
-with the horizon volumes (model/horizons.py).
+with the horizon volumes (model/horizons.py) and, with [backstrip] or
+[cementation], the backstripping and cemented-fraction volumes.
 """
 
 from __future__ import annotations
@@ -29,10 +32,13 @@ from ..io.numbers import format_g
 from ..io.surface_names import surface_name
 from ..numerics import REAL, HUGE
 from ..core.sediment_column import SedColumn
+from ..processes.backstrip import backstrip_columns
 from ..processes.base import StepTime
+from ..processes.bedrock import BedrockUnits, bedrock_units_on
+from ..processes.cementation import cemented_fractions, cementation_on
 from ..processes.compaction import compaction_on
 from .horizons import Horizons, move_with_columns
-from .processes import make_transport
+from .processes import make_transport, stream_power_on
 from .state import ModelState, initial_state
 from .structure import Structure
 
@@ -46,6 +52,15 @@ def run_folder(infile: str) -> str:
     if os.environ.get(RUN_RELATIVE):
         return os.path.realpath(os.path.dirname(infile) or '.')
     return ''
+
+
+def layer_counts(columns) -> np.ndarray:
+    """Number of layers of each column (the basement included)"""
+    n = np.zeros((columns.nx, columns.ny), REAL)
+    for iy in range(columns.ny):
+        for ix in range(columns.nx):
+            n[ix, iy] = REAL(len(columns(ix, iy).layers))
+    return n
 
 
 @dataclass
@@ -82,6 +97,15 @@ class Simulation:
         self.last_top = None
         self.sealevel_last = REAL(0)
         self.timelast = REAL(-HUGE)
+        # [backstrip]: water depth and sea level at the start and at the end
+        # of each step; layers of the columns (also for [cementation])
+        self.bs_water = []
+        self.bs_sea = []
+        self.bs_layers = []
+        self.layer_counts = False
+        self.bedrock = False
+        self.bedrock_units = BedrockUnits()
+
 
     @property
     def output(self) -> str:
@@ -113,6 +137,17 @@ class Simulation:
                 self.say('\nRun cancelled')
                 break
         self.horizons.write(state.output)
+        cfg = self.cfg
+        if cfg.backstrip.on and self.ok:
+            thick, subs = backstrip_columns(
+                state.columns, self.bs_layers, cfg.compaction, cfg.backstrip,
+                self.bs_water, self.bs_sea)
+            gw.write_volume(state.output, 'BACKSTRIP_THICKNESS', thick)
+            gw.write_volume(state.output, 'BACKSTRIP_SUBSIDENCE', subs)
+        if cementation_on(cfg.cementation) and self.ok:
+            frac = cemented_fractions(state.columns, self.bs_layers,
+                                      cfg.cementation)
+            gw.write_volume(state.output, 'CEMENT_FRACTION', frac)
         self.say()
         self.report_budget()
         self.postprocess()
@@ -162,6 +197,34 @@ class Simulation:
                     raise InputError(
                         f'[compaction] of sediment {i + 1}: porosity must be '
                         '0 or more and below 1, decay length above 0')
+        b = cfg.backstrip
+        if b.on:
+            nsed = SedColumn.num_sediments()
+            if not self.compaction:
+                raise InputError('[backstrip] needs [compaction] (the '
+                                 'porosity law of the deposits)')
+            gd = np.asarray(b.grain_density, REAL)
+            if not len(gd):
+                gd = np.full(nsed, REAL(2650.0), REAL)
+            elif len(gd) == 1 and nsed > 1:
+                gd = np.full(nsed, gd[0], REAL)
+            b.grain_density = gd
+            if len(gd) != nsed:
+                raise InputError('[backstrip] grain_density needs one value, '
+                                 f'or one per sediment ({nsed})')
+            rw, rm = REAL(b.water_density), REAL(b.mantle_density)
+            if not rw > 0 or not rm > rw or not all(x > rw for x in gd):
+                raise InputError('[backstrip] densities: water above 0, '
+                                 'grains and mantle above water')
+            sea0 = REAL(interpolate_value(state.sealevel_curve, state.time))
+            self.bs_sea = [sea0]
+            self.bs_water = [(sea0 - state.top).astype(REAL)]
+        self.layer_counts = b.on or cementation_on(cfg.cementation)
+        if self.layer_counts:
+            self.bs_layers = [layer_counts(state.columns)]
+        self.bedrock = bedrock_units_on(cfg.bedrock)
+        if self.bedrock:
+            self.bedrock_units.setup(cfg.bedrock, state.columns)
         self.structure.setup(cfg, state, state.numlayers > 1, self.err)
         self.horizons.start(state.surfaces_written, self.compaction,
                             self.structure.lateral(),
@@ -173,6 +236,26 @@ class Simulation:
                      ' '.join(g(x) for x in comp.porosity) +
                      ', decay length (m) ' +
                      ' '.join(g(x) for x in comp.decay))
+        if self.bedrock:
+            self.say(f'Bedrock units: {len(cfg.bedrock)}')
+            for u, unit in enumerate(cfg.bedrock):
+                m = unit.base_map
+                base = f'map ({g(REAL(m.min()))} to {g(REAL(m.max()))} m)' \
+                    if m is not None else f'{g(REAL(unit.base))} m'
+                line = f'  unit {u + 1}: base {base}, erodibility x ' \
+                    f'{g(REAL(unit.erodibility))}'
+                if len(unit.fractions):
+                    line += ', fractions ' + ' '.join(
+                        g(REAL(f)) for f in unit.fractions)
+                self.say(line)
+            if not stream_power_on(cfg.stream_power):
+                self.say('WARNING: bedrock units without [stream_power]: '
+                         'only their fractions are used')
+        if b.on:
+            self.say('Backstripping after the run: grain density ' +
+                     ' '.join(g(x) for x in b.grain_density) +
+                     f', mantle {g(REAL(b.mantle_density))}, water '
+                     f'{g(REAL(b.water_density))} kg/m3')
         names = []
         for p in self.transport:
             n = len(self.budget)
@@ -250,6 +333,9 @@ class Simulation:
 
     def run_transport(self, t) -> bool:
         s = self.state
+        if self.bedrock:  # The units at the top of the rock
+            s.bedrock_unit, s.rock_erodibility = self.bedrock_units.update(
+                s.top, s.tectonics, s.columns)
         before = s.top.copy() if self.cfg.map_erosion else None
         for p in self.transport:
             p.prepare(t, s)
@@ -314,6 +400,10 @@ class Simulation:
             move_with_columns(self.step_change, src, told, False)
         if self.exhumation.size:
             move_with_columns(self.exhumation, src, told, False)
+        for w in self.bs_water:  # Water depths move with the columns
+            move_with_columns(w, src, told, False)
+        for c in self.bs_layers:
+            move_with_columns(c, src, told, False)
 
     def write_step(self, sealevel_end) -> bool:
         s = self.state
@@ -340,6 +430,11 @@ class Simulation:
             self.last_top = surface.copy()
         if not st.split() and tect:
             s.top += s.tectonics
+        if self.cfg.backstrip.on:  # The surface now includes the tectonics
+            self.bs_sea.append(REAL(sealevel_end))
+            self.bs_water.append((REAL(sealevel_end) - s.top).astype(REAL))
+        if self.layer_counts:
+            self.bs_layers.append(layer_counts(s.columns))
         s.columns.write_sed(out, 'SED')
         for name, m in (('WAVE_ERG_MAP', s.wave_energy),
                         ('WAVE_ERGVX_MAP', s.wave_energy_x),
@@ -354,8 +449,10 @@ class Simulation:
                         ('SLOPE_FAILURE_MAP', s.slope_failure),
                         ('EXPOSURE_MAP', s.exposure),
                         ('KARST_MAP', s.karst),
+                        ('CEMENT_MAP', s.cement),
                         ('TOC_MAP', s.toc),
                         ('OXYGEN_MAP', s.oxygen),
+                        ('BEDROCK_UNIT_MAP', s.bedrock_unit),
                         ('TECTONICS', s.tectonics)):
             if m.size:
                 gw.write_grid(out, name, m)

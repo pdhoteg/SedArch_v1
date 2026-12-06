@@ -218,10 +218,10 @@ def _route(top0, sealevel, src, cellside, steepest, nx, ny, dxs, dys, dist,
 
 @njit
 def _stream_incision(order, q, slope, recv, frac, land, z, ln, soft, k, m,
-                     n, sed_k, dt, e):
+                     n, sed_k, rock_k, dt, e):
     """Incision (m) of each node in dt (ka) by the stream-power law, solved
     implicitly from the outlets up: h - h0 + F (h - hr)^n = 0,
-    F = k dt q^m / L^n (times sed_k on deposits)"""
+    F = k dt q^m / L^n (times sed_k on deposits, rock_k on the bare rock)"""
     for i in range(e.size):
         e[i] = REAL(0.0)
     kd = np.float64(k)
@@ -241,7 +241,7 @@ def _stream_incision(order, q, slope, recv, frac, land, z, ln, soft, k, m,
             hr -= np.float64(e[j])
         f = kd * np.float64(dt) * math.pow(np.float64(q[i]), md) / \
             math.pow(np.float64(ln[i]), nd) * np.float64(
-                sed_k if soft[i] else REAL(1.0))
+                sed_k if soft[i] else rock_k[i])
         if n == 1:
             h = (h0 + f * hr) / (1.0 + f)
         else:  # Newton, from the old height
@@ -260,7 +260,8 @@ def _stream_incision(order, q, slope, recv, frac, land, z, ln, soft, k, m,
 @njit
 def _overland(top, sed, nlay, trans, iord, nsed, nx, ny, cellside, duration,
               sealevel, src, sed_factor, plume, coarse, use_law, k, m, n,
-              sed_k, maxtrans, dxs, dys, dist, offx, offy, discharge, depth):
+              sed_k, rock_k, maxtrans, dxs, dys, dist, offx, offy, discharge,
+              depth):
     zero = REAL(0.0)
     npts = nx * ny
     cellarea = np.float64(cellside) * np.float64(cellside)
@@ -294,7 +295,7 @@ def _overland(top, sed, nlay, trans, iord, nsed, nx, ny, cellside, duration,
                     soft[i] = 1
                     break
         _stream_incision(order, q, slope, recv, frac, land, z, ln, soft, k,
-                         m, n, sed_k, duration, e)
+                         m, n, sed_k, rock_k, duration, e)
         for i in order:
             v = q[i] * slope[i] * sed_factor * duration / fcellarea
             if e[i] < v:
@@ -324,7 +325,7 @@ def _overland(top, sed, nlay, trans, iord, nsed, nx, ny, cellside, duration,
                            dxs, dys, dist, q, slope, recv, frac, land, z, ln)
         if use_law:
             _stream_incision(order, q, slope, recv, frac, land, z, ln, soft,
-                             k, m, n, sed_k, dt, incision)
+                             k, m, n, sed_k, rock_k, dt, incision)
         loads[:, :] = zero
         for i in order:
             load = loads[i]
@@ -480,9 +481,10 @@ def _overland(top, sed, nlay, trans, iord, nsed, nx, ny, cellside, duration,
 
 def move_by_overland_flow(top, columns, cellside, timebeg, timeend,
                           sealevel, diameters, src, sed_factor, plume_length,
-                          law=None):
+                          law=None, rock_k=None):
     """The flow from the source discharge src (m3/s per node); law: stream
-    power settings (k, m, n, sed_k) or None. top and the columns are
+    power settings (k, m, n, sed_k) or None; rock_k: erodibility of the bare
+    rock at each node / k (bedrock units; None: 1). top and the columns are
     changed; returns (discharge, depth, lost, to_sea)"""
     nx, ny = top.shape
     discharge = np.zeros(nx * ny, REAL)
@@ -513,12 +515,16 @@ def move_by_overland_flow(top, columns, cellside, timebeg, timeend,
     m = REAL(law.m) if use_law else REAL(0.0)
     n = REAL(law.n) if use_law else REAL(1.0)
     sed_k = REAL(law.sed_k) if use_law else REAL(1.0)
+    if use_law and rock_k is not None and rock_k.size == top.size:
+        rk = np.ascontiguousarray(rock_k.ravel(order='F'), REAL)
+    else:
+        rk = np.ones(nx * ny, REAL)
     dist = np.array([1, 1, 1, 1, 1.41421356, 1.41421356, 1.41421356,
                      1.41421356], REAL)
     lost, to_sea = _overland(
         tf, p.sed, p.nlay, p.trans, p.iord, p.nsed, nx, ny, cellside,
         duration, REAL(sealevel), sf, REAL(sed_factor), plume, coarse,
-        use_law, k, m, n, sed_k, REAL(SedColumn.max_trans()), _DX, _DY,
+        use_law, k, m, n, sed_k, rk, REAL(SedColumn.max_trans()), _DX, _DY,
         dist, _OFFX, _OFFY, discharge, depth)
     p.unpack()
     top[...] = tf.reshape(shape, order='F')
@@ -562,9 +568,10 @@ def _orographic_rain(top, src, cs, q, sea, grad, windward, wx, wy):
 
 
 def erode_by_stream_power(top, columns, cellside, timebeg, timeend, sealevel,
-                          diameters, sp):
-    """Stream-power erosion of the land (sp: StreamPowerSettings); returns
-    (discharge, lost, to_sea)"""
+                          diameters, sp, rock_k=None):
+    """Stream-power erosion of the land (sp: StreamPowerSettings; rock_k:
+    erodibility factor of the bare rock, None: 1); returns (discharge, lost,
+    to_sea)"""
     q = float(REAL(sp.runoff)) / SECONDS_PER_YEAR * float(REAL(cellside)) * \
         float(REAL(cellside))
     src = np.where(top >= REAL(sealevel), REAL(q), REAL(0.0)).astype(REAL)
@@ -577,5 +584,5 @@ def erode_by_stream_power(top, columns, cellside, timebeg, timeend, sealevel,
                          np.float64(sp.windward), wx, wy)
     discharge, _, lost, to_sea = move_by_overland_flow(
         top, columns, cellside, timebeg, timeend, sealevel, diameters, src,
-        sp.transport, sp.plume_length, sp)
+        sp.transport, sp.plume_length, sp, rock_k)
     return discharge, lost, to_sea

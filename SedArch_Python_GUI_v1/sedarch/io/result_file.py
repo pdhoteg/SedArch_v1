@@ -4,8 +4,9 @@ A result (.grid text or .gridb binary) holds a header (TITLE,
 SED_DIAMETERS, CELLSIDE, XORIGIN, YORIGIN, ROTATION) and then one layer per
 time: TIME, SEALEVEL, the surface, SED1..SEDn (top-layer fractions) and
 the maps carried on (TECTONICS, FAULT_THROW, FLEX_DEFLECTION, THERMAL_SUBS,
-the wave, wave current, sheet flow and turbidity maps). After the layers
-it may hold the volumes HORIZON_SHIFT, HORIZON_DX and HORIZON_DY. Values
+the wave, wave current, sheet flow, turbidity and salt maps). After the layers
+it may hold the volumes HORIZON_SHIFT, HORIZON_DX and HORIZON_DY,
+BACKSTRIP_THICKNESS, BACKSTRIP_SUBSIDENCE and CEMENT_FRACTION. Values
 are returned in the engine's precision (numerics.REAL).
 """
 
@@ -27,7 +28,8 @@ from .surface_names import SURFACE_KEYWORD
 CARRIED_MAPS = ('TECTONICS', 'FAULT_THROW', 'FLEX_DEFLECTION',
                 'THERMAL_SUBS', 'WAVE_ERG_MAP', 'WAVE_ERGVX_MAP',
                 'WAVE_ERGVY_MAP', 'WAVE_CUR_VX_MAP', 'WAVE_CUR_VY_MAP',
-                'SFLOW_DISCHARGE_MAP', 'SFLOW_DEPTH_MAP', 'TURBIDITY_MAP')
+                'SFLOW_DISCHARGE_MAP', 'SFLOW_DEPTH_MAP', 'TURBIDITY_MAP',
+                'SALT_THICKNESS', 'SALT_ROOF')
 
 
 def _empty(ndim):
@@ -53,6 +55,8 @@ class Result:
     shift: np.ndarray = field(default_factory=lambda: _empty(3))
     dx: np.ndarray = field(default_factory=lambda: _empty(3))
     dy: np.ndarray = field(default_factory=lambda: _empty(3))
+    # BACKSTRIP_THICKNESS, BACKSTRIP_SUBSIDENCE, CEMENT_FRACTION
+    volumes: dict = field(default_factory=dict)
 
 
 _GEOMETRY = ('CELLSIDE', 'XORIGIN', 'YORIGIN', 'ROTATION')
@@ -94,6 +98,11 @@ def read_result(path: str, err=sys.stderr) -> Result:
             v = _empty(3) if v is None else v.astype(REAL)
             setattr(res, {'HORIZON_SHIFT': 'shift', 'HORIZON_DX': 'dx',
                           'HORIZON_DY': 'dy'}[key], v)
+            continue
+        if key in ('BACKSTRIP_THICKNESS', 'BACKSTRIP_SUBSIDENCE',
+                   'CEMENT_FRACTION'):
+            v = gd.convert_volume(mod)
+            res.volumes[key] = _empty(3) if v is None else v.astype(REAL)
             continue
         if not res.layers:  # header
             if key == 'TITLE':

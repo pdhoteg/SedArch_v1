@@ -45,8 +45,8 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | **model/** | |
 | `model/simulation.py` | `Simulation`: settings, initial state, step loop, output of the steps, postprocess |
 | `model/state.py` | `ModelState` (surface, columns, tectonics, process maps); initial state of a new or continued run (carried maps, horizon shifts and offsets); output header |
-| `model/processes.py` | the transport processes in their order (`ChannelRefill`, `Waves`, `WaveCurrents`, `Dispersion`, `ChannelFlow`, `SheetFlow`, `Tides`, `Hillslope`, `StreamPower`, `Growth`, `Pelagic`, `SlopeFailure`, `Karst`, `Organic`), `make_transport` |
-| `model/structure.py` | `Structure`: tectonics, faults (lateral motion, folding of buried layers, thrust stacking and `FAULT_BURIED`), thermal subsidence, flexure; `[structure]` order and sub-steps |
+| `model/processes.py` | the transport processes in their order (`ChannelRefill`, `Waves`, `WaveCurrents`, `Dispersion`, `ChannelFlow`, `SheetFlow`, `Tides`, `Hillslope`, `StreamPower`, `Growth`, `Pelagic`, `SlopeFailure`, `Karst`, `Cementation`, `Organic`), `make_transport` |
+| `model/structure.py` | `Structure`: tectonics, faults (lateral motion, folding of buried layers, thrust stacking and `FAULT_BURIED`), salt flow, thermal subsidence, flexure; `[structure]` order and sub-steps |
 | `model/horizons.py` | `Horizons`: written surfaces lowered by compaction, folded with the buried layers and moved with the columns; `HORIZON_SHIFT`, `HORIZON_DX`, `HORIZON_DY` |
 | **io/** | |
 | `io/toml.py` | small TOML reader |
@@ -80,7 +80,11 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `processes/pelagic.py` | pelagic and hemipelagic rain, carbonate dissolution below the lysocline and CCD |
 | `processes/slope_failure.py` | slope failure: slumps, debris flows and turbidity currents |
 | `processes/karst.py` | subaerial exposure and karst dissolution |
+| `processes/cementation.py` | early marine and meteoric cementation; cemented part of each step's deposit |
 | `processes/organic.py` | organic matter: bottom-water oxygen and the TOC of the deposit |
+| `processes/bedrock.py` | bedrock units: the unit at the top of the rock, its erodibility and the sediment it sheds |
+| `processes/salt.py` | salt flow: a viscous salt layer under the model (withdrawal minibasins, diapirs) |
+| `processes/backstrip.py` | backstripping after the run: decompacted thickness and tectonic subsidence |
 | `processes/compaction.py` | mechanical compaction of the columns and horizons |
 | `processes/tectonics.py` | vertical tectonics |
 | `processes/faults.py` | kinematic faults: profiles, linkage, tip propagation, lateral motion, thrust sequences, stacking, displacement at depth |
@@ -98,8 +102,10 @@ process runs when one of its groups has a factor that is not zero (waves:
 when it has groups). Each step:
 
 1. adds an empty layer to every column;
-2. runs the transport processes over the step, or over each sub-step: every
-   process is prepared (growth: the sediment not grown, for the turbidity),
+2. runs the transport processes over the step, or over each sub-step: with
+   `[[bedrock_unit]]` the unit at the top of the rock is found first
+   (`BEDROCK_UNIT_MAP`; it sets the erodibility of the bare rock and the
+   composition of the basement layer), then every process is prepared (growth: the sediment not grown, for the turbidity),
    then they run in turn:
    1. channel refill (the load reworked in the previous step is put back);
    2. waves: energy map and vectors (`WAVE_ERG_MAP`, `WAVE_ERGVX_MAP`,
@@ -116,7 +122,8 @@ when it has groups). Each step:
    11. pelagic rain (`PELAGIC_MAP`);
    12. slope failure (`SLOPE_FAILURE_MAP`);
    13. karst (`EXPOSURE_MAP`, `KARST_MAP`);
-   14. organic matter (`TOC_MAP`, `OXYGEN_MAP`; the TOC of what the step
+   14. cementation (`CEMENT_MAP`);
+   15. organic matter (`TOC_MAP`, `OXYGEN_MAP`; the TOC of what the step
        laid down);
 3. with `[structure]` order `"start"` or several sub-steps, the structure
    moves before (start) or after (end) the transport of each sub-step, and
@@ -126,8 +133,8 @@ when it has groups). Each step:
 5. by default, the structure moves once: tectonics, faults (the thrust
    sequence chooses the fault that slips; with `fold_layers` the buried
    layers and the horizons fold; with `stack_thrusts` the footwall columns
-   a sheet covers are summed in `FAULT_BURIED`), thermal subsidence,
-   flexure;
+   a sheet covers are summed in `FAULT_BURIED`), salt flow
+   (`SALT_THICKNESS`, `SALT_ROOF`), thermal subsidence, flexure;
 6. writes `TIME`, `SEALEVEL`, `SURFACE_<time>` (without the tectonics),
    `SED1..n` and the maps of the step, `TECTONICS`, `FAULT_THROW`,
    `FAULT_BURIED`, `FLEX_DEFLECTION`, `THERMAL_SUBS` and, with `[maps]
@@ -135,7 +142,10 @@ when it has groups). Each step:
    the step) and `EXHUMATION` (its sum since the start).
 
 After the last step the horizon volumes are written (with compaction,
-lateral motion or folding of buried layers), the log shows the volume by
+lateral motion or folding of buried layers), then, with `[backstrip]`,
+`BACKSTRIP_THICKNESS` and `BACKSTRIP_SUBSIDENCE` and, with `[cementation]`,
+`CEMENT_FRACTION` (from the number of layers of each column kept at the end
+of every step); the log shows the volume by
 which each process raised and lowered the surface, and the `postprocess`
 command, if any, is run.
 

@@ -137,6 +137,8 @@ class Result:
         steps, cur = [], None
         self.shift = None
         self.dx = self.dy = None
+        self.bs_thick = self.bs_subs = None
+        self.cement = None
         for k, v in recs:
             if k == 'TITLE' and isinstance(v, str):
                 self.title = v.strip().strip('"')
@@ -165,12 +167,20 @@ class Result:
                 cur['thermal'] = v
             elif k == 'TOC_MAP':
                 cur['toc'] = v
+            elif k == 'BEDROCK_UNIT_MAP':
+                cur['unit'] = v
             elif k == 'HORIZON_SHIFT':
                 self.shift = v                     # (n, nx, ny)
             elif k == 'HORIZON_DX':
                 self.dx = v                        # (n, nx, ny), m
             elif k == 'HORIZON_DY':
                 self.dy = v
+            elif k == 'BACKSTRIP_THICKNESS':
+                self.bs_thick = v                  # (n-1, nx, ny), m
+            elif k == 'BACKSTRIP_SUBSIDENCE':
+                self.bs_subs = v                   # (n-1, nx, ny), m
+            elif k == 'CEMENT_FRACTION':
+                self.cement = v                    # (n-1, nx, ny), 0-1
         steps = [s for s in steps if 'top' in s]
         if not steps:
             raise ValueError(f'{path}: no surfaces in the file')
@@ -230,6 +240,9 @@ class Result:
         self.toc = np.array([s['toc'] for s in steps]) \
             if all('toc' in s for s in steps) else None
         self.time = np.array([s['time'] for s in steps])
+        self.unit = np.array([s['unit'] for s in steps[1:]]) \
+            if all('unit' in s for s in steps[1:]) and len(steps) > 1 \
+            else None                              # (n-1, nx, ny)
 
     def thickness(self):
         return np.diff(self.surf, axis=0)          # (n-1, nx, ny)
@@ -306,6 +319,26 @@ def measures(r):
         t = last['thermal']
         m['thermal subsidence at the end (m)'] = \
             f'{t.min():.2f} to {t.max():.2f} (mean {t.mean():.2f})'
+    if r.bs_subs is not None and len(r.bs_subs):
+        y, d = r.bs_subs[-1], r.bs_thick[-1]
+        k = len(r.bs_subs) // 2
+        m['backstripped tectonic subsidence at the end (m)'] = \
+            f'{y.min():.2f} to {y.max():.2f} (mean {y.mean():.2f}; ' \
+            'water-loaded, positive down)'
+        m['decompacted thickness (m)'] = \
+            f'{r.time[k + 1]:g} ka: max {r.bs_thick[k].max():.2f}; end: ' \
+            f'max {d.max():.2f}'
+    if r.cement is not None and len(r.cement):
+        th = np.clip(r.thickness(), 0, None)
+        cem = (r.cement * th).sum(0)
+        m['cemented part of the deposit at the end'] = \
+            f'{cem.sum() / max(th.sum(), 1e-9) * 100:.0f} % ' \
+            f'({cem.sum() * cs * cs / 1e9:.3f} km3)'
+    if r.unit is not None:
+        u = r.unit[-1]
+        m['bedrock outcrop at the end (km2 per unit, 0: below all)'] = \
+            ', '.join(f'{j}: {(u == j).sum() * cs * cs / 1e6:.1f}'
+                      for j in range(int(u.max()) + 1))
     if r.lateral:
         for k, t in ((0, 'base'), (len(r.steps) // 2, 'mid-run layer')):
             m[f'lateral offset of the {t} (km)'] = \
@@ -347,6 +380,7 @@ def colours(r, k_from=1):
 def draw_summary(fig, r, title='', ysec=None, xsec=None):
     """Draw the summary panels of result r on the matplotlib Figure fig"""
     from matplotlib.patches import Patch
+    from matplotlib import colormaps
 
     cs = r.cellside / 1000
     ext = [0, r.nx * cs, 0, r.ny * cs]
@@ -396,6 +430,33 @@ def draw_summary(fig, r, title='', ysec=None, xsec=None):
                       vmin=0, vmax=top, aspect='equal')
         a.set_title('Deposit TOC (thickness-weighted)')
         fig.colorbar(im, ax=a, shrink=0.8, label='wt %')
+    elif r.bs_subs is not None and len(r.bs_subs):  # Backstripping
+        im = a.imshow(r.bs_subs[-1].T, origin='lower', extent=ext,
+                      cmap='magma_r', aspect='equal')
+        a.contour(xk, yk, r.abs_top[-1].T, [r.sea[-1]], colors='c',
+                  linewidths=1.0)
+        a.set_title('Backstripped tectonic subsidence (water-loaded)')
+        fig.colorbar(im, ax=a, shrink=0.8, label='m, positive down')
+    elif r.cement is not None and len(r.cement):  # Cementation
+        th = np.clip(r.thickness(), 0, None)
+        cf = (r.cement * th).sum(0) / np.maximum(th.sum(0), 1e-6)
+        cf = np.ma.masked_where(th.sum(0) < 0.2, cf)
+        im = a.imshow(cf.T, origin='lower', extent=ext, cmap='copper_r',
+                      vmin=0, vmax=1, aspect='equal')
+        a.contour(xk, yk, r.abs_top[-1].T, [r.sea[-1]], colors='c',
+                  linewidths=1.0)
+        a.set_title('Cemented part of the deposit at the end')
+        fig.colorbar(im, ax=a, shrink=0.8, label='0-1')
+    elif r.unit is not None:  # Bedrock units: the geological map
+        u = r.unit[-1]
+        n = int(r.unit.max()) + 1
+        im = a.imshow(u.T, origin='lower', extent=ext, aspect='equal',
+                      cmap=colormaps['tab10'].resampled(n), vmin=-0.5,
+                      vmax=n - 0.5)
+        a.contour(xk, yk, r.abs_top[-1].T, [r.sea[-1]], colors='k',
+                  linewidths=1.0)
+        a.set_title('Bedrock unit at the end (0: below all)')
+        fig.colorbar(im, ax=a, shrink=0.8, ticks=range(n), label='unit')
     else:
         a.imshow(np.transpose(mean_rgb, (1, 0, 2)), origin='lower',
                  extent=ext, aspect='equal')

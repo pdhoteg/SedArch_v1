@@ -66,6 +66,48 @@ class GrowthGroup:
     energy_curve: np.ndarray = field(default_factory=_empty_curve)
     clarity_curve: np.ndarray = field(default_factory=_empty_curve)
     map: np.ndarray | None = None
+    factory: str = ''  # carbonate factory preset ('' none)
+
+
+# Carbonate factory presets of [[growth]]: level curve (factor vs elevation
+# above sea level) and clarity curve (factor vs turbidity, m/ka), set only
+# where the group gives none
+GROWTH_FACTORIES = {
+    # Light saturation tanh(10 exp(-0.08 depth)) (Bosscher & Schlager 1992)
+    'tropical': (
+        [(-120, 0), (-100, 0.003), (-80, 0.017), (-60, 0.082), (-50, 0.181),
+         (-40, 0.387), (-30, 0.72), (-20, 0.965), (-10, 1), (-1, 1),
+         (0, 0)],
+        [(0, 1), (0.02, 0.7), (0.1, 0.2), (0.3, 0)]),
+    'cool_water': (
+        [(-250, 0), (-150, 0.4), (-80, 0.9), (-40, 1), (-15, 1), (-5, 0.5),
+         (0, 0)],
+        [(0, 1), (0.1, 0.8), (0.5, 0.3), (1.5, 0)]),
+    'mud_mound': (
+        [(-300, 0), (-200, 0.5), (-120, 1), (-50, 1), (-20, 0.3), (-10, 0),
+         (0, 0)],
+        [(0, 1), (0.05, 0.6), (0.2, 0.2), (0.5, 0)]),
+}
+
+
+def _preset_curve(points) -> np.ndarray:
+    cur = np.zeros(len(points), COMPLEX)
+    cur.real = [REAL(x) for x, _ in points]
+    cur.imag = [REAL(y) for _, y in points]
+    return cur
+
+
+def growth_factory(g: GrowthGroup) -> bool:
+    """Fill the empty level and clarity curves of g from its factory preset;
+    False for an unknown name"""
+    if g.factory not in GROWTH_FACTORIES:
+        return False
+    level, clarity = GROWTH_FACTORIES[g.factory]
+    if not len(g.level_curve):
+        g.level_curve = _preset_curve(level)
+    if not len(g.clarity_curve):
+        g.clarity_curve = _preset_curve(clarity)
+    return True
 
 
 @dataclass
@@ -222,6 +264,47 @@ class KarstSettings:
 
 
 @dataclass
+class CementationSettings:
+    from_: np.ndarray = field(default_factory=_empty_vec)  # 1 = SED1, ...
+    to: np.ndarray = field(default_factory=_empty_vec)  # cemented sediment
+    marine_rate: REAL = REAL(0)  # part cemented per ka (1/ka)
+    marine_depth: REAL = REAL(1)  # zone below the sea floor (m)
+    marine_max_depth: REAL = REAL(30)  # deepest water (m)
+    meteoric_rate: REAL = REAL(0)  # part cemented per ka (1/ka)
+    meteoric_depth: REAL = REAL(10)  # zone below the surface (m)
+    time_curve: np.ndarray = field(default_factory=_empty_curve)
+
+
+@dataclass
+class SaltSettings:
+    thickness: REAL = REAL(0)  # salt thickness (m), or ...
+    thickness_map: np.ndarray | None = None  # ... a map of it
+    roof: REAL = REAL(0)  # overburden at the start (m), or ...
+    roof_map: np.ndarray | None = None  # ... a map of it
+    viscosity: REAL = REAL(1.0e19)  # Pa s
+    load_spread: REAL = REAL(500)  # m
+    salt_density: REAL = REAL(2200)  # kg/m3
+    overburden_density: REAL = REAL(2300)
+    water_density: REAL = REAL(1030)
+
+
+@dataclass
+class BackstripSettings:
+    on: bool = False  # a [backstrip] table is given
+    grain_density: np.ndarray = field(default_factory=_empty_vec)  # kg/m3
+    mantle_density: REAL = REAL(3300)
+    water_density: REAL = REAL(1030)
+
+
+@dataclass
+class BedrockUnit:
+    base: REAL = REAL(0)  # elevation of the base (m), or ...
+    base_map: np.ndarray | None = None  # ... a map of it
+    erodibility: REAL = REAL(0)  # times the [stream_power] erodibility
+    fractions: np.ndarray = field(default_factory=_empty_vec)  # per sediment
+
+
+@dataclass
 class TideSettings:
     range: REAL = REAL(0)  # tidal range (m); 0: off
     factor: REAL = REAL(0)  # erosion rate scale (m/ka)
@@ -302,6 +385,11 @@ class RunConfig:
     karst: KarstSettings = field(default_factory=KarstSettings)
     pelagic: PelagicSettings = field(default_factory=PelagicSettings)
     organic: OrganicSettings = field(default_factory=OrganicSettings)
+    cementation: CementationSettings = field(
+        default_factory=CementationSettings)
+    salt: SaltSettings = field(default_factory=SaltSettings)
+    backstrip: BackstripSettings = field(default_factory=BackstripSettings)
+    bedrock: list[BedrockUnit] = field(default_factory=list)
     map_erosion: bool = False  # [maps] erosion: EROSION, EXHUMATION
     thrust_seq: ThrustSequenceSettings = field(
         default_factory=ThrustSequenceSettings)
@@ -618,6 +706,11 @@ def _group_keys(r: _Reader, gname, t, g):
             g.type = r.choice(v, k, FAULT_TYPES)
         elif k == 'taper':
             g.taper = r.choice(v, k, FAULT_TAPERS)
+        elif k == 'factory':
+            g.factory = r.string(v, k)
+            if g.factory and g.factory not in GROWTH_FACTORIES:
+                r.fail(v, 'factory must be "tropical", "cool_water" or '
+                       '"mud_mound"')
 
 
 _GROUPS = [
@@ -626,7 +719,7 @@ _GROUPS = [
      ['factor', 'level_curve', 'time_curve', 'map']),
     ('growth', 'growth', GrowthGroup,
      ['factor', 'sed_id', 'level_curve', 'time_curve', 'energy_curve',
-      'clarity_curve', 'map']),
+      'clarity_curve', 'map', 'factory']),
     ('channel', 'channels', ChannelGroup,
      ['factor', 'rework_factor', 'event_period', 'event_duration', 'sources',
       'time_curve']),
@@ -686,6 +779,8 @@ def _read_groups(r: _Reader, root: Value, cfg: RunConfig):
                               (gname != 'sheet_flow' or
                                k in ('factor', 'map', 'time_curve'))]
             _group_keys(r, gname, ordered, g)
+            if gname == 'growth' and g.factory:
+                growth_factory(g)
             if gname == 'wave' and t.find('sed_factor') is not None:
                 cfg.wave_sed_factor = r.number(t.find('sed_factor'),
                                                'sed_factor')
@@ -767,8 +862,9 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
              'continue_from', 'grid', 'bathymetry', 'sediments', 'time',
              'initial_tectonics', 'structure', 'flexure', 'thermal',
              'stream_power', 'hillslope', 'slope_failure', 'karst',
-             'pelagic', 'organic', 'maps', 'thrust_sequence',
-             'wave_currents', 'compaction', 'tide'}
+             'cementation', 'pelagic', 'organic', 'salt', 'backstrip',
+             'bedrock_unit', 'maps', 'thrust_sequence', 'wave_currents',
+             'compaction', 'tide'}
     known.update(g[0] for g in _GROUPS)
     r.check_keys(root, '', known)
 
@@ -882,6 +978,7 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
 
     _read_structure(r, root, cfg)
     _read_groups(r, root, cfg)
+    _read_bedrock_units(r, root, cfg)
 
     # Wave-induced currents
     v = root.find('wave_currents')
@@ -907,6 +1004,7 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
         cfg.compaction.porosity = r.vector(t.find('porosity'), 'porosity')
         cfg.compaction.decay = r.vector(t.find('decay_length'),
                                         'decay_length')
+    _read_backstrip(r, root, cfg)
     return cfg
 
 
@@ -986,9 +1084,11 @@ def _read_structure(r: _Reader, root: Value, cfg: RunConfig):
 
     _read_slope_failure(r, root, cfg)
     _read_karst(r, root, cfg)
+    _read_cementation(r, root, cfg)
     _read_tide(r, root, cfg)
     _read_pelagic(r, root, cfg)
     _read_organic(r, root, cfg)
+    _read_salt(r, root, cfg)
 
     v = root.find('maps')
     if v is not None:
@@ -1170,3 +1270,103 @@ def _read_organic(r: _Reader, root: Value, cfg: RunConfig):
                        'dry_density'))
     if t.find('time_curve') is not None:
         o.time_curve = r.curve(t.find('time_curve'), 'time_curve')
+
+
+def _read_cementation(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('cementation')
+    if v is None:
+        return
+    t = r.single(v, 'cementation', {'from', 'to', 'marine_rate',
+                                    'marine_depth', 'marine_max_depth',
+                                    'meteoric_rate', 'meteoric_depth',
+                                    'time_curve'})
+    c = cfg.cementation
+    x = t.find('from')
+    if x is None:
+        r.fail(t, '[cementation] needs from (the sediments that are '
+               'cemented, 1 = SED1, ...)')
+    c.from_ = r.vector(x, 'from')
+    x = t.find('to')
+    if x is None:
+        r.fail(t, '[cementation] needs to (the cemented sediment of each in '
+               'from)')
+    c.to = r.vector(x, 'to')
+    if t.find('marine_rate') is None and t.find('meteoric_rate') is None:
+        r.fail(t, '[cementation] needs marine_rate or meteoric_rate (part '
+               'cemented per ka)')
+    _numbers(r, t, c, ('marine_rate', 'marine_depth', 'marine_max_depth',
+                       'meteoric_rate', 'meteoric_depth'))
+    if t.find('time_curve') is not None:
+        c.time_curve = r.curve(t.find('time_curve'), 'time_curve')
+
+
+def _read_salt(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('salt')
+    if v is None:
+        return
+    t = r.single(v, 'salt', {'thickness', 'roof', 'viscosity',
+                             'salt_density', 'overburden_density',
+                             'water_density', 'load_spread'})
+    a = cfg.salt
+    if t.find('thickness') is None:
+        r.fail(t, '[salt] needs thickness (m, a number or a map)')
+    for k in ('thickness', 'roof'):  # a number, or a map
+        x = t.find(k)
+        if x is None:
+            continue
+        if x.is_number():
+            setattr(a, k, r.number(x, k))
+        else:
+            setattr(a, k + '_map', r.map(x, k))
+    _numbers(r, t, a, ('viscosity', 'salt_density', 'overburden_density',
+                       'water_density', 'load_spread'))
+
+
+def _read_backstrip(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('backstrip')
+    if v is None:
+        return
+    t = r.single(v, 'backstrip', {'grain_density', 'mantle_density',
+                                  'water_density'})
+    b = cfg.backstrip
+    b.on = True
+    x = t.find('grain_density')
+    if x is not None:
+        if x.is_number():
+            b.grain_density = np.array([r.number(x, 'grain_density')], REAL)
+        else:
+            b.grain_density = r.vector(x, 'grain_density')
+    _numbers(r, t, b, ('mantle_density', 'water_density'))
+
+
+def _read_bedrock_units(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('bedrock_unit')
+    if v is None:
+        return
+    if v.is_table():
+        tabs = [v]
+    elif v.is_array() and v.table_array:
+        tabs = list(v.items)
+    else:
+        r.fail(v, 'bedrock_unit must be a table [bedrock_unit] or tables '
+               '[[bedrock_unit]]')
+    keys = {'base', 'erodibility', 'fractions'}
+    tabs = [r.table(t, 'bedrock_unit', keys) for t in tabs]
+    for t in tabs:
+        if t.find('erodibility') is None:
+            r.fail(t, '[bedrock_unit] needs erodibility')
+    for t in tabs:
+        u = BedrockUnit()
+        x = t.find('base')
+        if x is None:
+            r.fail(t, '[[bedrock_unit]] needs base (elevation of its base, '
+                   'm: a number or a map)')
+        if x.is_number():
+            u.base = r.number(x, 'base')
+        else:
+            u.base_map = r.map(x, 'base')
+        u.erodibility = r.number(t.find('erodibility'), 'erodibility')
+        x = t.find('fractions')
+        if x is not None:
+            u.fractions = r.vector(x, 'fractions')
+        cfg.bedrock.append(u)

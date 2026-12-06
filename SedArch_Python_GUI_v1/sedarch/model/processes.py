@@ -13,7 +13,8 @@
  11. pelagic rain
  12. slope failure
  13. karst
- 14. organic matter (TOC of the deposit of the step)
+ 14. cementation: early marine and meteoric cementation
+ 15. organic matter (TOC of the deposit of the step)
 Each process holds its settings and what it keeps from one step to the
 next; the numerical work is in sedarch.processes.
 """
@@ -32,6 +33,7 @@ from ..io.numbers import format_g
 from ..numerics import REAL
 from ..processes import channels as channel_flow
 from ..processes.base import Process, StepTime
+from ..processes.cementation import cement_columns, cementation_on
 from ..processes.dispersion import disperse_by_waves, disperse_sediment
 from ..processes.growth import (clastic_thickness, grow_sediment,
                                 growth_uses_clarity, turbidity_map)
@@ -347,7 +349,8 @@ class StreamPower(Process):
         sea = mean_sea_level(self.cfg.time.sealevel_curve, t.begin, t.end)
         self.discharge, lost, to_sea = erode_by_stream_power(
             s.top, s.columns, s.cellside, t.begin, t.end, sea, s.diameters,
-            self.cfg.stream_power)
+            self.cfg.stream_power,
+            s.rock_erodibility if s.rock_erodibility.size else None)
         self.lost += lost
         self.to_sea += to_sea
         bad = _first_nonfinite(self.discharge)
@@ -633,6 +636,72 @@ class Karst(Process):
                  'solution)')
 
 
+# Cementation
+
+class Cementation(Process):
+    name = 'cementation'
+
+    def __init__(self, cfg, log=sys.stderr):
+        super().__init__(cfg, log)
+        self.step = -1
+        self.cemented = 0.0
+
+    def describe(self):
+        c = self.cfg.cementation
+        g = format_g
+        text = '  cementation: sediment' + ''.join(
+            f' {int(a)} -> {int(b)}' for a, b in zip(c.from_, c.to))
+        text += (f'; marine {g(c.marine_rate)} /ka in the top '
+                 f'{g(c.marine_depth)} m under at most '
+                 f'{g(c.marine_max_depth)} m of water, meteoric '
+                 f'{g(c.meteoric_rate)} /ka in the top '
+                 f'{g(c.meteoric_depth)} m above the sea')
+        if len(c.time_curve):
+            text += ', rates times the time curve'
+        self.say(text)
+
+    def run(self, t, s) -> bool:
+        if not s.cement.size:  # first step: initial state
+            s.cement = np.zeros(s.top.shape, REAL)
+            gw.write_grid(s.output, 'CEMENT_MAP', s.cement)
+        if t.step != self.step:  # the map holds the whole step
+            s.cement = np.zeros(s.top.shape, REAL)
+            self.step = t.step
+        self.cemented += cement_columns(
+            s.top, s.columns, s.cellside, t.begin, t.end,
+            self.cfg.time.sealevel_curve, self.cfg.cementation, s.cement)
+        bad = _first_nonfinite(s.cement)
+        if bad:
+            return self.not_number(t, 'cementation', *bad)
+        return True
+
+    def report_totals(self):
+        self.say(f'  cementation turned {self.cemented * 1e-9:g} km3 of '
+                 'sediment into cemented sediment')
+
+
+def _check_cementation(c, nsed):
+    ok = len(c.from_) > 0 and len(c.from_) == len(c.to)
+    k = 0
+    while ok and k < len(c.from_):
+        a, b = c.from_[k], c.to[k]
+        ok = a == REAL(int(a)) and b == REAL(int(b)) and 1 <= a <= nsed \
+            and 1 <= b <= nsed and a != b
+        j = 0
+        while ok and j < len(c.from_):
+            ok = c.from_[j] != b and (j == k or c.from_[j] != a)
+            j += 1
+        k += 1
+    if not ok:
+        raise InputError(f'[cementation]: from and to must list as many '
+                         f'sediment numbers 1 to {nsed}, each from once, no '
+                         'to also in from')
+    if not (c.marine_rate >= 0 and c.meteoric_rate >= 0 and
+            c.marine_depth >= 0 and c.marine_max_depth >= 0 and
+            c.meteoric_depth >= 0):
+        raise InputError('[cementation]: rates and depths must be 0 or more')
+
+
 def _check_karst(k, nsed):
     ok = k.soluble.size > 0 and k.cover >= 0
     for x in k.soluble:
@@ -732,7 +801,9 @@ class Growth(Process):
     def describe(self):
         for i, g in enumerate(self.cfg.growth):
             self.say(f'  growth group {i + 1}: factor {format_g(g.factor)}, '
-                     f'sediment {format_g(g.sed_id)}; curve points: time '
+                     f'sediment {format_g(g.sed_id)}' +
+                     (f', factory {g.factory}' if g.factory else '') +
+                     '; curve points: time '
                      f'{len(g.time_curve)}, level {len(g.level_curve)}, '
                      f'energy {len(g.energy_curve)}, clarity '
                      f'{len(g.clarity_curve)}')
@@ -786,6 +857,9 @@ def make_transport(cfg, state, log=sys.stderr) -> list[Process]:
         raise InputError('[karst]: rate must be 0 or more')
     if karst_on(cfg.karst):
         _check_karst(cfg.karst, ndiam)
+    c = cfg.cementation
+    if c.marine_rate < 0 or c.meteoric_rate < 0 or cementation_on(c):
+        _check_cementation(c, ndiam)
     if cfg.tide.range < 0:
         raise InputError('[tide]: range must be 0 or more')
     if tides_on(cfg.tide):
@@ -833,6 +907,8 @@ def make_transport(cfg, state, log=sys.stderr) -> list[Process]:
         out.append(SlopeFailure(cfg, log))
     if karst_on(cfg.karst):
         out.append(Karst(cfg, log))
+    if cementation_on(cfg.cementation):
+        out.append(Cementation(cfg, log))
     if organic_on(cfg.organic):
         out.append(Organic(cfg, log))
     return out

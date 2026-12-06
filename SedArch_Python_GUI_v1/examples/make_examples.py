@@ -1770,6 +1770,301 @@ def silled_basin_source_rock():
         _organic(250, 100, comment='organic carbon (TOC)'))
 
 
+
+def _salt(viscosity, comment=''):
+    s = f'[salt]{"  # " + comment if comment else ""}\n'
+    s += ('thickness = "{D}/maps/salt.grid"  # m\n'
+          'roof = "{D}/maps/roof.grid"  # m of overburden at the start\n')
+    return s + (f'viscosity = {viscosity:.0e}  # Pa s\n'
+                'load_spread = 500  # m: the overburden spreads the load\n'
+                'salt_density = 2200  # kg/m3\n'
+                'overburden_density = 2300  # kg/m3\n')
+
+
+@example
+def salt_withdrawal_minibasins():
+    # Delta shelf over a salt layer 600 m thick east of x = 6 km
+    # (pinching out at x = 4 km) under 400 m of overburden, thinned to
+    # about 50 m over three spots (seeds of diapirs)
+    z = profile([0, 2, 5, 16], [40, 0, -15, -35]) + noise(0.3, 45, 6)
+    salt = 600 * np.clip((XK - 4.0) / 2.0, 0, 1)
+    roof = 400 - 350 * np.maximum.reduce([gauss(10.0, 2.0, 0.6),
+                                          gauss(12.5, 7.5, 0.6),
+                                          gauss(14.5, 3.5, 0.6)])
+    src = [_river(5000, 400, 0.05, 0.2, 0.3)]
+    return dict(
+        title='Salt withdrawal minibasins: a delta sinking into salt',
+        process='two rivers build a delta over a salt layer 600 m thick; '
+                'the load of the delta drives the salt away from under it '
+                '(withdrawal minibasins) toward three spots with a thin '
+                'roof, which rise as diapirs',
+        analog='northern Gulf of Mexico salt basin (Pliocene-Pleistocene '
+               'minibasins); Lower Congo Basin, Angola',
+        check='The salt (SALT_THICKNESS, 65.7 km3, the same at the end) '
+              'flows toward the three thin-roofed spots, which rise as '
+              'diapirs: 31 m in the first 50 ka and 82-92 m in 200 ka '
+              '(about 0.45 m/ka; TECTONICS), domes about 1.5 km wide '
+              'whose crests come up from 24-32 m to 0-4 m below the sea; '
+              'there the roof is stripped (SALT_ROOF 0) and the salt, up '
+              'to 690 m thick, reaches the floor. Rim synclines 9-15 m '
+              'deep ring them and hold the thickest deposit (12-16 m), '
+              'with the older layers arched over the domes. The delta '
+              'lobe (x = 5-9 km) sinks 6 m on average (up to 14 m) and '
+              'keeps 5.1 m of sediment, against 2.7 m without the salt, '
+              'and the salt edge (x = 4.5-5 km) sinks into an 8 m trough '
+              'filled with 4.5 m (0.8 m without salt). The run keeps '
+              '0.42 km3 of deposit, 0.28 km3 without the salt. The salt '
+              'thins to no less than 500 m (no welds).',
+        maps={'bathymetry': ('BATHYMETRY', z), 'salt': ('SALT', salt),
+              'roof': ('ROOF', roof)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.0, 0.4, 0.6]) + _time(5, 40, 0) +
+        _disp(0.02) + _channel(src, rework=0.08, comment='trunk river') +
+        _salt(1e17, 'salt layer under the delta'))
+
+
+# Backstripping: the deposits of each step taken back to the surface
+# (decompacted) and replaced by water, to recover the tectonic subsidence
+@example
+def backstripped_shelf_margin():
+    z = profile([0, 3, 12, 16], [40, 0, -30, -45]) + noise(0.3, 46, 6)
+    sub = np.clip((XK - 2.0) / 12.0, 0, 1)              # basinward ramp
+    src = [_river(5000, 400, 0.1, 1.0, 3.0)]
+    sl = sine_sealevel(200, 5, 0, 15, 100)
+    return dict(
+        title='Backstripped shelf margin: tectonic subsidence recovered '
+              'from the deposits',
+        process='muddy delta on a margin that sinks basinward (0 to 0.2 '
+                'm/ka) and sinks further under its own load (local '
+                'isostasy), its muds compacting, with two 30 m sea-level '
+                'cycles; after the run the deposits are backstripped',
+        analog='backstripping of passive-margin wells, US Atlantic margin '
+               '(COST B-2) and North Sea',
+        check='The margin sinks 0 to 40 m in 200 ka (0.2 m/ka x the '
+              'ramp from x = 2 to 14 km); backstripping gives it as the '
+              'water-loaded subsidence, rho_m / (rho_m - rho_w) = 1.45 '
+              'times more: 0 to 58 m. Over the 90 km2 under the sea all '
+              'run long (x > 6 km) BACKSTRIP_SUBSIDENCE at the end is '
+              'within 0.9 m RMS of that (95 % within 1.6 m; max 58.4 '
+              'against 58.1 m), and within 0.4 to 1.1 m RMS at every '
+              'step, the most when sea level changes fastest (the plate '
+              'takes the water load a step late). In the west the river '
+              'cuts its valley into the upland (0.46 km3 eroded) and the '
+              'plate rises up to 38 m under it (FLEX_DEFLECTION); the '
+              'deposits do not record that, and the backstrip there is up '
+              'to about 48 m off. The deposit (up to 26 m, 72 % mud) '
+              'compacts: horizons sink by up to 1.2 m; where the sea '
+              'floor only built up, the deposit of the first 100 ka was '
+              'up to 0.9 m (13 %) thicker at 100 ka than now, and '
+              'BACKSTRIP_THICKNESS gives its thickness then within 0.3 m.',
+        maps={'bathymetry': ('BATHYMETRY', z), 'subsidence': ('TECTONICS',
+                                                              sub)},
+        curves={**_curves('disp_level'),
+                'sealevel': (sl, 'sea level (time ka, m): two 100 ka '
+                             'cycles of 30 m')},
+        toml=_sed(CLASTIC, [0.0, 0.3, 0.7]) + _time(5, 40, 0, 'sealevel') +
+        _disp(0.03) + _channel(src, rework=0.08, comment='trunk river') +
+        '[[tectonics]]\nfactor = -0.2  # m/ka x map: basinward '
+        'subsidence\nmap = "{D}/maps/subsidence.grid"\n' +
+        '[flexure]\nelastic_thickness = 0  # local (Airy) isostasy\n'
+        'mantle_density = 3300  # kg/m3\n'
+        'sediment_density = 1600  # young, loose deposits\nwater_density = 1030\n' +
+        _compaction([0.45, 0.55, 0.75], [2000, 1000, 300]) +
+        '[backstrip]  # after the run: decompaction and tectonic subsidence\n'
+        'grain_density = 2650  # kg/m3, every sediment\n'
+        'mantle_density = 3300  # kg/m3\nwater_density = 1030  # kg/m3\n')
+
+
+# Bedrock units: layered rock of different erodibility under the land
+def _bedrock_unit(base, k, fractions=None, comment=''):
+    s = f'[[bedrock_unit]]{"  # " + comment if comment else ""}\n'
+    s += f'base = {base}\n'
+    s += f'erodibility = {k:g}  # x [stream_power] erodibility\n'
+    if fractions:
+        s += (f'fractions = [{", ".join(f"{v:g}" for v in fractions)}]'
+              '  # what it sheds\n')
+    return s
+
+
+@example
+def cuesta_scarp_retreat():
+    # Coastal upland on east-dipping layered rock (3 % dip, steeper than
+    # the land): two weak shales and two hard sandstones over the basement
+    z = profile([0, 10, 12, 16], [150, 5, -5, -25]) + noise(2.0, 47, 4)
+    dip = 30.0 * XK                                   # m down to the east
+    bases = {'shale_top': 200 - dip, 'sand_upper': 130 - dip,
+             'shale_mid': 70 - dip, 'sand_lower': -80 - dip}
+    up = np.clip(1.0 - XK / 10.0, 0, 1)              # uplift in the west
+    return dict(
+        title='Cuesta scarp retreat: rivers cutting layered rock',
+        process='a coastal upland rises in the west (0.2 m/ka at the west '
+                'edge, nothing from x = 10 km) over 500 ka while rain (1 m/a '
+                'of runoff) cuts it by stream power; the rock under it is '
+                'four layers dipping 3 % east, two weak shales (4 x the '
+                'erodibility, shedding mud) and two hard sandstones (0.15 x, '
+                'shedding sand), set by [[bedrock_unit]] base maps; the '
+                'layers stay fixed in the rising rock, so the rivers strip '
+                'them one after the other and the scarps of the sandstones '
+                'retreat down the dip',
+        analog='cuestas and retreating escarpments of gently dipping '
+               'layered rock, such as the Book Cliffs and the Grand '
+               'Staircase of the Colorado Plateau (Utah) and the Cotswold '
+               'and Chiltern escarpments of southern England',
+        check='BEDROCK_UNIT_MAP shows the outcrop belts: the upper shale '
+              'over most of the land at first, then the upper sandstone, '
+              'the middle shale (from about 100 ka) and the lower sandstone '
+              '(from about 250 ka) come out in the west as the land is cut '
+              'down. The scarp at the top of the lower sandstone (the east '
+              'edge of the middle shale) moves east from x = 1.9 to 4.4 km '
+              'between 100 and 500 ka: it retreats down the dip. Against a '
+              'run without the units (the same input with no '
+              '[[bedrock_unit]]), the sandstone outcrops end steeper (mean '
+              'slope 31 against 24 m/km on the upper, 63 against 52 m/km '
+              'on the lower sandstone), the middle shale gentler (21 against '
+              '35 m/km), and the hard rock holds the crest at 140 m against '
+              '119 m. The debris fills the sea (the coast moves from x = '
+              '11 km to the east edge), and the shales shed mud: the fill '
+              '(x = 11-16 km) is 6 % gravel and 37 % mud against 37 % '
+              'gravel and 13 % mud without the units. Stream power lowers the land by '
+              '8.9 km3; most of the debris (7.2 km3) is carried off the '
+              'grid.',
+        maps={'bathymetry': ('BATHYMETRY', z), 'uplift': ('TECTONICS', up),
+              **{k: ('BASE', v) for k, v in bases.items()}},
+        curves={'disp_level': _RANGE_DISP},
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(10, 50, 0) +
+        _disp(0.04) +
+        '[[tectonics]]\nfactor = 0.2  # m/ka x map: the west rises\n'
+        'map = "{D}/maps/uplift.grid"\n' +
+        _stream_power(100, 1.0, 1e10, comment='rivers cutting the upland') +
+        _bedrock_unit('"{D}/maps/shale_top.grid"  # m, dips 3 % east', 4.0,
+                      [0, 0.1, 0.9], 'upper shale: weak') +
+        _bedrock_unit('"{D}/maps/sand_upper.grid"', 0.15, [0.1, 0.8, 0.1],
+                      'upper sandstone: hard') +
+        _bedrock_unit('"{D}/maps/shale_mid.grid"', 4.0, [0, 0.1, 0.9],
+                      'middle shale: weak') +
+        _bedrock_unit('"{D}/maps/sand_lower.grid"', 0.15, [0.1, 0.8, 0.1],
+                      'lower sandstone: hard'))
+
+def _factory(factor, sed_id, name, gmap=None, comment=''):
+    s = (f'[[growth]]{"  # " + comment if comment else ""}\n'
+         f'factor = {factor:g}  # m/ka\nsed_id = {sed_id}\n'
+         f'factory = "{name}"  # preset depth and clarity curves\n')
+    if gmap:
+        s += f'map = "{{D}}/maps/{gmap}.grid"\n'
+    return s
+
+
+# Clastic grains plus three carbonate grains, one per factory
+FACTORIES = [2.0, 0.25, 0.02, 1.0, 0.5, 0.01]
+
+
+@example
+def carbonate_factory_ramp():
+    # Ramp from a low coast (x = 0) to 300 m of water at the east edge;
+    # mud mounds nucleate on scattered patches of the outer ramp
+    z = profile([0, 1.0, 6.0, 12.0, 16], [1, -5, -40, -150, -300]) + \
+        noise(0.4, 48, 6)
+    patches = np.clip((noise(1.0, 148, 3) - 0.8) * 2.0, 0, 1)
+    return dict(
+        title='Carbonate factory ramp: tropical shoal, cool-water ramp '
+              'and mud mounds',
+        process='three carbonate factories grow on a ramp from the coast to '
+                '300 m of water over 100 ka at constant sea level, each a '
+                '[[growth]] group with a factory preset for its depth and '
+                'water-clarity curves: tropical (photozoan, 1 m/ka, light '
+                'saturation in the top 20 m), cool-water (heterozoan, 0.2 '
+                'm/ka, light-independent across the shelf to about 200 m) '
+                'and mud mounds (microbial micrite, 0.4 m/ka below the '
+                'agitated water, 20-300 m, on scattered patches given by a '
+                'growth map)',
+        analog='Lower Carboniferous (Mississippian) ramps of Ireland, '
+               'Belgium and New Mexico: oolitic and skeletal shoals on the '
+               'inner ramp, crinoidal skeletal sands on the mid ramp and '
+               'Waulsortian mud mounds on the outer ramp',
+        check='The factories sort themselves by depth. The tropical one '
+              'fills the inner ramp to sea level and builds a flat-topped '
+              'platform that progrades as its margin catches up from '
+              'deeper water: the platform edge (first node deeper than '
+              '5 m at y = 5 km) moves from x = 4.3 km at 20 ka to 6.5 km '
+              'at 50 ka and 7.5 km at 100 ka, with the margin falling to '
+              '-41 m within 1 km; its grains are 20-37 m thick at x = 4-8 '
+              'km (1.74 km3). Cool-water skeletal sand peaks below it, '
+              '16-19 m at 70-100 m of water (x = 7-10 km; 1.15 km3), '
+              'thinning to nothing by 280 m. Mud mounds grow on their '
+              'patches, up to 29 m high at 120 m of water (x = 10-11 km), '
+              'more than 5 m on 24 km2 (0.42 km3), and none in the shallow '
+              'water.',
+        maps={'bathymetry': ('BATHYMETRY', z),
+              'mound_patches': ('GROWTH', patches)},
+        curves=_curves('disp_level'),
+        toml=_sed(FACTORIES, [0.0, 0.3, 0.7, 0.0, 0.0, 0.0]) +
+        _time(2, 50, 0) + _disp(0.02) +
+        _factory(1.0, 4, 'tropical', comment='photozoan shoal grains') +
+        _factory(0.2, 5, 'cool_water', comment='heterozoan skeletal sand') +
+        _factory(0.4, 6, 'mud_mound', 'mound_patches',
+                 comment='microbial micrite on patches'))
+
+
+def _cementation(frm, to, marine, meteoric, comment=''):
+    return (f'[cementation]{"  # " + comment if comment else ""}\n'
+            f'from = [{", ".join(str(v) for v in frm)}]  # sediments cemented'
+            f'\nto = [{", ".join(str(v) for v in to)}]  # their cemented '
+            'sediment\n'
+            f'marine_rate = {marine:g}  # part cemented per ka on the sea '
+            'floor\n'
+            'marine_depth = 1  # m below the sea floor\n'
+            'marine_max_depth = 20  # m of water at most\n'
+            f'meteoric_rate = {meteoric:g}  # part cemented per ka above the '
+            'sea\n'
+            'meteoric_depth = 10  # m below the surface\n')
+
+
+@example
+def cemented_platform_top():
+    # The karst_cycle_platform setting: a flat-topped platform with a margin
+    # at x = 10 km, exposed at every lowstand, and swell from the east
+    z = profile([0, 10.0, 11.0, 16], [-4, -6, -40, -300]) + \
+        noise(0.4, 49, 6)
+    sl = sine_sealevel(200, 2, 0, 10, 40, trend=0.05)
+    return dict(
+        title='Cemented platform top: hardgrounds and meteoric cement',
+        process='carbonate grows on a flat-topped platform under glacial '
+                'sea-level cycles (20 m swings every 40 ka, rising 10 m in '
+                '200 ka), with swell from the east and dispersion shedding '
+                'the platform sand down its slope; [cementation] turns the '
+                'carbonate grains (SED4) into cemented grains (SED5, given a '
+                'diameter of 10 m so that they hardly move): meteoric '
+                'cement at 0.05 per ka in the top 10 m while the platform '
+                'is exposed, marine cement at 0.02 per ka in the top 1 m '
+                'under at most 20 m of water',
+        analog='Pleistocene of the Bahamas and Florida (meteoric '
+               'cementation of exposed grainstones, aragonite to calcite '
+               'below exposure surfaces) and the hardgrounds of shallow '
+               'Persian Gulf and Bahamian platforms',
+        check='CEMENT_MAP gives the thickness cemented in each step: most '
+              'of it at the lowstands, when the platform top is exposed. '
+              'CEMENT_FRACTION (written after the last step) gives the '
+              'cemented part of the deposit of each step at the end: 80 % '
+              'of the platform deposit (x < 10 km), all of it in the '
+              'layers laid down between 20 and 140 ka, about half in the '
+              'youngest highstand unit, which has not been exposed for '
+              'long; 35 % at the margin (x = 10-11 km) and 1 % on the slope '
+              '(x > 11 km), which stays under water. The cemented platform '
+              'sheds less down its slope: against the same run without '
+              '[cementation], the slope apron (x > 11 km) holds 0.76 '
+              'against 0.93 km3 and the margin is a little steeper (3.3 '
+              'against 3.0 degrees). 2.0 km3 is cemented in all (budget '
+              'line "cementation turned ...").',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves={**_curves('disp_level', 'carb_level'),
+                'sealevel': (sl, 'sea level (time ka, level m)')},
+        toml=_sed(MIXED + [1.0e4], [0.0, 0.3, 0.7, 0.0, 0.0]) +
+        _time(2, 100, sl[0][1], 'sealevel') + _disp(0.2) +
+        _wave(90, 1.5, 8, sed=1.0) + _growth(1.0, 4) +
+        _cementation([4], [5], 0.02, 0.05,
+                     'grains of SED4 become cemented SED5'))
+
+
 # ---------------------------------------------------------------- writing
 
 ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
@@ -1789,7 +2084,10 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'critical_taper_wedge', 'trishear_folded_layers',
          'thrust_stack_repeat', 'fan_delta_collapse',
          'karst_cycle_platform', 'macrotidal_estuary',
-         'pelagic_drape_ccd', 'silled_basin_source_rock']
+         'pelagic_drape_ccd', 'silled_basin_source_rock',
+         'salt_withdrawal_minibasins', 'backstripped_shelf_margin',
+         'cuesta_scarp_retreat', 'carbonate_factory_ramp',
+         'cemented_platform_top']
 
 
 def folder(i, name):

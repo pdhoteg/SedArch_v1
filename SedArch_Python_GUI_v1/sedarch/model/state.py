@@ -33,7 +33,8 @@ from ..processes.isostasy import flexure_on, thermal_on
 KEPT_MAPS = ('FAULT_THROW', 'FLEX_DEFLECTION', 'THERMAL_SUBS')
 OTHER_MAPS = ('WAVE_ERG_MAP', 'WAVE_ERGVX_MAP', 'WAVE_ERGVY_MAP',
               'WAVE_CUR_VX_MAP', 'WAVE_CUR_VY_MAP', 'SFLOW_DISCHARGE_MAP',
-              'SFLOW_DEPTH_MAP', 'TURBIDITY_MAP')
+              'SFLOW_DEPTH_MAP', 'TURBIDITY_MAP', 'SALT_THICKNESS',
+              'SALT_ROOF')
 
 
 def _empty_grid():
@@ -65,13 +66,20 @@ class ModelState:
     pelagic: np.ndarray = field(default_factory=_empty_grid)  # rain (m)
     exposure: np.ndarray = field(default_factory=_empty_grid)  # ka exposed
     karst: np.ndarray = field(default_factory=_empty_grid)  # dissolved (m)
+    cement: np.ndarray = field(default_factory=_empty_grid)  # cemented (m)
     toc: np.ndarray = field(default_factory=_empty_grid)  # wt %
     oxygen: np.ndarray = field(default_factory=_empty_grid)  # 0 to 1
+    # unit at the top of the rock (bedrock units)
+    bedrock_unit: np.ndarray = field(default_factory=_empty_grid)
+    # stream-power erodibility factor of the bare rock (not written)
+    rock_erodibility: np.ndarray = field(default_factory=_empty_grid)
     # names of the maps of the last step of the result continued from
     carried: frozenset = frozenset()
     carried_fault_throw: np.ndarray | None = None
     carried_flexure: np.ndarray | None = None
     carried_thermal: np.ndarray | None = None
+    carried_salt_thickness: np.ndarray | None = None
+    carried_salt_roof: np.ndarray | None = None
     # the surfaces of the initial state, as written
     surfaces_written: list = field(default_factory=list)
 
@@ -358,6 +366,8 @@ def initial_state(cfg: RunConfig, log=sys.stderr) -> ModelState:
         carried_fault_throw=kept.get('FAULT_THROW'),
         carried_flexure=kept.get('FLEX_DEFLECTION'),
         carried_thermal=kept.get('THERMAL_SUBS'),
+        carried_salt_thickness=last.maps.get('SALT_THICKNESS'),
+        carried_salt_roof=last.maps.get('SALT_ROOF'),
         surfaces_written=surfaces_written)
     if state.tectonics.size:
         state.top += state.tectonics

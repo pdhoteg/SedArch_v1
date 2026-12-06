@@ -1,5 +1,5 @@
 """Structure: vertical tectonics, faults (with lateral motion of the
-columns), thermal subsidence and flexure.
+columns), salt flow, thermal subsidence and flexure.
 
 The structure changes the TECTONICS map, which the surface includes. By
 default it runs once at the end of each step ([structure] order "end",
@@ -22,6 +22,7 @@ from ..core.packed import Packed
 from ..processes.faults import (FaultSet, fold_columns, fold_horizon)
 from ..processes.isostasy import (Flexure, ThermalSubsidence, flexure_on,
                                   thermal_on)
+from ..processes.salt import SaltFlow, salt_on
 from ..processes.tectonics import update_tectonics
 
 
@@ -50,6 +51,10 @@ class Structure:
         self.flex_water0 = _empty()
         self.flex_tect0 = _empty()
         self.thermal_subs = _empty()
+        self.salt_on = False
+        self.salt = SaltFlow()
+        self.salt_top0 = _empty()  # initial surface without the tectonics
+        self.salt_roof = _empty()  # overburden on the salt (m)
 
     def setup(self, cfg, state, continued, log=sys.stderr):
         """Raises InputError"""
@@ -110,6 +115,16 @@ class Structure:
             self.thermal = ThermalSubsidence(
                 cfg.thermal, self.flexure_on, f.mantle_density,
                 f.water_density, nx, ny, log)
+        self.salt_on = salt_on(cfg.salt)
+        if self.salt_on:
+            self.salt.setup(cfg.salt, state.cellside, nx, ny,
+                            state.carried_salt_thickness,
+                            state.carried_salt_roof, log)
+            tect = state.tectonics
+            self.salt_top0 = state.top.copy() if not tect.size else \
+                state.top - tect
+            self.salt_roof = self.salt.overburden(
+                np.zeros(state.top.shape, REAL))
         if self.on() and not state.tectonics.size and continued:
             raise InputError(
                 'tectonics, faults, flexure and thermal subsidence need the '
@@ -138,7 +153,7 @@ class Structure:
 
     def on(self) -> bool:
         return self.tect_on or self.faults_on or self.flexure_on or \
-            self.thermal_on
+            self.thermal_on or self.salt_on
 
     def split(self) -> bool:
         return self.first_ or self.substeps_ > 1
@@ -165,6 +180,8 @@ class Structure:
         if self.faults_on:
             names.append('faults, with lateral motion' if self.lateral_on
                          else 'faults')
+        if self.salt_on:
+            names.append('salt')
         if self.thermal_on:
             names.append('thermal subsidence')
         if self.flexure_on:
@@ -229,6 +246,9 @@ class Structure:
                 gw.write_grid(out, 'FLEX_DEFLECTION', self.flex_before)
             if self.thermal_before.size:
                 gw.write_grid(out, 'THERMAL_SUBS', self.thermal_before)
+            if self.salt_on:
+                gw.write_grid(out, 'SALT_THICKNESS', self.salt.thickness())
+                gw.write_grid(out, 'SALT_ROOF', self.salt_roof)
         surface = None  # surface at the start (thrust sequence by taper)
         if self.faults_on and self.faults.sequence_by_taper():
             surface = s.top.copy()
@@ -265,6 +285,16 @@ class Structure:
                     self.buried[...] = bf.reshape(self.buried.shape,
                                                   order='F')
                 move(src if moved else np.zeros(0, np.int64), told)
+        if self.salt_on:  # the salt flows: the surface moves with it
+            sea = REAL(interpolate_value(cfg.time.sealevel_curve, t.end))
+            deposit = s.top - self.salt_top0
+            dz = self.salt.step(deposit, s.top + s.tectonics, sea,
+                                t.duration, log)
+            if dz is None:
+                print(f'\nERROR: salt failed in step {t.step + 1}', file=log)
+                return False
+            s.tectonics += dz
+            self.salt_roof = self.salt.overburden(deposit)
         if self.thermal_on:
             dz = self.thermal.step(t.begin, t.end)
             s.tectonics -= dz
@@ -302,3 +332,6 @@ class Structure:
             gw.write_grid(out, 'THERMAL_SUBS',
                           self.thermal_before + self.thermal_subs
                           if self.thermal_on else self.thermal_before)
+        if self.salt_on:
+            gw.write_grid(out, 'SALT_THICKNESS', self.salt.thickness())
+            gw.write_grid(out, 'SALT_ROOF', self.salt_roof)

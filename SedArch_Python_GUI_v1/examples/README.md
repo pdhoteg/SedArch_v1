@@ -1,7 +1,7 @@
 # Depositional-system examples
 
-Forty-four runs, each a classic depositional setting, from alluvial fans to atolls,
-rift lakes, sinking margins and sea-level cycles. Each one names its nearest real-world analog and
+Forty-nine runs, each a classic depositional setting, from alluvial fans to atolls,
+rift lakes, sinking margins, eroding uplands and sea-level cycles. Each one names its nearest real-world analog and
 says what to look for in the result, so you can check the model against geology
 you know.
 
@@ -10,7 +10,7 @@ All examples use the same grid and time span:
 | | |
 |---|---|
 | Grid | 160 × 100 nodes, 100 m cells (16 km west–east × 10 km south–north) |
-| Time | 50 steps of 2 ka (100 ka); example 27: 40 steps of 5 ka (200 ka); examples 34–36: 50 steps of 10 ka (500 ka); example 37: 60 steps of 10 ka (600 ka); example 38: 100 steps of 2.5 ka (250 ka); examples 39 and 41: 100 steps of 2 ka (200 ka); examples 43 and 44: 50 steps of 10 ka (500 ka) |
+| Time | 50 steps of 2 ka (100 ka); examples 27, 45 and 46: 40 steps of 5 ka (200 ka); examples 34–36: 50 steps of 10 ka (500 ka); example 37: 60 steps of 10 ka (600 ka); example 38: 100 steps of 2.5 ka (250 ka); examples 39, 41 and 49: 100 steps of 2 ka (200 ka); examples 43, 44 and 47: 50 steps of 10 ka (500 ka) |
 | Orientation | x west → east, y south → north; land in the west unless stated |
 | Sediments | gravel 2 mm, sand 0.25 mm, mud 0.02 mm, plus carbonate (1 mm) grown in place |
 
@@ -62,13 +62,18 @@ All examples use the same grid and time span:
 | [42_macrotidal_estuary](42_macrotidal_estuary/NOTE.md) | **Macrotidal estuary**: tidal channels, sand bars and mud flats | Dispersion · Channels · Tides (prism currents, erosion, settling) | Severn estuary and Bristol Channel, UK; Cobequid Bay – Salmon River, Bay of Fundy |
 | [43_pelagic_drape_ccd](43_pelagic_drape_ccd/NOTE.md) | **Pelagic drape and CCD**: hemipelagic mud, carbonate ooze and a condensed basin floor | Dispersion · Pelagic rain (hemipelagic, ooze, CCD) | northern Gulf of Mexico slope; Ontong Java Plateau flanks |
 | [44_silled_basin_source_rock](44_silled_basin_source_rock/NOTE.md) | **Silled basin source rock**: organic-rich mud under stagnant water | Dispersion · Pelagic rain · Organic matter (TOC, stagnant anoxic water) | Cariaco Basin, Venezuela; Black Sea; Kimmeridge Clay, North Sea |
+| [45_salt_withdrawal_minibasins](45_salt_withdrawal_minibasins/NOTE.md) | **Salt withdrawal minibasins**: a delta sinking into salt, diapirs and rim synclines | Dispersion · Channels · Salt (viscous flow, withdrawal, diapirs) | northern Gulf of Mexico salt basin; Lower Congo Basin, Angola |
+| [46_backstripped_shelf_margin](46_backstripped_shelf_margin/NOTE.md) | **Backstripped shelf margin**: a compacting muddy delta on a sinking margin, backstripped after the run to recover its tectonic subsidence | Dispersion · Channels · Tectonics · Flexure (Airy) · Compaction · Backstripping | backstripping of passive-margin wells, US Atlantic margin (COST B-2) and North Sea |
+| [47_cuesta_scarp_retreat](47_cuesta_scarp_retreat/NOTE.md) | **Cuesta scarp retreat**: rivers cutting a rising upland of dipping sandstones and shales | Dispersion · Tectonics · Stream power · Bedrock units (erodibility, what each sheds) | Book Cliffs and Grand Staircase, Colorado Plateau (Utah); Cotswold and Chiltern escarpments, England |
+| [48_carbonate_factory_ramp](48_carbonate_factory_ramp/NOTE.md) | **Carbonate factory ramp**: tropical shoal, cool-water ramp and mud mounds sorted by depth | Dispersion · Growth (factory presets: tropical, cool-water, mud mound; growth map) | Mississippian ramps of Ireland, Belgium and New Mexico (Waulsortian mud mounds) |
+| [49_cemented_platform_top](49_cemented_platform_top/NOTE.md) | **Cemented platform top**: hardgrounds and meteoric cement under sea-level cycles | Dispersion · Waves · Growth · Sea-level curve · Cementation (marine, meteoric) | Pleistocene of the Bahamas and Florida; hardgrounds of the Persian Gulf |
 
 Each folder holds:
 
 | File | Content |
 |---|---|
 | `run.toml` | The run file |
-| `maps/*.grid` | Bathymetry and any growth, tectonics, subsidence or stretching-factor maps |
+| `maps/*.grid` | Bathymetry and any growth, tectonics, subsidence, stretching-factor or bedrock-unit base maps |
 | `curves/*.toml` | Dispersion, carbonate and sea-level curves |
 | `NOTE.md` | Setting, nearest analog and what to check |
 | `output/` | The result (`result.gridb`), the run log (`run.log`) and the summary figure (`summary.png`) |
@@ -93,7 +98,7 @@ python examples/run_examples.py -j 2 10_lagoon_ring 15_halfgraben_lake
 
 With numba, carbonate-only runs take 7–90 s and runs with channels, faults or stream power
 1–6 min each; the whole set takes about 45 min on four cores. Each result
-(`output/result.gridb`) is 13–65 MB, about 1 GB for all 44.
+(`output/result.gridb`) is 13–65 MB, about 1 GB for all 49.
 
 ## Checking the results
 
@@ -141,7 +146,7 @@ The inputs are made by `make_examples.py`. Edit the example there and rebuild:
 python examples/make_examples.py 05_cuspate_wavefront
 ```
 
-Without names it rebuilds all 44.
+Without names it rebuilds all 49.
 
 ## Modelling notes
 
@@ -167,9 +172,20 @@ Without names it rebuilds all 44.
   over it, not in the older layers. `[structure] fold_layers = true`
   (`38_trishear_folded_layers`) moves each buried layer by the displacement at its
   depth, so the older beds fold more tightly.
-- Stream power (34–37) cuts valleys only where dispersion on land is weak, so these
+- Stream power (34–37, 47) cuts valleys only where dispersion on land is weak, so these
   examples give dispersion a small multiplier above sea level; they run 500 ka in
   10 ka steps so that the rivers have time to cut back into the rising range.
 - The thrust load of `35_thrust_load_foredeep` bends a thin plate (Te 500 m,
   flexural parameter about 3 km) so that the foredeep fits in the grid; the load
   stops at the grid edges, so the plate bends less toward its north and south ends.
+- The bedrock units of `47_cuesta_scarp_retreat` are fixed in the rock and rise
+  with it, so their bases are set deep enough that uplift and erosion never cut
+  below the lowest unit. Its transport capacity is high (10¹⁰), so the rivers cut
+  as fast as the rock allows (detachment-limited) and the contrast of the units
+  shows in the relief; most of the debris is carried off the grid. Compare with
+  the same run without the `[[bedrock_unit]]` tables.
+- The cemented grains of `49_cemented_platform_top` are a class of their own
+  (SED5) with a diameter of 10 m, so that transport hardly moves them; the
+  result layers keep the composition they had when written, so the cement
+  shows in `CEMENT_MAP` (per step) and `CEMENT_FRACTION` (after the last step),
+  not in the SED fractions. Compare with the same run without `[cementation]`.

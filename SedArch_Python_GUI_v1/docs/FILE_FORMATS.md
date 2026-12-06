@@ -81,22 +81,26 @@ and `nan` are not supported. A key given twice is an error.
 | `[structure]` `fold_layers`, `fold_depth_step`, `stack_thrusts` | with faults (section 4): `fold_layers = true` moves each buried layer by the fault displacement at its own depth (fault profiles that change with depth; levels `fold_depth_step` m apart, default 100); `stack_thrusts = true` (needs `lateral` thrusts) carries thrust sheets over their footwall and sums the sediment they bury in `FAULT_BURIED` |
 | `[thrust_sequence]` `faults`, `rule`, `slip`, `critical_taper` | one fault of a list slips at a time (section 4): `faults` fault numbers (1, 2, ... in file order, at least 2), `rule` `"slip"` (each in turn until it has slipped `slip` m: one value or one per fault) or `"taper"` (critical-taper wedge, `critical_taper` in degrees) |
 | `[[dispersion]]` `factor`, `level_curve`, `time_curve`, `map` | diffusion coefficient (m²/ka) and its multipliers by elevation, time and position |
-| `[[growth]]` `factor`, `sed_id`, `level_curve`, `time_curve`, `energy_curve`, `clarity_curve`, `map` | in-situ growth rate (m/ka) of sediment `sed_id` and its multipliers (multiplied together): `level_curve` vs elevation relative to sea level (m), `energy_curve` vs wave energy, `clarity_curve` vs turbidity: the rate (m/ka) at which sediment that is not grown builds up under water in the step, smoothed over about 350 m (written as `TURBIDITY_MAP`; 0 is clear water) |
+| `[[growth]]` `factor`, `sed_id`, `level_curve`, `time_curve`, `energy_curve`, `clarity_curve`, `map`, `factory` | in-situ growth rate (m/ka) of sediment `sed_id` and its multipliers (multiplied together): `level_curve` vs elevation relative to sea level (m), `energy_curve` vs wave energy, `clarity_curve` vs turbidity: the rate (m/ka) at which sediment that is not grown builds up under water in the step, smoothed over about 350 m (written as `TURBIDITY_MAP`; 0 is clear water); `factory` (`"tropical"`, `"cool_water"` or `"mud_mound"`) a carbonate factory preset that gives `level_curve` and `clarity_curve` where they are not given (section 4m) |
 | `[[channel]]` `factor`, `rework_factor`, `event_period`, `event_duration`, `sources`, `time_curve` | channel flow from point sources (one row per source) |
 | `[[wave]]` `factor`, `sed_factor`, `sources`, `time_curve` | wave energy; `sources` rows: azimuth (degrees), amplitude (m), period (s) |
 | `[wave_currents]` `factor`, `sed_factor`, `max_depth` | wave-induced (longshore) currents, one table; needs `[[wave]]`. `factor`: current speed per unit of wave energy along the shore; `sed_factor`: sediment carried per unit of speed; `max_depth`: depth (m, default 10) at which the current fades to zero (it is strongest at the shoreline) |
 | `[[sheet_flow]]` `factor`, `map`, `time_curve`, `sed_factor`, `plume_length` | unconfined flow from sources over the land: `map` (required) gives the sources, `factor` the water (m³/s) per unit of the map; the water runs downhill, split among the lower neighbours by slope, and carries `sed_factor` × discharge × slope × time (m³ per m³/s, unit slope and ka) of sediment, eroding below and depositing (coarsest first) above that; at the sea coarse grains fill the water next to the entry up to sea level and fine ones spread as a plume, `plume_length` (m, default 2000) being the decay length of the finest sediment (others settle faster). `sed_factor` and `plume_length` are one value for all groups |
 | `[compaction]` `porosity`, `decay_length` | mechanical compaction by burial, one table, one value per sediment each: porosity at the surface (0 to below 1) and the depth (m) at which it falls to 1/e of that (φ = φ0·e^(−z/c)); a layer takes the thickness-weighted mean of its sediments. A layer keeps its solid and thins as it goes deeper, after the other processes of the step; it does not swell when erosion unloads it. Typical values for deep burial: sand 0.49 and 3700 m, shale 0.63 and 1960 m, chalk 0.70 and 1400 m; young muds near the surface are looser and compact faster (example 25: 0.75 and 300 m) |
+| `[backstrip]` `grain_density`, `mantle_density`, `water_density` | backstripping after the last step, one table (section 4k; needs `[compaction]`): `grain_density` (kg/m3, one value or one per sediment, default 2650), `mantle_density` (default 3300), `water_density` (default 1030) |
 | `[[tectonics]]` `factor`, `map`, `time_curve` | vertical uplift / subsidence |
 | `[[fault]]` | a kinematic fault (section 4) |
 | `[flexure]` `elastic_thickness`, `mantle_density`, `sediment_density`, `water_density`, `tectonic_density`, `youngs_modulus`, `poisson_ratio` | flexural isostasy, one table (section 4b); `elastic_thickness` Te (m) is required, 0 for local (Airy) isostasy. Defaults: 3300, 2300 and 1030 kg/m³, 0 (structural uplift is no load), 7·10¹⁰ Pa, 0.25 |
 | `[stream_power]` `erodibility`, `m`, `n`, `runoff`, `transport`, `sediment_erodibility`, `plume_length`, `rain_gradient`, `wind_azimuth`, `windward_factor` | stream-power erosion of the land, one table (section 4c); `erodibility` (above 0) is required. Defaults: m 0.5, n 1, runoff 0.5 m/a, transport 10⁶, sediment_erodibility 1, plume_length 2000 m; orographic rain off (0) |
+| `[[bedrock_unit]]` `base`, `erodibility`, `fractions` | a unit of the rock under the deposits, one table per unit (section 4l): `base` (m, a number or a map; required) its base in the frame of the rock, `erodibility` (0 or more; required) the factor on the `[stream_power]` erodibility where it crops out, `fractions` (one per sediment, default the `[sediments]` `base_fractions`) what it sheds when eroded |
 | `[hillslope]` `diffusivity`, `critical_slope` | hillslope diffusion of the land, one table (section 4d): `diffusivity` (m²/ka, required), `critical_slope` (m/m; 0 or absent: linear) |
 | `[slope_failure]` `critical_angle`, `runout_angle`, `fine_diameter`, `turbidite_angle`, `bedrock`, `submarine_only` | slope failure, one table (section 4e): `critical_angle` (degrees, one per sediment, required), `runout_angle` (degrees, default 2), `fine_diameter` (mm; finer grains run on as turbidity currents; 0, the default: none), `turbidite_angle` (degrees, default 0.5), `bedrock` (the basement may fail too; default false), `submarine_only` (default false) |
 | `[tide]` `range`, `factor`, `critical_velocity`, `period`, `open_depth`, `excursion`, `time_curve` | tides, one table (section 4g): `range` (tidal range, m; required, 0: off), `factor` (erosion rate scale, m/ka, required), `critical_velocity` (m/s, one per sediment, required), `period` (h, default 12.42), `open_depth` (the open sea is deeper than this below the mean sea level, m, default 10), `excursion` (tidal excursion, m, default 2000), `time_curve` (factor of the range vs time) |
 | `[pelagic]` `rate`, `composition`, `hemipelagic`, `hemipelagic_composition`, `shore_length`, `min_depth`, `full_depth`, `carbonate`, `lysocline`, `ccd`, `time_curve` | pelagic and hemipelagic rain, one table (section 4h): `rate` (pelagic rain, m/ka) and/or `hemipelagic` (rain at the shore, m/ka), one of them required; `composition` (parts of each sediment in the pelagic rain, required), `hemipelagic_composition` (default: `composition`), `shore_length` (m, default 20000), `min_depth` (m, default 0), `full_depth` (m, default 100), `carbonate` (sediments that dissolve, 1 = SED1), `lysocline` (m; 0, the default: `ccd`), `ccd` (m; 0, the default: no dissolution), `time_curve` (factor of the rates vs time) |
 | `[organic]` `productivity`, `productivity_map`, `burial_max`, `burial_rate`, `anoxic_efficiency`, `omz_top`, `omz_bottom`, `stagnant_depth`, `dry_density`, `time_curve` | organic matter (TOC), one table (section 4i): `productivity` (primary production, gC/m2/a, required), `productivity_map` (factor of it, a map: `map("file.grid", "NAME")`), `burial_max` (oxic burial at fast deposition, default 0.6), `burial_rate` (cm/ka of half `burial_max`, default 30), `anoxic_efficiency` (burial without oxygen, default 0.3), `omz_top`, `omz_bottom` (oxygen-minimum zone, m of water; 0, the default: none), `stagnant_depth` (m of water below the sill that hold no oxygen; 0, the default: no stagnation), `dry_density` (kg/m3, default 1600), `time_curve` (factor of the productivity vs time) |
+| `[salt]` `thickness`, `roof`, `viscosity`, `load_spread`, `salt_density`, `overburden_density`, `water_density` | salt flow, one table (section 4j): `thickness` (salt thickness, m, a number or a map; required), `roof` (overburden on the salt at the start, m, a number or a map; default 0), `viscosity` (Pa s, default 1e19), `load_spread` (m over which the overburden smooths the head, default 500), `salt_density` (kg/m3, default 2200), `overburden_density` (default 2300), `water_density` (default 1030) |
 | `[karst]` `rate`, `soluble`, `cover`, `time_curve` | subaerial exposure and karst, one table (section 4f): `rate` (m of soluble sediment dissolved per ka above the sea, required), `soluble` (the sediments that dissolve, 1 = SED1, required), `cover` (m of insoluble sediment that seals the surface, default 1), `time_curve` (factor of the rate vs time, for the climate) |
+| `[cementation]` `from`, `to`, `marine_rate`, `marine_depth`, `marine_max_depth`, `meteoric_rate`, `meteoric_depth`, `time_curve` | early cementation, one table (section 4m): `from` (sediments cemented, 1 = SED1) and `to` (the cemented sediment of each, required), `marine_rate` and `meteoric_rate` (part of the grains cemented per ka, 1/ka; one of them required), `marine_depth` (m below the sea floor, default 1), `marine_max_depth` (m of water at most, default 30), `meteoric_depth` (m below the surface, default 10), `time_curve` (factor of both rates vs time) |
 | `[maps]` `erosion` | `erosion = true` writes `EROSION` and `EXHUMATION` with every step (section 5) |
 | `[thermal]` `beta`, `rift_end`, `time_constant`, `e0` | thermal subsidence after rifting, one table (section 4b): `beta` (required) a map of the stretching factor (1 or more), `rift_end` (required) the time stretching ended (ka; before or during the run), `time_constant` (ka, default 62800), `e0` (m; default 3200, or 3200·(ρm − ρw)/ρm with `[flexure]`) |
 
@@ -138,6 +142,9 @@ BATHYMETRY =
 - The name (`BATHYMETRY`, `TECTONICS`, ...) is informative: the TOML key says
   what the map is.
 - A map may also be a `.gridb` file holding one grid.
+- Groups of a process (`[[dispersion]]`, `[[growth]]`, `[[tectonics]]`)
+  that have no `map` are uniform (factor 1) where other groups of the
+  same process have one.
 
 The grid has nx (west–east) × ny (south–north) nodes; node (ix, iy) is at
 x = ix·cellside, y = iy·cellside in model coordinates.
@@ -495,8 +502,8 @@ residue. Insoluble sediment shields what is under it: dissolution stops
 at the layer below `cover` m of insoluble sediment, so a clastic cover or
 a thick residue (terra rossa) seals the surface. Only deposits dissolve,
 not the basement. What is dissolved leaves the model in solution: the
-budget row `karst` only lowers. It runs last of the transport processes,
-after slope failure. `EXPOSURE_MAP` holds the time (ka) each node was
+budget row `karst` only lowers. It runs after slope failure, before
+cementation (section 4m). `EXPOSURE_MAP` holds the time (ka) each node was
 above the sea in the step and `KARST_MAP` the thickness it lost (m).
 Karst denudation rates are about 0.01 to 0.1 m/ka, highest in humid
 tropical climates.
@@ -609,6 +616,179 @@ stagnant_depth = 100          # m below the sill: anoxic
 
 Example: `44_silled_basin_source_rock`.
 
+## 4j. Salt
+
+`[salt]` puts a layer of salt under the model, `thickness` m thick under
+`roof` m of overburden (numbers or maps), that flows as a viscous fluid
+and moves the ground above it: salt-withdrawal minibasins under the
+depocentres and diapirs and salt walls where the roof is thin. The
+overburden b (`SALT_ROOF`) is the roof plus the net deposit since the
+start of the run. The salt flows along the gradient of its head
+φ = z − b + (ρo b + ρw w) / ρs (z the surface, w the water depth) as a
+thin layer between fixed walls, q = −(ρs g h³ / 12 μ) ∇φ, with h the salt
+thickness (`SALT_THICKNESS`) and μ the `viscosity`; the head at the start
+of each step is smoothed over `load_spread` m, the bending strength of the
+overburden, so the salt does not gather in bumps narrower than that. No
+salt crosses the grid edges. The change of h raises or lowers the
+surface and the layers above it: it is part of `TECTONICS` and of the
+budget row of the structure, and runs after the faults and before the
+thermal subsidence (any structure part turns on `TECTONICS`). Under a
+sloping floor the salt also flows downslope (gravity spreading). The step
+is cut into sub-steps short enough for the thickest salt; when more than
+20000 are needed the run stops (raise the viscosity or use
+`[structure] substeps`). Salt viscosities are about 1e17 to 1e20 Pa s;
+young overburden is about as dense as salt (2000–2400 kg/m3), so a thin
+roof and the load of the depocentres drive the flow. A run that
+continues from a result with salt takes `SALT_THICKNESS` and `SALT_ROOF`
+from it.
+
+```toml
+[salt]
+thickness = "maps/salt.grid"  # m
+roof = "maps/roof.grid"       # m of overburden at the start
+viscosity = 1e17              # Pa s
+load_spread = 500             # m
+```
+
+Example: `45_salt_withdrawal_minibasins`.
+
+## 4k. Backstripping
+
+`[backstrip]` (with `[compaction]`) takes the deposits of the run apart
+after the last step. For the end of each step k it keeps the layers laid
+down up to k (those still in the column at the end; what later erosion
+took is lost, as in a well), strips the younger ones off and moves each
+layer back up to the surface: it keeps its solid and takes the thickness
+the `[compaction]` porosity law gives at its depth at time k
+(`BACKSTRIP_THICKNESS`, the decompacted thickness S). With the mean
+bulk density ρs of the column (grains of `grain_density` and pore water),
+the column is replaced by water in local (Airy) isostasy:
+
+Y = S (ρm − ρs) / (ρm − ρw) + W − ΔSL ρm / (ρm − ρw),
+
+W the water depth at time k as the run had it (sea level less the
+surface with its `TECTONICS`; negative on land) and ΔSL the sea-level
+change since the start of the run. `BACKSTRIP_SUBSIDENCE` is Y less its
+value at the start: the tectonic subsidence since the start (m, positive
+down), what the basement would have done with no sediment load and no
+sea-level change. It is the water-loaded subsidence: a driving
+subsidence T (`[[tectonics]]`, faults, thermal) under local isostasy
+gives Y = T ρm / (ρm − ρw), about 1.45 T. With `[flexure]` of an elastic
+plate (Te > 0) the load is carried regionally, which a backstrip of each
+column on its own does not see; erosion of the basement (an uplifted
+footwall, a river valley cut into the upland) unloads the plate without a
+record in the deposits. Both are left in `BACKSTRIP_SUBSIDENCE`, as in a
+backstrip of real wells. The thickness of each layer is taken back
+assuming it swells as it is unloaded, though the forward compaction does
+not (`[compaction]`, section 1); with lateral motion of faults each
+column is backstripped with the water depths of the nodes it was at.
+
+```toml
+[backstrip]
+grain_density = 2650   # kg/m3, one value or one per sediment
+mantle_density = 3300  # kg/m3
+water_density = 1030   # kg/m3
+```
+
+Example: `46_backstripped_shelf_margin`.
+
+## 4l. Bedrock units
+
+`[[bedrock_unit]]` tables divide the rock under the deposits (the
+basement, layer 0) into units, such as a layer cake of sandstones and
+shales or a granite body in schists. Each has a base, a number or a map
+(m), in the frame of the rock: the elevation it had at the start of the
+run, which uplift and subsidence (`TECTONICS`, faults, flexure) carry with
+the rock. At each step, before the transport processes, the unit at a node
+is the one with the highest base at or below the top of the rock there
+(the surface less the deposits and the `TECTONICS`); where two bases are
+equal the first listed wins. Below all bases the rock keeps the
+`[sediments]` `base_fractions` (unit 0). A unit sets:
+
+- `erodibility`: the factor on the `[stream_power]` erodibility of the rock
+  where it crops out (deposits keep `sediment_erodibility`): above 1 a
+  weak rock, below 1 a hard one, 0 a rock rivers do not cut;
+- `fractions`: what it sheds when any process erodes it (stream power,
+  `[[sheet_flow]]`, tides, slope failure with `bedrock = true`): one value
+  per sediment, normalized.
+
+The unit map is written as `BEDROCK_UNIT_MAP` (1, 2, ... in file order, 0
+below all). The units are fixed in the rock: lateral motion of faults
+does not move them, and the rock under a moved column is the unit at its
+new node. Without `[stream_power]` only their fractions are used (a
+warning says so).
+
+```toml
+[[bedrock_unit]]  # weak shale
+base = "maps/shale_base.grid"  # m, at the start of the run
+erodibility = 4                # x [stream_power] erodibility
+fractions = [0, 0.1, 0.9]      # what it sheds
+
+[[bedrock_unit]]  # hard sandstone below it
+base = "maps/sand_base.grid"
+erodibility = 0.15
+fractions = [0.1, 0.8, 0.1]
+```
+
+Example: `47_cuesta_scarp_retreat`.
+
+## 4m. Carbonate factories and cementation
+
+**Factory presets.** `factory` in a `[[growth]]` group gives its
+`level_curve` (factor vs elevation above sea level) and `clarity_curve`
+(factor vs turbidity, m/ka) for one of the three carbonate factories of
+Schlager (2003); curves the group gives itself win. `factor` stays the
+group's own (typical maxima: tropical about 1 m/ka, cool-water 0.1-0.3,
+mud mound 0.2-0.5). The presets are a starting point; wave energy is not
+part of them (`energy_curve` is left to the run, its scale depends on the
+waves).
+
+| `factory` | Grows | `level_curve` | `clarity_curve` |
+|---|---|---|---|
+| `"tropical"` | photozoan reefs and shoals: light-dependent | light saturation tanh(10 e^(−0.08 d)) at depth d (Bosscher and Schlager 1992): 1 to 20 m, 0.72 at 30 m, 0.18 at 50 m, 0 below 120 m and above sea level | 1 in clear water, 0.2 at 0.1 m/ka, 0 from 0.3 m/ka |
+| `"cool_water"` | heterozoan skeletal sand: light-independent | 0.5 at 5 m, 1 from 15 to 40 m, 0.4 at 150 m, 0 below 250 m | 0.3 at 0.5 m/ka, 0 from 1.5 m/ka |
+| `"mud_mound"` | microbial micrite: below the agitated water | 0 above 10 m, 1 from 50 to 120 m, 0.5 at 200 m, 0 below 300 m | 0.2 at 0.2 m/ka, 0 from 0.5 m/ka |
+
+Each factory grows its own sediment (`sed_id`); a growth `map` can place
+mud mounds on patches.
+
+**Cementation.** `[cementation]` turns the grains of the sediments in
+`from` into the cemented sediments in `to` (one each) near the surface:
+marine cement in the top `marine_depth` m of the deposits while the water
+is at most `marine_max_depth` m deep (where deposition is slow a layer
+stays longer in the zone: hardgrounds), meteoric cement in the top
+`meteoric_depth` m while the node is above the sea. The time a node spends
+in each setting is measured on the sea-level curve (10 levels through the
+step); over a time t the part 1 − e^(−r t) of the uncemented grains in the
+zone is cemented (r the rate times `time_curve`), a layer partly in the
+zone in proportion. Thickness and the surface do not change; the cemented
+grains take the properties of their sediment: give it a large diameter so
+that transport hardly moves it (a 10 m diameter is 16 times harder to move
+than 1 mm carbonate sand), a low porosity in `[compaction]`, and list it
+in `[karst]` `soluble` or not. It runs after karst. `CEMENT_MAP` holds the
+thickness cemented in the step (m); `CEMENT_FRACTION`, written after the
+last step, the cemented part of the deposit of each step at the end of
+the run.
+
+```toml
+[sediments]
+diameters = [2, 0.25, 0.02, 1, 1e4]  # mm; SED5: cemented carbonate
+base_fractions = [0, 0.3, 0.7, 0, 0]
+
+[[growth]]
+factor = 1           # m/ka
+sed_id = 4
+factory = "tropical"
+
+[cementation]
+from = [4]
+to = [5]
+marine_rate = 0.02   # 1/ka
+meteoric_rate = 0.05 # 1/ka
+```
+
+Examples: `48_carbonate_factory_ramp`, `49_cemented_platform_top`.
+
 ## 5. Results (`.grid`)
 
 ```
@@ -630,6 +810,7 @@ SED2 = ...
 [FAULT_THROW = ...]             ! models with faults
 [FAULT_BURIED = ...]            ! with stack_thrusts (0)
 [FLEX_DEFLECTION, THERMAL_SUBS] ! with flexure, thermal subsidence (0)
+[SALT_THICKNESS, SALT_ROOF]     ! with salt (m)
 [EROSION, EXHUMATION]           ! with [maps] erosion = true (0)
 
 TIME = 20                       ! then once per step
@@ -643,16 +824,21 @@ SED1 = ... SEDn = ...
 [PELAGIC_MAP]                                               ! with pelagic rain (m)
 [SLOPE_FAILURE_MAP]                                         ! with slope failure (m, - scar, + lobe)
 [EXPOSURE_MAP, KARST_MAP]                                   ! with karst (ka above the sea, m dissolved)
+[CEMENT_MAP]                                                ! with cementation (m cemented)
 [TIDE_VELOCITY_MAP]                                         ! with tides (peak m/s)
 [TOC_MAP, OXYGEN_MAP]                                       ! with organic matter (wt %, 0-1)
+[BEDROCK_UNIT_MAP]                                          ! with bedrock units (unit at the top of the rock)
 [TECTONICS]                                                 ! when present
 [FAULT_THROW = ...]
 [FLEX_DEFLECTION = ...]         ! with flexure (m, + down, since the first run)
 [THERMAL_SUBS = ...]            ! with thermal subsidence (m, + down)
+[SALT_THICKNESS, SALT_ROOF]     ! with salt (m)
 [FAULT_BURIED = ...]            ! with stack_thrusts (m)
 [EROSION, EXHUMATION]           ! with [maps] erosion = true (m)
 [HORIZON_SHIFT = ...]           ! with compaction, lateral motion or fold_layers, last step only
 [HORIZON_DX, HORIZON_DY]        ! with lateral motion of faults (m), last step only
+[BACKSTRIP_THICKNESS, BACKSTRIP_SUBSIDENCE] ! with [backstrip] (m), last step only
+[CEMENT_FRACTION = ...]         ! with [cementation] (0-1), last step only
 ```
 
 - One block per time step; block k is layer k of the stratigraphy. The surface
@@ -666,6 +852,9 @@ SED1 = ... SEDn = ...
 - `FLEX_DEFLECTION` and `THERMAL_SUBS` are the cumulative flexural
   deflection and thermal subsidence (m, positive down) at the end of the
   step, already included in `TECTONICS` (section 4b).
+- `BEDROCK_UNIT_MAP` (with `[[bedrock_unit]]`): the unit at the top of
+  the rock at the start of the step's transport (1, 2, ... in file order;
+  0 below all bases; section 4l).
 - `FAULT_BURIED` (with `stack_thrusts`): the sediment thickness (m) of the
   footwall columns buried under thrust sheets since the start of the run,
   at the node where each was covered (section 4).
@@ -696,6 +885,19 @@ SED1 = ... SEDn = ...
   written. Its composition is the `SED<i>` of its step at the node it was
   written at, (ix, iy) less the offset in cells. `continue_from`, the
   example scripts and the GUI Check tab apply it.
+- `BACKSTRIP_THICKNESS`, `BACKSTRIP_SUBSIDENCE` (with `[backstrip]`;
+  grids, one per time step of the run, the initial block not counted,
+  written once after the last step): the decompacted thickness of the
+  deposit at the end of each step and the tectonic subsidence since the
+  start of the run (m, positive down; section 4k). `continue_from` does
+  not carry them on: a continued run backstrips its own steps, with the
+  layers of the earlier run in the column.
+- `CEMENT_FRACTION` (with `[cementation]`; grids, one per time step of the
+  run, the initial block not counted, written once after the last step):
+  the cemented part (0 to 1) of what is left of the deposit of each step
+  at the end of the run (`SED<i>` gives each layer as it was laid down).
+  `continue_from` rebuilds the columns from the `SED<i>` of the result, so
+  the cement of earlier steps is not carried on.
 
 ### Binary results (`.gridb`)
 
