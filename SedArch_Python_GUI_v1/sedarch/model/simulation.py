@@ -45,6 +45,7 @@ from .provenance import (expand_measures, source_fraction, source_keyword,
 from .processes import make_transport, stream_power_on
 from .state import ModelState, initial_state
 from .structure import Structure
+from .facies import Facies, facies_on
 from .synthetic import setup_synthetic, write_synthetics
 
 # Environment variable: when set, relative paths of a run file start from
@@ -118,6 +119,7 @@ class Simulation:
         self.layer_counts = False
         self.bedrock = False
         self.bedrock_units = BedrockUnits()
+        self.facies = Facies()
 
 
     @property
@@ -165,6 +167,9 @@ class Simulation:
         self.report_budget()
         if cfg.provenance.on:
             self.report_provenance()
+        if facies_on(cfg.facies) and self.ok:
+            self.facies.finish(state.columns, state.top, self.bs_layers,
+                               state.cellside, state.output, self.say)
         if self.measures:
             self.write_measure_file()
         if cfg.synthetic.on and self.ok:
@@ -200,7 +205,8 @@ class Simulation:
                          self.bs_layers, self.layer_times,
                          os.path.dirname(state.output), self.err,
                          self.cfg.provenance.sources
-                         if self.cfg.provenance.on else [])
+                         if self.cfg.provenance.on else [],
+                         self.facies if facies_on(self.cfg.facies) else None)
 
     def report_provenance(self):
         v = source_volumes(self.state.columns)
@@ -295,8 +301,10 @@ class Simulation:
             setup_synthetic(cfg.synthetic,
                             comp.porosity if self.compaction else [],
                             comp.decay if self.compaction else [], self.err)
+        if facies_on(cfg.facies):
+            self.facies.setup(cfg.facies, state.columns)
         self.layer_counts = b.on or cementation_on(cfg.cementation) or \
-            cfg.synthetic.on
+            cfg.synthetic.on or facies_on(cfg.facies)
         if self.layer_counts:
             self.bs_layers = [layer_counts(state.columns)]
             self.layer_times = [REAL(state.time)]
@@ -329,6 +337,8 @@ class Simulation:
             if not stream_power_on(cfg.stream_power):
                 self.say('WARNING: bedrock units without [stream_power]: '
                          'only their fractions are used')
+        if facies_on(cfg.facies):
+            self.facies.describe(self.say)
         if cfg.synthetic.on:
             sy = cfg.synthetic
             line = (f'Synthetics after the run: Ricker {g(sy.frequency)} Hz, '
@@ -493,6 +503,8 @@ class Simulation:
             move_with_columns(w, src, told, False)
         for c in self.bs_layers:
             move_with_columns(c, src, told, False)
+        if facies_on(self.cfg.facies):
+            self.facies.gather([int(j) for j in src])
 
     def write_step(self, sealevel_end) -> bool:
         s = self.state
@@ -530,6 +542,9 @@ class Simulation:
             for t, name in enumerate(self.cfg.provenance.sources):
                 gw.write_grid(out, source_keyword(name),
                               source_fraction(s.columns, t))
+        if facies_on(self.cfg.facies):
+            gw.write_grid(out, 'FACIES', self.facies.after_step(
+                s.columns, s.top, sealevel_end))
         for name, m in (('WAVE_ERG_MAP', s.wave_energy),
                         ('WAVE_ERGVX_MAP', s.wave_energy_x),
                         ('WAVE_ERGVY_MAP', s.wave_energy_y),

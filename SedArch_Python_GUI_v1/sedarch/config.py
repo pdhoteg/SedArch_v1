@@ -305,6 +305,23 @@ class BedrockUnit:
 
 
 @dataclass
+class FaciesClass:
+    """A [[facies]] table: a class with rules (a rule not given holds)"""
+    name: str = ''
+    has_depth: bool = False
+    depth_min: REAL = REAL(0)  # water_depth (m)
+    depth_max: REAL = REAL(0)
+    sediments: list = field(default_factory=list)  # grain classes, from 1
+    has_fraction: bool = False
+    fraction_min: REAL = REAL(0)  # fraction
+    fraction_max: REAL = REAL(1)
+    has_thickness: bool = False
+    thickness_min: REAL = REAL(0)  # thickness (m)
+    thickness_max: REAL = REAL(0)
+    net: bool = False
+
+
+@dataclass
 class SeismicSection:
     """A [[seismic]] table: traces of a region of the grid to a SEG-Y file"""
     file: str = ''  # relative to the folder of the result
@@ -458,6 +475,7 @@ class RunConfig:
     synthetic: SyntheticSettings = field(default_factory=SyntheticSettings)
     provenance: ProvenanceSettings = field(
         default_factory=ProvenanceSettings)
+    facies: list[FaciesClass] = field(default_factory=list)  # file order
     map_erosion: bool = False  # [maps] erosion: EROSION, EXHUMATION
     thrust_seq: ThrustSequenceSettings = field(
         default_factory=ThrustSequenceSettings)
@@ -1001,7 +1019,7 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
              'cementation', 'pelagic', 'organic', 'salt', 'backstrip',
              'bedrock_unit', 'maps', 'thrust_sequence', 'synthetic',
              'seismic', 'well', 'provenance', 'wave_currents',
-             'compaction', 'tide'}
+             'compaction', 'tide', 'facies'}
     known.update(g[0] for g in _GROUPS)
     r.check_keys(root, '', known)
 
@@ -1144,6 +1162,7 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
     _read_backstrip(r, root, cfg)
     _read_synthetic(r, root, cfg)
     _read_provenance(r, root, cfg)
+    _read_facies(r, root, cfg)
     return cfg
 
 
@@ -1619,6 +1638,57 @@ def _read_synthetic(r: _Reader, root: Value, cfg: RunConfig):
         r.fail(root.find('well' if not sy.seismic else 'seismic'),
                '[[seismic]] and [[well]] need a [synthetic] table (the '
                'velocities and the wavelet)')
+
+
+def _read_facies(r: _Reader, root: Value, cfg: RunConfig):
+    def rng(v, what):  # [min, max]
+        if not v.is_array() or len(v.items) != 2 or \
+                not v.items[0].is_number() or not v.items[1].is_number():
+            r.fail(v, f'[[facies]] {what} must be [min, max]')
+        a = _float(v.items[0].text)
+        b = _float(v.items[1].text)
+        if b < a:
+            r.fail(v, f'[[facies]] {what} = [min, max] with max < min')
+        return a, b
+
+    keys = {'name', 'water_depth', 'sediments', 'fraction', 'thickness',
+            'net'}
+    for t in _tables(r, root, 'facies', keys, 'name'):
+        f = FaciesClass()
+        x = t.find('name')
+        if not x.is_string():
+            r.fail(x, 'name must be a string')
+        f.name = x.text
+        if not f.name or any(c in f.name for c in ' \t/\\,'):
+            r.fail(x, '[[facies]] name must be a non-empty name without '
+                   'spaces, commas or slashes')
+        x = t.find('water_depth')
+        if x is not None:
+            f.has_depth = True
+            f.depth_min, f.depth_max = rng(x, 'water_depth')
+        x = t.find('thickness')
+        if x is not None:
+            f.has_thickness = True
+            f.thickness_min, f.thickness_max = rng(x, 'thickness')
+        if t.find('sediments') is not None and t.find('fraction') is None:
+            r.fail(t.find('sediments'), '[[facies]] sediments needs '
+                   'fraction = [min, max] (part of the deposit made of them)')
+        x = t.find('fraction')
+        if x is not None:
+            if t.find('sediments') is None:
+                r.fail(x, '[[facies]] fraction needs sediments (the grain '
+                       'classes counted, 1 = SED1, ...)')
+            f.has_fraction = True
+            f.fraction_min, f.fraction_max = rng(x, 'fraction')
+            for k in r.vector(t.find('sediments'), 'sediments'):
+                if k != np.floor(k):
+                    r.fail(t.find('sediments'), '[[facies]] sediments must '
+                           'be whole numbers (1 = SED1, ...)')
+                f.sediments.append(int(k))
+        x = t.find('net')
+        if x is not None:
+            f.net = r.flag(x, 'net')
+        cfg.facies.append(f)
 
 
 def _read_provenance(r: _Reader, root: Value, cfg: RunConfig):

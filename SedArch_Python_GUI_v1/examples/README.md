@@ -71,6 +71,7 @@ All examples use the same grid and time span:
 | [51_delta_calibration](51_delta_calibration/NOTE.md) | **Delta calibration**: sand supply, subsidence and sea level of the same delta found again from its sand fraction, shoreline, isopach and top surface (a twin experiment) | Dispersion · Channels · Tectonics · Calibration (Nelder–Mead; misfit maps) | calibration of forward models to wells and seismic horizons |
 | [52_synthetic_seismic_margin](52_synthetic_seismic_margin/NOTE.md) | **Synthetic seismic margin**: a shelf-margin delta through two sea-level cycles, seen as a high-resolution seismic dip line and strike line (SEG-Y) and three wells (LAS) | Dispersion · Channels · Waves · Tectonics · Compaction · Synthetic seismic and wells | high-resolution seismic of the Late Quaternary shelf-margin wedges of the Gulf of Lions |
 | [53_rift_provenance_fans](53_rift_provenance_fans/NOTE.md) | **Rift provenance fans**: a marine half-graben fed by footwall fans, an axial river and a dip-slope stream, the sediment of each (and the eroded bedrock) tracked as a named source; two wells log the sources with depth | Dispersion · Channels · Faults · Compaction · Provenance · Synthetic wells | footwall fan deltas and axial deltas of the Gulf of Corinth and Gulf of Suez rifts |
+| [54_shoreface_facies_cycles](54_shoreface_facies_cycles/NOTE.md) | **Shoreface facies cycles**: a wave-influenced delta and shelf wedge through two sea-level cycles, its deposit classed by `[[facies]]` rules into fluvial channel, floodplain, shoreface, offshore transition, shelf sand and offshore mud; net-to-gross, connected sand bodies and three wells logging the facies | Dispersion · Channels · Waves · Tectonics · Compaction · Facies · Synthetic wells | regressive–transgressive shoreface cycles of the Book Cliffs (Utah) and the Late Quaternary Rhône shelf |
 
 Each folder holds:
 
@@ -81,7 +82,7 @@ Each folder holds:
 | `curves/*.toml` | Dispersion, carbonate and sea-level curves |
 | `NOTE.md` | Setting, nearest analog and what to check |
 | `ensemble.toml` | (50 and 51 only) The ensemble of the run file: its parameters and measures (51: and the observed targets) |
-| `output/` | The result (`result.gridb`), the run log (`run.log`) and the summary figure (`summary.png`); for 52 also the synthetic seismic (`*.sgy`), wells (`*.las`) and their figure (`seismic.png`); for 53 the wells and the provenance figure (`provenance.png`); for 50 and 51 the members (`ensemble/members.csv`, `ensemble/sensitivity.csv` or `ensemble/best.csv`, `ensemble/member_*/`) instead of a result |
+| `output/` | The result (`result.gridb`), the run log (`run.log`) and the summary figure (`summary.png`); for 52 also the synthetic seismic (`*.sgy`), wells (`*.las`) and their figure (`seismic.png`); for 53 the wells and the provenance figure (`provenance.png`); for 54 the wells and the facies figure (`facies.png`); for 50 and 51 the members (`ensemble/members.csv`, `ensemble/sensitivity.csv` or `ensemble/best.csv`, `ensemble/member_*/`) instead of a result |
 
 ## Running
 
@@ -222,6 +223,22 @@ Without names it rebuilds all 49.
   `[provenance]` gives the same run to roundoff (the channel paths,
   sensitive to roundoff, move a little). Try `--measures` with a
   `[[measure]]` that has `sources = "axial"`.
+- `54_shoreface_facies_cycles` classes the deposit of every step with six
+  `[[facies]]` rules, tried in order: above sea level sandy (fluvial
+  channel) or not (floodplain); within 10 m of sea level and half sand
+  or more (shoreface); within 25 m and a fifth sand or more (offshore
+  transition); deeper sand beds of 5 cm or more (shelf sand); the rest
+  (offshore mud). Channel, shoreface and shelf sands are `net = true`.
+  The result adds `FACIES` to every step and, after the last,
+  `NET_TO_GROSS`, `NET_THICKNESS`, `CONNECTED_FRACTION` and `NET_BODY`;
+  the log gives the volume of each facies and the net bodies, the wells
+  a `FACIES` curve. `check_examples.py` classes the deposits again from
+  the `SED` maps and water depths, counts the net bodies again and
+  draws `output/facies.png` (net-to-gross and connected-fraction maps,
+  the facies logs of the wells, sections by facies and by body).
+  Removing `[[facies]]` gives the same result without those maps. Try
+  other rules, e.g. a sand cutoff of 0.7 for the shoreface, and see the
+  net-to-gross and the connectivity change.
 - The cemented grains of `49_cemented_platform_top` are a class of their own
   (SED5) with a diameter of 10 m, so that transport hardly moves them; the
   result layers keep the composition they had when written, so the cement

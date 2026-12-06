@@ -2211,6 +2211,97 @@ def rift_provenance_fans():
         'y = 8500\n')
 
 
+def _facies(name, comment='', depth=None, sediments=None, fraction=None,
+            thickness=None, net=False):
+    s = f'[[facies]]{"  # " + comment if comment else ""}\nname = "{name}"\n'
+    if depth is not None:
+        s += f'water_depth = [{depth[0]:g}, {depth[1]:g}]  # m below sea level\n'
+    if sediments is not None:
+        s += (f'sediments = [{", ".join(str(k) for k in sediments)}]\n'
+              f'fraction = [{fraction[0]:g}, {fraction[1]:g}]  # part of the '
+              'deposit made of them\n')
+    if thickness is not None:
+        s += (f'thickness = [{thickness[0]:g}, {thickness[1]:g}]  # m, deposit '
+              'of the step\n')
+    if net:
+        s += 'net = true  # reservoir facies\n'
+    return s
+
+
+@example
+def shoreface_facies_cycles():
+    sl = sine_sealevel(100, 2, -5, 10, 50, phase=np.pi / 2)
+    z = profile([0, 4, 16], [40, 0, -40]) + noise(0.3, 54, 6)
+    sub = np.clip((XK - 2.0) / 10.0, 0, 1)              # basinward ramp
+    src = [_river(5000, 600, 0.05, 0.8, 1.0)]
+    toml = (_sed(CLASTIC, [0.0, 0.4, 0.6]) + _time(2, 50, sl[0][1],
+                                                   'sealevel') +
+            _disp(0.04) + _channel(src, rework=0.08, comment='trunk river') +
+            _wave(90, 1.0, 8, 1.0, 0.5))
+    curves = {**_curves('disp_level'),
+              'sealevel': (sl, 'sea level (time ka, m): two 20 m cycles')}
+    return dict(
+        title='Shoreface facies cycles: facies, net-to-gross and sand bodies',
+        process='a wave-influenced delta on a shelf through two 20 m '
+                'sea-level cycles; [[facies]] rules (grain fractions, water '
+                'depth at deposition, bed thickness) class every step\'s '
+                'deposit as fluvial channel, floodplain, shoreface, offshore '
+                'transition, shelf sand or offshore mud; channel, shoreface '
+                'and shelf sands are net. The result maps net-to-gross and '
+                'the part of the net in the largest connected sand body; '
+                'three synthetic wells log the facies',
+        analog='regressive-transgressive shoreface cycles of the Upper '
+               'Cretaceous Book Cliffs (Utah, USA) and the Late Quaternary '
+               'Rhone shelf, where shoreface sands of each cycle are cut off '
+               'from the next by transgressive mud',
+        check='0.64 km3 of deposit, up to 29 m, as sea level falls to -15 '
+              'm and rises to +5 m twice. The log gives the volume of each '
+              'facies: offshore mud 0.38 km3 (60 %), offshore transition '
+              '0.14 (22 %), shelf sand 0.058 (9 %), shoreface 0.049 (8 %), '
+              'floodplain 0.009 and fluvial channel 0.007 (1 % each); net '
+              '0.113 km3, net-to-gross 0.18. The net forms 2683 bodies, but '
+              'only 3 hold 1 % of the net or more: the largest, 0.094 km3 '
+              '(84 % of the net), joins the shoreface and shelf sands '
+              'over the delta front from 6 to 13 km (CONNECTED_FRACTION '
+              'near 1 there); the river-mouth channel sands near the '
+              'coast form separate small bodies, the next 0.002 km3 or '
+              'less. In facies.png net-to-gross is highest along the '
+              'river course and the mouth; the section shows thin '
+              'shoreface tongues at 7-10 km and shelf sand beds at 9-13 km '
+              'inside transition and mud, capped by mud; the wells log '
+              'transition with a 1.3 m shoreface bed (W1), transition and '
+              'mud (W2) and mud over a basal shelf sand (W3, 15 % shelf '
+              'sand). check_examples.py classes the deposits again from '
+              'the SED maps and water depth (96 % agree: SED holds the top '
+              'layer of a step), finds the net within 1.1 % of '
+              'NET_THICKNESS, joins the bodies again (2673, the largest '
+              '84 % of the net) and the same largest body as NET_BODY in '
+              '99.6 % of the layers.',
+        maps={'bathymetry': ('BATHYMETRY', z),
+              'subsidence': ('TECTONICS', sub)}, curves=curves,
+        toml=toml +
+        '[[tectonics]]\nfactor = -0.2  # m/ka x map: basinward '
+        'subsidence\nmap = "{D}/maps/subsidence.grid"\n' +
+        _facies('fluvial_channel', 'above sea level, sandy', (-1000, 0),
+                [1, 2], (0.6, 1), net=True) +
+        _facies('floodplain', 'above sea level, the rest', (-1000, 0)) +
+        _facies('shoreface', 'shallow marine sand', (0, 10), [1, 2],
+                (0.5, 1), net=True) +
+        _facies('offshore_transition', 'heterolithic', (0, 25), [1, 2],
+                (0.2, 1)) +
+        _facies('shelf_sand', 'deeper sand beds of 5 cm or more', None,
+                [1, 2], (0.5, 1), (0.05, 1000), net=True) +
+        _facies('offshore_mud', 'everything else') +
+        _compaction([0.40, 0.45, 0.70], [2000, 1500, 500]) +
+        _synthetic([5500, 5500, 3500], [2650, 2650, 2700], 120, 0.5,
+                   'after the run: wells logging the facies') +
+        '[[well]]  # inner wedge\nname = "W1_inner"\nx = 8000\ny = 5000\n'
+        '[[well]]  # mid wedge\nname = "W2_mid"\nx = 10000\ny = 5000\n'
+        '[[well]]  # outer wedge\nname = "W3_outer"\nx = 12000\ny = 5000\n')
+
+
+
+
 @example
 def delta_supply_ensemble():
     z = _shelf(50, depth=30.0)
@@ -2474,7 +2565,7 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'cuesta_scarp_retreat', 'carbonate_factory_ramp',
          'cemented_platform_top', 'delta_supply_ensemble',
          'delta_calibration', 'synthetic_seismic_margin',
-         'rift_provenance_fans']
+         'rift_provenance_fans', 'shoreface_facies_cycles']
 
 
 def folder(i, name):

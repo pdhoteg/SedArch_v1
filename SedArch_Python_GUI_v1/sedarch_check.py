@@ -139,6 +139,7 @@ class Result:
         self.dx = self.dy = None
         self.bs_thick = self.bs_subs = None
         self.cement = None
+        self.ntg = self.net = self.connected = self.body = None
         for k, v in recs:
             if k == 'TITLE' and isinstance(v, str):
                 self.title = v.strip().strip('"')
@@ -159,6 +160,16 @@ class Result:
                 cur['sed'].append(v)
             elif k.startswith('PROV_'):
                 cur.setdefault('prov', {})[k[5:].lower()] = v
+            elif k == 'FACIES':
+                cur['facies'] = v
+            elif k == 'NET_TO_GROSS':
+                self.ntg = v
+            elif k == 'NET_THICKNESS':
+                self.net = v
+            elif k == 'CONNECTED_FRACTION':
+                self.connected = v
+            elif k == 'NET_BODY':
+                self.body = v                      # (n-1, nx, ny)
             elif k == 'TECTONICS':
                 cur['tect'] = v
             elif k == 'FAULT_THROW':
@@ -252,6 +263,18 @@ class Result:
                     sy = np.clip(iy - np.floor(self.dy[k] / self.cellside +
                                                0.5).astype(int), 0, ny - 1)
                     self.prov[k] = self.prov[k][:, sx, sy]
+        # Facies class of the deposit of each step (as frac)
+        self.facies = None
+        if all('facies' in s for s in steps[1:]) and len(steps) > 1:
+            self.facies = np.array([s['facies'] if 'facies' in s else
+                                    np.zeros((nx, ny)) for s in steps])
+            if self.lateral:
+                for k in range(n):
+                    sx = np.clip(ix - np.floor(self.dx[k] / self.cellside +
+                                               0.5).astype(int), 0, nx - 1)
+                    sy = np.clip(iy - np.floor(self.dy[k] / self.cellside +
+                                               0.5).astype(int), 0, ny - 1)
+                    self.facies[k] = self.facies[k][sx, sy]
         self.sea = np.array([s.get('sea', 0.0) for s in steps])
         # TOC of the deposit of each step ([organic]), (n, nx, ny)
         self.toc = np.array([s['toc'] for s in steps]) \

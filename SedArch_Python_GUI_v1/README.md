@@ -36,6 +36,7 @@ to build, run, visualise and compare simulations.
 | **Ensembles and calibration** | one run file run many times with some of its values changed (Latin hypercube, grid, Morris or a list), several at a time; measures of each member (thickness, volume, sand fraction, net-to-gross, shoreline, misfit to an observed isopach or horizon) and which values they depend on most (Morris mu* and sigma, rank correlation); calibration to observations by a Nelder–Mead simplex search |
 | **Synthetic seismic and wells** | after the run, the deposits turned into porosity, velocity and density (rock physics per sediment) and written as synthetic seismic lines or volumes (SEG-Y, normal incidence, Ricker wavelet) and well logs (LAS: porosity, velocity, density, impedance, age, lithology and the synthetic trace) |
 | **Provenance** | sediment tagged by where it came from (the basement and what is eroded from it, each channel source, growth, pelagic rain, bedrock units; named sources): maps of the part of each step's deposit from each source, source volumes in the log, source logs in the synthetic wells and measures per source |
+| **Facies, net-to-gross and sand bodies** | the deposit of every step classed by user rules (grain fractions, water depth, bed thickness) into named facies; net-to-gross, net thickness and connected sand bodies after the run (the part of the net in the largest body), facies logs in the synthetic wells |
 | **Input** | TOML run files; maps as `.grid`; bathymetry import from X Y Z points or IRAP grids |
 | **Output** | `.grid` (text) or `.gridb` (binary) results, with optional erosion and exhumation maps; synthetic seismic (`.sgy`) and wells (`.las`); ensemble measures and sensitivity (`.csv`); PNG export at 200 dpi |
 | **GUI** | PySide6 (Qt 6): TOML editor with curve editors, runner with live preview, batch runs, result check against the expected result, viewer, run comparison |
@@ -102,7 +103,7 @@ SedArch_Python_GUI_v1/
 │   ├── cli.py, __main__.py # command line: python -m sedarch run.toml
 │   ├── model/              # Simulation (step loop), ModelInput (parameters),
 │   │                       # measures, ensembles and calibration, synthetics,
-│   │                       # provenance
+│   │                       # provenance, facies
 │   ├── io/                 # TOML reader, .grid / .gridb reading and writing,
 │   │                       # SEG-Y and LAS files
 │   ├── core/               # sediment columns, grid operations, geometry
@@ -325,12 +326,13 @@ analog and what to check:
 | Ensembles and calibration | delta supply ensemble (what moves the shoreline) · delta calibration (supply, subsidence and sea level from observations) |
 | Seismic and wells | synthetic seismic margin (shelf-margin clinoforms in SEG-Y lines and LAS wells) |
 | Provenance | rift provenance fans (footwall fans, axial river and dip-slope stream tracked in the fill of a half-graben) |
+| Facies and net-to-gross | shoreface facies cycles (shoreface, shelf and channel sands, net-to-gross and connected sand bodies through two sea-level cycles) |
 
 Each folder holds the run file, its maps and curves, a note, and the result with a summary
 figure (`output/summary.png`: maps, thickness, composition and two sections; for the
 ensemble examples `members.csv` and `sensitivity.csv` or `best.csv`; with synthetics also
 the `.sgy` and `.las` files and `output/seismic.png`; with provenance
-`output/provenance.png`).
+`output/provenance.png`; with facies `output/facies.png`).
 `examples/check_examples.py` prints measures to compare with the analog. See
 [`examples/README.md`](examples/README.md) for the full table, run times and how to run them.
 
@@ -370,7 +372,8 @@ searches the sand supply, subsidence and sea level that fit observations of the 
 `best.csv`. Add `[synthetic]` with `[[seismic]]` lines and `[[well]]` logs to a run file
 (example 52) to look at its result as seismic and wells in any seismic or log viewer, and
 `[provenance]` with names for the sources (example 53) to see where the deposit came from
-in the `PROV_<NAME>` maps. See section 7, 4n and 4o of [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md).
+in the `PROV_<NAME>` maps, and `[[facies]]` rules (example 54) to class the deposit into
+named facies with net-to-gross and connected sand bodies. See section 7, 4n, 4o and 4p of [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md).
 
 The engine can also be used from Python, with a callback after every step (see
 [`docs/ENGINE.md`](docs/ENGINE.md)):

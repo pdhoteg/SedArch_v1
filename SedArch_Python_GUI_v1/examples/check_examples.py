@@ -10,7 +10,10 @@ west-east and a south-north section coloured by composition. Where the
 run wrote synthetic seismic (output/*.sgy) and wells (output/*.las) it also
 checks them and draws output/seismic.png; where it tracked provenance
 (PROV_ maps) it draws output/provenance.png: the deposit and the sections
-coloured by source, and the source logs of the wells. For an ensemble or
+coloured by source, and the source logs of the wells; where it classed
+facies (FACIES maps) it draws output/facies.png: net-to-gross, the part of
+the net in the largest body, the facies logs of the wells and sections by
+facies and by net body. For an ensemble or
 calibration (ensemble.toml) it reports output/ensemble and draws
 output/summary.png. The measures and the figure come from sedarch_check.py,
 which works on any result.
@@ -42,7 +45,8 @@ SECTIONS = {'01_scree_apron': (5.2, 3.5), '15_halfgraben_lake': (5.0, 8.0),
             '43_pelagic_drape_ccd': (5.0, 7.0),
             '45_salt_withdrawal_minibasins': (2.0, 12.5),
             '52_synthetic_seismic_margin': (5.0, 11.5),
-            '53_rift_provenance_fans': (5.0, 7.5)}
+            '53_rift_provenance_fans': (5.0, 7.5),
+            '54_shoreface_facies_cycles': (5.0, 8.5)}
 
 
 # ------------------------------------------------------------- synthetics
@@ -395,6 +399,239 @@ PARAM_LABELS = {
 }
 
 
+# ------------------------------------------------------------- facies
+
+FACIES_COLORS = [(0.95, 0.75, 0.10), (0.55, 0.75, 0.35), (0.95, 0.50, 0.15),
+                 (0.70, 0.60, 0.45), (0.85, 0.25, 0.20), (0.45, 0.50, 0.60),
+                 (0.40, 0.75, 0.85), (0.60, 0.35, 0.70), (0.30, 0.55, 0.30),
+                 (0.80, 0.80, 0.80)]
+
+
+def facies_classes(name):
+    """[[facies]] tables of the run file of an example"""
+    import tomllib
+    with open(os.path.join(HERE, name, 'run.toml'), 'rb') as f:
+        t = tomllib.load(f).get('facies', [])
+    return [t] if isinstance(t, dict) else t
+
+
+def facies_class(classes, frac, depth, thick):
+    """Class (from 1; 0: none) of deposits with the parts frac (nsed, ...)
+    of the grain classes, water depth and thickness"""
+    out = np.zeros(depth.shape, int)
+    for i, c in reversed(list(enumerate(classes))):
+        ok = np.ones(depth.shape, bool)
+        if 'water_depth' in c:
+            ok &= (depth >= c['water_depth'][0]) & \
+                (depth <= c['water_depth'][1])
+        if 'thickness' in c:
+            ok &= (thick >= c['thickness'][0]) & (thick <= c['thickness'][1])
+        if 'fraction' in c:
+            f = sum(frac[k - 1] for k in c['sediments'])
+            ok &= (f >= c['fraction'][0]) & (f <= c['fraction'][1])
+        out[ok] = i + 1
+    return out
+
+
+def net_bodies(surf, net):
+    """Join net layers (net (n-1, nx, ny); layer k between surf[k] and
+    surf[k + 1]) as the simulator does: up a column across empty layers, and
+    across neighbouring columns where they overlap in elevation. Return
+    the volume per node of each body (m), largest first, and the body
+    (rank from 1; 0: not net) of every layer"""
+    lo, hi = surf[:-1], surf[1:]
+    full = hi - lo > 1e-4
+    net = net & full
+    nk, nx, ny = net.shape
+    parent = np.arange(nk * nx * ny)
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def unite(a, b):
+        a, b = find(a), find(b)
+        if a != b:
+            parent[max(a, b)] = min(a, b)
+
+    def cell(k, x, y):
+        return (k * nx + x) * ny + y
+    for x in range(nx):
+        for y in range(ny):
+            ks = np.nonzero(full[:, x, y])[0]
+            for a, b in zip(ks[:-1], ks[1:]):
+                if net[a, x, y] and net[b, x, y]:
+                    unite(cell(a, x, y), cell(b, x, y))
+    for x in range(nx):
+        for y in range(ny):
+            pa = np.nonzero(net[:, x, y])[0]
+            if not len(pa):
+                continue
+            for x2, y2 in ((x + 1, y), (x, y + 1)):
+                if x2 >= nx or y2 >= ny:
+                    continue
+                pb = np.nonzero(net[:, x2, y2])[0]
+                i = j = 0
+                while i < len(pa) and j < len(pb):
+                    p, q = pa[i], pb[j]
+                    if min(hi[p, x, y], hi[q, x2, y2]) > \
+                            max(lo[p, x, y], lo[q, x2, y2]):
+                        unite(cell(p, x, y), cell(q, x2, y2))
+                    if hi[p, x, y] < hi[q, x2, y2]:
+                        i += 1
+                    else:
+                        j += 1
+    cells = np.nonzero(net.ravel())[0]
+    roots = np.array([find(c) for c in cells])
+    th = (hi - lo).ravel()[cells]
+    ids, inv = np.unique(roots, return_inverse=True)
+    vol = np.bincount(inv, th)
+    order = np.argsort(-vol, kind='stable')
+    rank = np.empty(len(ids), int)
+    rank[order] = np.arange(1, len(ids) + 1)
+    body = np.zeros(nk * nx * ny, int)
+    body[cells] = rank[inv]
+    return vol[order], body.reshape(nk, nx, ny)
+
+
+def facies_report(r, name, folder, path):
+    """Facies of the deposit: the classes checked from the grain fractions
+    and water depths, net-to-gross and the net bodies checked by a second
+    count, maps, sections by facies and by body, and the facies logs of
+    the synthetic wells"""
+    import glob
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+
+    classes = facies_classes(name)
+    names = [c['name'] for c in classes]
+    isnet = np.array([False] + [bool(c.get('net', False)) for c in classes])
+    cs = r.cellside / 1000
+    area = r.cellside ** 2
+    ext = [0, r.nx * cs, 0, r.ny * cs]
+    xk, yk = np.arange(r.nx) * cs, np.arange(r.ny) * cs
+    th = np.clip(r.thickness(), 0, None)
+    fac = r.facies[1:].round().astype(int)            # (n-1, nx, ny)
+
+    # Classes again from the SED maps, water depth and the rise of the
+    # surface in the step (the thickness of the step's deposit)
+    same = total = 0
+    for k in range(1, len(r.steps)):
+        dep = fac[k - 1] > 0
+        if not dep.any():
+            continue
+        depth = r.sea[k] - r.abs_top[k]
+        rise = r.steps[k]['top'] - r.steps[k - 1]['top']
+        c = facies_class(classes, r.frac[k], depth, rise)
+        same += (c[dep] == fac[k - 1][dep]).sum()
+        total += dep.sum()
+    gross = th.sum()
+    vols = [(th * (fac == i)).sum() for i in range(len(classes) + 1)]
+    netv = sum(v for i, v in enumerate(vols) if isnet[i])
+    print('  facies (thickness-weighted, from the FACIES maps of each step)')
+    for i, v in enumerate(vols):
+        if i == 0 and v <= 0:
+            continue
+        print(f'    {"(none)" if i == 0 else names[i - 1]:20s} '
+              f'{v * area / 1e9:.4f} km3  {v / max(gross, 1e-9):.3f}'
+              + ('  net' if isnet[i] else ''))
+    print(f'    classes again from the SED maps and water depth: '
+          f'{same / max(total, 1) * 100:.1f} % of {total} deposits agree '
+          '(SED is the top layer of the step, the class is of all the '
+          'layers it added)')
+    netmap = (th * isnet[fac]).sum(0)
+    print(f'    net from the FACIES maps {netv * area / 1e9:.4f} km3, '
+          f'net-to-gross {netv / max(gross, 1e-9):.3f}; NET_THICKNESS '
+          f'{r.net.sum() * area / 1e9:.4f} km3: within '
+          f'{abs(netv - r.net.sum()) / max(r.net.sum(), 1e-9) * 100:.1f} % '
+          '(nodes cut and filled within a step differ)')
+    vol, body = net_bodies(r.surf, isnet[fac])
+    if len(vol):
+        print(f'    net bodies counted again: {len(vol)}, the largest '
+              f'{vol[0] * area / 1e9:.4f} km3 ({vol[0] / vol.sum():.3f} of '
+              'the net)')
+    if r.body is not None:
+        same_body = ((body == 1) == (r.body == 1))[th > 1e-4].mean()
+        print(f'    largest body: same layers as NET_BODY at '
+              f'{same_body * 100:.1f} % of the layers')
+    wells = [read_las(p) for p in sorted(glob.glob(os.path.join(folder,
+                                                                '*.las')))]
+    for well, x, y, c in wells:
+        if 'FACIES' not in c:
+            continue
+        ok = np.isfinite(c['VP'])
+        f = c['FACIES'][ok].round().astype(int)
+        parts = [(names[i - 1], (f == i).mean()) for i in range(1,
+                                                                 len(names) + 1)]
+        print(f'    well {well}: {c["BASE"]:.1f} m; ' + ', '.join(
+            f'{n} {p * 100:.0f} %' for n, p in parts if p > 0))
+
+    colours = np.array([(1.0, 1.0, 1.0)] + [FACIES_COLORS[i % len(
+        FACIES_COLORS)] for i in range(len(names))])
+    ysec, xsec = SECTIONS.get(name, (5.0, 8.0))
+    iy = min(int(round(ysec / cs)), r.ny - 1)
+    fig = plt.figure(figsize=(14, 12))
+    gs = fig.add_gridspec(3, 3, height_ratios=[1, 0.8, 0.8])
+    for j, (m, t, cmap) in enumerate((
+            (r.ntg, 'Net-to-gross (NET_TO_GROSS)', 'YlOrBr'),
+            (r.connected, 'Part of the net in the largest body '
+             '(CONNECTED_FRACTION)', 'viridis'))):
+        a = fig.add_subplot(gs[0, j])
+        im = a.imshow(np.where(th.sum(0) > 0.2, m, np.nan).T, origin='lower',
+                      extent=ext, aspect='equal', cmap=cmap, vmin=0, vmax=1)
+        fig.colorbar(im, ax=a, shrink=0.8)
+        a.contour(xk, yk, r.abs_top[-1].T, [r.sea[-1]], colors='b',
+                  linewidths=1.0)
+        a.axhline(ysec, color='k', lw=0.8, ls='--')
+        for well, x, y, c in wells:
+            a.plot(x / 1000, y / 1000, 'm^', ms=7)
+            a.text(x / 1000, y / 1000, ' ' + well, color='m', fontsize=7)
+        a.set_title(t, fontsize=10)
+    a = fig.add_subplot(gs[0, 2])
+    for j, (well, x, y, c) in enumerate(wells):
+        if 'FACIES' not in c:
+            continue
+        ok = np.isfinite(c['VP'])
+        f = c['FACIES'][ok].round().astype(int)
+        d = c['DEPT'][ok]
+        for i in range(1, len(names) + 1):
+            a.fill_betweenx(d, j, j + 0.8, where=f == i, color=colours[i],
+                            step='mid', lw=0)
+        a.text(j + 0.4, 0, well, ha='center', va='bottom', fontsize=8)
+    a.invert_yaxis()
+    a.set_xticks([])
+    a.set_ylabel('depth below the final surface (m)')
+    a.set_title('Facies logs of the wells (FACIES curves)', fontsize=10)
+    a = fig.add_subplot(gs[1, :])
+    col = colours[fac]
+    _section(a, r, xk, r.surf[:, :, iy], col[:, :, iy],
+             f'West-east section at y = {ysec:g} km, coloured by facies')
+    a.legend(handles=[Patch(color=colours[i + 1], label=n + (' (net)' if
+                                                            isnet[i + 1]
+                                                            else ''))
+                      for i, n in enumerate(names)], loc='lower left',
+             fontsize=7, ncol=3)
+    a = fig.add_subplot(gs[2, :])
+    b = r.body if r.body is not None else body
+    bc = np.where((b == 1)[..., None], np.array([0.85, 0.15, 0.15]),
+                  np.where((b > 1)[..., None], np.array([0.95, 0.70, 0.30]),
+                           np.array([0.85, 0.85, 0.85])))
+    _section(a, r, xk, r.surf[:, :, iy], bc[:, :, iy],
+             f'West-east section at y = {ysec:g} km: the largest net body '
+             '(red), other net bodies (orange)')
+    title = open(os.path.join(HERE, name, 'run.toml')).readline()[2:].strip()
+    fig.suptitle(f'{name}: {title}', fontsize=13)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+
+
 def read_csv(path):
     with open(path) as f:
         rows = [line.rstrip('\n').split(',') for line in f if line.strip()]
@@ -577,6 +814,8 @@ def main(argv):
         if r.prov is not None:
             provenance_report(r, name, out,
                               os.path.join(out, 'provenance.png'))
+        if r.facies is not None:
+            facies_report(r, name, out, os.path.join(out, 'facies.png'))
 
 
 if __name__ == '__main__':

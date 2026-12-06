@@ -55,6 +55,7 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `model/measures.py` | `[[measure]]` tables, their values at the end of a run, `measures.csv` |
 | `model/ensemble.py` | `--ensemble`: designs (Latin hypercube, grid, Morris, list), members run as `python -m sedarch` processes, sensitivity (Morris, Spearman), Nelder–Mead calibration |
 | `model/synthetic.py` | `[synthetic]`: rock physics of the final columns, synthetic seismic traces and well logs |
+| `model/facies.py` | `[[facies]]`: the class of the deposit of every step (`FACIES`), net-to-gross and the net bodies (union of touching net layers) after the last step |
 | `model/provenance.py` | `[provenance]`: names of the sources, per-sediment settings turned into per-copy settings, `PROV_<NAME>` maps and source volumes |
 | `model/horizons.py` | `Horizons`: written surfaces lowered by compaction, folded with the buried layers and moved with the columns; `HORIZON_SHIFT`, `HORIZON_DX`, `HORIZON_DY` |
 | **io/** | |
@@ -157,7 +158,10 @@ lateral motion or folding of buried layers), then, with `[backstrip]`,
 `CEMENT_FRACTION` (from the number of layers of each column kept at the end
 of every step); the log shows the volume by
 which each process raised and lowered the surface and, with `[provenance]`,
-the volume of each source in the deposit, the measures
+the volume of each source in the deposit, with `[[facies]]`,
+`NET_TO_GROSS`, `NET_THICKNESS`, `CONNECTED_FRACTION` and `NET_BODY` are
+written and the log shows the volume of each facies and the net bodies,
+the measures
 (`--measures`, `measures.csv`) and the synthetic seismic and wells
 (`[synthetic]`, `.sgy` and `.las` beside the result) are written, and the
 `postprocess` command, if any, is run.

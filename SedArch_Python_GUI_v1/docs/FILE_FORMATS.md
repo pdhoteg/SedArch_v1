@@ -93,6 +93,7 @@ and `nan` are not supported. A key given twice is an error.
 | `[[seismic]]` `file`, `x`, `y`, `every` | a synthetic seismic line or volume, one table each (needs `[synthetic]`): `file` (`.sgy` or `.segy`, in the folder of the result; required), `x`, `y` (m from the grid origin: a number for the nearest node line, `[min, max]`; absent: the whole grid), `every` (every n-th node, default 1) |
 | `[[well]]` `name`, `x`, `y`, `file` | a synthetic well log at the node nearest to `x`, `y` (m from the grid origin; required), one table each (needs `[synthetic]`): `name` (required), `file` (`.las`, in the folder of the result; default `<name>.las`) |
 | `[provenance]` `basement`, `channel`, `growth`, `pelagic`, `bedrock_unit` | provenance tracking, one table (section 4o): the names of the sources (letters, digits and `_`, at most 24; the same name in two places is one source). `basement` (default `"basement"`) the basement, the initial deposits and what is eroded from them; `channel` one name, or one per channel source (all `[[channel]]` groups, in file order; default `channel1`, `channel2`, ...); `growth` one name, or one per `[[growth]]` group (default `"growth"`); `pelagic` (default `"pelagic"`) the pelagic and hemipelagic rain; `bedrock_unit` one name, or one per `[[bedrock_unit]]` (default the `basement` name; a unit with its own name needs its own `fractions`). Not with `continue_from` |
+| `[[facies]]` `name`, `water_depth`, `sediments`, `fraction`, `thickness`, `net` | facies classification, one table per class, in order (section 4p): `name` (required; no spaces, commas or slashes), `water_depth` `[min, max]` (m below sea level at the end of the step; negative above it), `sediments` and `fraction` `[min, max]` (part of the deposit made of those grain classes, 1 = SED1, ...; given together), `thickness` `[min, max]` (m, the deposit of the step), `net = true` (a net, reservoir facies; default false). A rule not given always holds; the first class whose rules hold is taken |
 | `[[tectonics]]` `factor`, `map`, `time_curve` | vertical uplift / subsidence |
 | `[[fault]]` | a kinematic fault (section 4) |
 | `[flexure]` `elastic_thickness`, `mantle_density`, `sediment_density`, `water_density`, `tectonic_density`, `youngs_modulus`, `poisson_ratio` | flexural isostasy, one table (section 4b); `elastic_thickness` Te (m) is required, 0 for local (Airy) isostasy. Defaults: 3300, 2300 and 1030 kg/m³, 0 (structural uplift is no load), 7·10¹⁰ Pa, 0.25 |
@@ -860,8 +861,11 @@ thickness, m), `TBASE` (two-way time of the basement, ms), `DATUM` and
 `AGE` (ka, the end of the step that laid the layer down; null for the
 layers of a run continued from), `PHI`, `VP` (m/s), `RHOB` (kg/m3), `AI`
 (10³ kg/m²/s), `SYN` (the synthetic trace at that time: a well tie), and
-`SED1`… (fraction of each sediment) and, with `[provenance]`,
-`PROV_<NAME>` (fraction from each source, section 4o). Null: −999.25.
+`SED1`… (fraction of each sediment), with `[provenance]`
+`PROV_<NAME>` (fraction from each source, section 4o) and, with
+`[[facies]]`, `FACIES` (the class of the layer, section 4p; `~Well`
+then lists the classes as `FAC1`, `FAC2`, ... with their names). Null:
+−999.25.
 
 Example: `52_synthetic_seismic_margin`.
 
@@ -911,6 +915,63 @@ only some sources (`sources`, section 7).
 
 Example: `53_rift_provenance_fans`.
 
+## 4p. Facies, net-to-gross and net bodies
+
+`[[facies]]` tables class the deposit by user rules
+(`sedarch/model/facies.py`). At the end of every step the deposit of the
+step at each node (all the layers the step added) gets the first class,
+in file order, whose rules it meets:
+
+| Rule | Holds when |
+|---|---|
+| `water_depth = [min, max]` | sea level less the surface at the end of the step (m) is in the range (negative: above sea level) |
+| `sediments = [...]`, `fraction = [min, max]` | the part of the deposit made of those grain classes is in the range |
+| `thickness = [min, max]` | the deposit of the step (m, as compacted at the end of the step) is in the range |
+
+A class without rules always holds (a catch-all for the last class). A
+deposit that meets no class, and a node where the step left none, gets
+class 0. The class stays with the layer for the rest of the run: it moves
+with the columns (lateral motion of faults), is not changed by later
+compaction or partial erosion, and goes when the layer is eroded away.
+With `[provenance]` the rules count the grain classes summed over the
+sources. Layers of a run continued from are class 0. The classes only
+read the run: the result is the run without `[[facies]]` plus the maps
+below.
+
+```toml
+[[facies]]
+name = "shoreface"
+water_depth = [0, 10]       # m below sea level
+sediments = [1, 2]          # gravel and sand
+fraction = [0.5, 1]
+net = true                  # a reservoir facies
+
+[[facies]]
+name = "offshore_mud"       # no rules: everything else
+```
+
+Classes with `net = true` are the net facies. After the last step their
+layers are joined into bodies: two net layers touch when they follow each
+other in a column (empty layers between them do not part them) or lie in
+neighbouring columns (west-east or south-north) and overlap in elevation
+(sand against sand across a fault counts). The bodies are ranked by
+volume.
+
+Written with every step: `FACIES`, the class of the deposit of the step
+(0: none). After the last step: `NET_TO_GROSS` (net thickness / deposit
+thickness, 0 where there is no deposit), `NET_THICKNESS` (m),
+`CONNECTED_FRACTION` (the part of the net thickness at the node that is
+in the largest body; 0 where there is no net) and `NET_BODY` (one grid
+per step: the rank of the body of the deposit of the step, 1 the largest;
+0 not net). The deposit is everything above the basement, the layers of
+a continued run included. The log gives the volume (km3) and part of the
+deposit of each class, the net volume and net-to-gross, the number of
+bodies (and how many hold 1 % of the net or more) and the volume and part
+of the net of the largest. Synthetic wells log `FACIES` with depth
+(section 4n).
+
+Example: `54_shoreface_facies_cycles`.
+
 ## 5. Results (`.grid`)
 
 ```
@@ -951,6 +1012,7 @@ SED1 = ... SEDn = ...
 [TOC_MAP, OXYGEN_MAP]                                       ! with organic matter (wt %, 0-1)
 [BEDROCK_UNIT_MAP]                                          ! with bedrock units (unit at the top of the rock)
 [PROV_<NAME>]                                               ! with [provenance], one per source (0-1)
+[FACIES]                                                    ! with [[facies]] (class of the deposit, 0 none)
 [TECTONICS]                                                 ! when present
 [FAULT_THROW = ...]
 [FLEX_DEFLECTION = ...]         ! with flexure (m, + down, since the first run)
@@ -962,6 +1024,8 @@ SED1 = ... SEDn = ...
 [HORIZON_DX, HORIZON_DY]        ! with lateral motion of faults (m), last step only
 [BACKSTRIP_THICKNESS, BACKSTRIP_SUBSIDENCE] ! with [backstrip] (m), last step only
 [CEMENT_FRACTION = ...]         ! with [cementation] (0-1), last step only
+[NET_TO_GROSS, NET_THICKNESS, CONNECTED_FRACTION] ! with [[facies]] (0-1, m, 0-1), last step only
+[NET_BODY = ...]                ! with [[facies]] (body rank per step), last step only
 ```
 
 - One block per time step; block k is layer k of the stratigraphy. The surface
@@ -981,6 +1045,10 @@ SED1 = ... SEDn = ...
 - `PROV_<NAME>` (with `[provenance]`; one per source, in the order of
   the sources): the part (0 to 1) of the deposit of the step from that
   source; `SED<i>` are summed over the sources (section 4o).
+- `FACIES` (with `[[facies]]`): the class (1, 2, ... in file order; 0
+  none) of the deposit of the step. After the last step `NET_TO_GROSS`,
+  `NET_THICKNESS`, `CONNECTED_FRACTION` (maps) and `NET_BODY` (one grid
+  per step, as `CEMENT_FRACTION`): section 4p.
 - `FAULT_BURIED` (with `stack_thrusts`): the sediment thickness (m) of the
   footwall columns buried under thrust sheets since the start of the run,
   at the node where each was covered (section 4).
