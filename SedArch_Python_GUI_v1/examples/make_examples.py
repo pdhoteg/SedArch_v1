@@ -2,6 +2,8 @@
 
     python examples/make_examples.py            # all examples
     python examples/make_examples.py name ...   # selected examples
+    python examples/make_examples.py --truth
+        # observations of delta_calibration (a run with known values)
 
 Each example folder gets run.toml, maps/*.grid, curves/*.toml and NOTE.md.
 All examples use the same grid: 160 x 100 nodes, 100 m cells (16 x 10 km),
@@ -2067,6 +2069,322 @@ def cemented_platform_top():
 
 # ---------------------------------------------------------------- writing
 
+# Synthetic seismic and wells: the result seen as a geophysicist would
+def _synthetic(vm, rho, freq, dt, comment=''):
+    return ('[synthetic]' + (f'  # {comment}' if comment else '') + '\n'
+            f'matrix_velocity = [{", ".join(f"{v:g}" for v in vm)}]'
+            '  # m/s, per sediment\n'
+            f'grain_density = [{", ".join(f"{v:g}" for v in rho)}]'
+            '  # kg/m3\n'
+            'fluid_velocity = 1500  # m/s, pore water and sea\n'
+            'fluid_density = 1030  # kg/m3\n'
+            'basement_velocity = 2400  # m/s, older shelf deposits\n'
+            'basement_density = 2100  # kg/m3\n'
+            f'frequency = {freq:g}  # Hz, Ricker peak\n'
+            f'sample_interval = {dt:g}  # ms\n'
+            'well_step = 0.1  # m\n')
+
+
+@example
+def synthetic_seismic_margin():
+    z = profile([0, 4, 11, 13, 16], [40, 0, -10, -60, -90]) + \
+        noise(0.3, 52, 6)                                # shelf edge 11 km
+    sub = np.clip((XK - 4.0) / 10.0, 0, 1)              # basinward ramp
+    src = [_river(5000, 600, 0.2, 3.0, 6.0)]
+    sl = sine_sealevel(200, 5, -10, 30, 100)
+    return dict(
+        title='Synthetic seismic margin: a shelf-margin delta seen in '
+              'seismic and wells',
+        process='sandy-muddy delta building out over a shelf edge into '
+                '90 m of water, on a margin sinking basinward (0 to 0.6 '
+                'm/ka), through two '
+                '60 m sea-level cycles; after the run the deposits are '
+                'turned into velocity and density, a high-resolution '
+                'seismic dip line and strike line (SEG-Y) and three wells '
+                '(LAS)',
+        analog='high-resolution seismic of the Late Quaternary '
+               'shelf-margin wedges of the Gulf of Lions (Rhone shelf)',
+        check='The delta bypasses the shelf (2 m at W1_shelf) and builds a '
+              'wedge of up to 60 m at the shelf margin (1.7 km3, 32 % '
+              'sand). In seismic.png the dip line shows the sea floor, '
+              'clinoforms dipping basinward and downlapping onto the '
+              'basement reflection between x = 10 and 15 km, and the '
+              'strike line the mounded, overlapping lobes. Rock physics: '
+              'the sea-floor muds (porosity 0.69) are slower than the water '
+              '(1452 m/s, as measured in high-porosity clays), the sands '
+              '1740-1850 m/s; the sea-floor reflection is about +0.19 on '
+              'mud and +0.37 on sand. W3_slope: 46.1 m of deposit in 54.5 '
+              'ms (mean velocity 1692 m/s). The SEG-Y trace at each well '
+              'matches the SYN log (r = 0.9999); velocity and density made '
+              'again from the logged porosity and fractions agree within '
+              '0.02 % (the rounding of the log), and the trace made again '
+              'from the logged impedance matches the SEG-Y trace (r = '
+              '0.998 to 1.000). With the 250 Hz wavelet (about 7 m '
+              'wavelength in the sediment) beds thinner than a quarter '
+              'wavelength (about 1.7 m) merge into one loop.',
+        maps={'bathymetry': ('BATHYMETRY', z), 'subsidence': ('TECTONICS',
+                                                              sub)},
+        curves={**_curves('disp_level'),
+                'sealevel': (sl, 'sea level (time ka, m): two 100 ka '
+                             'cycles of 60 m around -10 m')},
+        toml=_sed(CLASTIC, [0.0, 0.3, 0.7]) + _time(5, 40, -10, 'sealevel') +
+        _disp(0.04) + _channel(src, rework=0.08, comment='trunk river') +
+        _wave(90, 1.0, 8, 1.0, 0.5) +
+        '[[tectonics]]\nfactor = -0.6  # m/ka x map: basinward '
+        'subsidence\nmap = "{D}/maps/subsidence.grid"\n' +
+        _compaction([0.40, 0.45, 0.70], [2000, 1500, 500]) +
+        _synthetic([5500, 5500, 3500], [2650, 2650, 2700], 250, 0.25,
+                   'after the run: synthetic seismic and wells') +
+        '[[seismic]]  # dip line along the river axis\n'
+        'file = "dip_line.sgy"\ny = 5000  # m: the row nearest to it\n'
+        '[[seismic]]  # strike line across the shelf edge\n'
+        'file = "strike_line.sgy"\nx = 11500\n'
+        '[[well]]\nname = "W1_shelf"\nx = 7000\ny = 5000\n'
+        '[[well]]\nname = "W2_shelf_edge"\nx = 11500\ny = 5000\n'
+        '[[well]]\nname = "W3_slope"\nx = 14000\ny = 5000\n')
+
+
+@example
+def delta_supply_ensemble():
+    z = _shelf(50, depth=30.0)
+    sub = np.clip((XK - 3.0) / 5.0, 0, 1)               # basinward ramp
+    src = [_river(5000, 400, 0.1, 0.5, 2.0)]
+    return dict(
+        title='Delta supply ensemble: what moves the shoreline',
+        process='a river delta on a subsiding shelf (the base run) run 40 '
+                'times by an ensemble file (Morris method, 8 trajectories): '
+                'sand supply, subsidence rate, sea level at the end and '
+                'dispersion vary; measures: shoreline position, delta '
+                'volume, sand fraction, net-to-gross at a well on the delta '
+                'front and offshore mud',
+        analog='Supply versus accommodation in shelf deltas (the '
+               'shoreline-trajectory controls of the Holocene Rhone and Ebro '
+               'deltas); sensitivity studies of forward models',
+        check='members.csv holds the four values and five measures of each '
+              'member, sensitivity.csv the Morris mu* (mean of the '
+              'absolute elementary effects, in measure units per whole '
+              'range), mu and sigma. Sea level controls the shoreline: mu* '
+              '6.1 km over the 40 m range (mu negative: a fall moves it '
+              'out), from 0.7-1.4 km at +20 m to 4.7-11.5 km at -20 m, '
+              'where the shelf is laid bare (forced regression); then '
+              'dispersion (1.2 km, landward when stronger), subsidence (0.7 '
+              'km) and sand supply (0.23 km). Sand supply controls the sand '
+              'fraction (mu* 0.10: 0.19-0.24 at 0.2 m3/s, 0.32-0.33 at 1 '
+              'm3/s; the others below 0.02); dispersion controls the delta '
+              'volume (0.24 km3, more erosion of the upland) and the '
+              'offshore mud (4.3 m). Net-to-gross at the well responds to '
+              'all four alike (mu* 0.13-0.16) with sigma above mu*: the '
+              'parameters interact there. 40 members, 4 at a time, take '
+              'about 40 s.',
+        maps={'bathymetry': ('BATHYMETRY', z), 'subsidence': ('TECTONICS',
+                                                              sub)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.0, 0.3, 0.7]) +
+        '[time]\nstart = 0\nstep_duration = 2  # ka\nstep_count = 50  # '
+        '100 ka in all\nsealevel = 0  # m\nsealevel_curve = [[0, 0], [100, '
+        '0]]  # m; the ensemble changes the level at 100 ka\n' +
+        _disp(0.03) + _channel(src, rework=0.05, comment='trunk river') +
+        '[[tectonics]]\nfactor = -0.2  # m/ka x map: basinward '
+        'subsidence\nmap = "{D}/maps/subsidence.grid"\n',
+        ensemble=ENSEMBLE_50)
+
+
+ENSEMBLE_50 = """# Ensemble of {D}/run.toml: which parameter moves the shoreline?
+# Run from the repository folder:
+#   python -m sedarch --ensemble {D}/ensemble.toml
+
+run = "{D}/run.toml"
+output = "{D}/output/ensemble"
+method = "morris"  # elementary effects
+trajectories = 8  # 8 x (4 + 1) = 40 members
+levels = 4
+seed = 50
+threads = 4
+
+[[parameter]]
+key = "channel[1].sources[1][5]"  # sand supply of the river (m3/s)
+min = 0.2
+max = 1.0
+
+[[parameter]]
+key = "tectonics[1].factor"  # subsidence (m/ka x map; negative: down)
+min = -0.5
+max = -0.05
+
+[[parameter]]
+key = "time.sealevel_curve[2][2]"  # sea level at 100 ka (m)
+min = -20
+max = 20
+
+[[parameter]]
+key = "dispersion[1].factor"  # m2/ka
+min = 0.01
+max = 0.1
+scale = "log"
+
+[[measure]]
+name = "shoreline_km"  # mean distance of the shoreline from the west edge
+kind = "shoreline"
+
+[[measure]]
+name = "delta_volume_km3"
+kind = "volume"
+
+[[measure]]
+name = "sand_fraction"  # gravel and sand in the whole deposit
+kind = "fraction"
+sediments = [1, 2]
+
+[[measure]]
+name = "well_net_to_gross"  # layers with at least half gravel and sand
+kind = "net_to_gross"
+sediments = [1, 2]
+cutoff = 0.5
+x = [5000, 7000]
+y = [4000, 6000]
+
+[[measure]]
+name = "offshore_mud_m"  # mean mud thickness beyond 10 km
+kind = "thickness"
+sediments = [3]
+x = [10000, 16000]
+"""
+
+
+@example
+def delta_calibration():
+    e = dict(EX['delta_supply_ensemble']())    # the same base run
+    e.update(
+        title='Delta calibration: recovering supply, subsidence and sea '
+              'level',
+        process='a twin experiment on the base run of example 50: the run '
+                'with sand supply 0.7 m3/s, subsidence factor -0.3 and sea '
+                'level -6 m at 100 ka (the truth, made by make_examples.py '
+                '--truth) gives the observations: the sand fraction of the '
+                'deposit, the shoreline, an isopach map and the map of the '
+                'top surface (a seismic horizon); an ensemble file with method '
+                'calibrate (Nelder-Mead simplex) starts from 0.3 m3/s, -0.1 '
+                'and +10 m and searches the three values that fit them best',
+        analog='Calibration of stratigraphic forward models to wells and '
+               'seismic horizons (inversion of supply, accommodation and '
+               'sea level); twin experiments test that the values can be '
+               'recovered',
+        check=CHECK_51,
+        ensemble=_observed(ENSEMBLE_51, OBSERVED_51))
+    return e
+
+
+def _observed(text, values):
+    for k, v in values.items():
+        text = text.replace(f'@{k}@', f'{v:g}')
+    return text
+
+
+TRUTH_51 = ['channel[1].sources[1][5]=0.7', 'tectonics[1].factor=-0.3',
+            'time.sealevel_curve[2][2]=-6']
+
+CHECK_51 = ('members.csv holds the values, measures and misfit of each run '
+            'in the order run (stage: start, reflect, expand, contract_out, '
+            'contract_in, shrink), best.csv the best member. From 0.3 '
+            'm3/s, -0.1 and +10 m (misfit 52) the search stops after 20 '
+            'iterations and 94 runs (simplex below 0.02 of each range) at '
+            'sand supply 0.67 m3/s, subsidence -0.292 and sea level -7.2 m '
+            '(truth 0.7, -0.3 and -6), misfit 0.39: the sand fraction '
+            '(0.284 against 0.286) and the shoreline (3.92 against 3.94 km) '
+            'fit within their sigma, the maps to 2.4 m (isopach) and 2.8 m '
+            '(top) RMS. The maps cannot fit closer: the lobes of the delta '
+            'move with any change of the values, so the map misfit is '
+            'about 2.5-4 m away from the truth itself (0.4 m at the truth: '
+            'the isopach is the thickness between the surfaces of the '
+            'result, the measure the deposit in the columns, which differ '
+            'where the upland is eroded); point measures (sand at one '
+            'well) jump from run to run for the same reason and are not '
+            'used as targets. Sand fraction pins the supply, the top '
+            'surface the subsidence, the shoreline then the sea level. '
+            'About 100 s with 4 runs at a time.')
+
+# The measures of the truth run (make_examples.py --truth)
+OBSERVED_51 = {'sand_fraction': 0.285568, 'shoreline_km': 3.935}
+
+ENSEMBLE_51 = """# Calibration of {D}/run.toml to observations made by a run with known
+# values (a twin experiment): can the values be found again?
+# Run from the repository folder:
+#   python -m sedarch --ensemble {D}/ensemble.toml
+
+run = "{D}/run.toml"
+output = "{D}/output/ensemble"
+method = "calibrate"  # Nelder-Mead simplex
+max_runs = 120
+tolerance = 0.02  # of each range: stop when the simplex is this small
+initial_step = 0.25
+threads = 4
+
+[[parameter]]
+key = "channel[1].sources[1][5]"  # sand supply of the river (m3/s)
+min = 0.2
+max = 1.0
+start = 0.3
+
+[[parameter]]
+key = "tectonics[1].factor"  # subsidence (m/ka x map; negative: down)
+min = -0.5
+max = -0.05
+start = -0.1
+
+[[parameter]]
+key = "time.sealevel_curve[2][2]"  # sea level at 100 ka (m)
+min = -20
+max = 20
+start = 10
+
+[[measure]]
+name = "sand_fraction"  # gravel and sand in the whole deposit
+kind = "fraction"
+sediments = [1, 2]
+
+[[measure]]
+name = "shoreline_km"  # mean distance of the shoreline from the west edge
+kind = "shoreline"
+
+[[measure]]
+name = "isopach_rms_m"  # against the observed isopach
+kind = "thickness_misfit"
+map = "{D}/maps/observed_isopach.grid"
+
+[[measure]]
+name = "top_rms_m"  # against the observed top surface (a seismic horizon)
+kind = "surface_misfit"
+map = "{D}/maps/observed_top.grid"
+
+[[measure]]
+name = "delta_volume_km3"  # reported, not fitted
+kind = "volume"
+
+# Observations (from the truth run) and their uncertainty. The maps are
+# matched to the noise of the lobes (which move with any change of the
+# values): about 3 m
+[[target]]
+measure = "sand_fraction"
+value = @sand_fraction@
+sigma = 0.005
+
+[[target]]
+measure = "shoreline_km"
+value = @shoreline_km@
+sigma = 0.2
+
+[[target]]
+measure = "isopach_rms_m"
+value = 0
+sigma = 3
+
+[[target]]
+measure = "top_rms_m"
+value = 0
+sigma = 3
+"""
+
+
 ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'birdsfoot_lobes', 'cuspate_wavefront', 'tidal_funnel',
          'strandplain_drift', 'ooid_ramp', 'windward_rim', 'lagoon_ring',
@@ -2087,7 +2405,8 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'pelagic_drape_ccd', 'silled_basin_source_rock',
          'salt_withdrawal_minibasins', 'backstripped_shelf_margin',
          'cuesta_scarp_retreat', 'carbonate_factory_ramp',
-         'cemented_platform_top']
+         'cemented_platform_top', 'delta_supply_ensemble',
+         'delta_calibration', 'synthetic_seismic_margin']
 
 
 def folder(i, name):
@@ -2116,20 +2435,70 @@ def build(i, name):
     body = body.replace('\n[', '\n\n[')
     with open(os.path.join(d, 'run.toml'), 'w') as f:
         f.write(head + body)
+    run = f'python -m sedarch {D}/run.toml'
+    if 'ensemble' in e:
+        with open(os.path.join(d, 'ensemble.toml'), 'w') as f:
+            f.write(e['ensemble'].replace('{D}', D))
+        run = f'python -m sedarch --ensemble {D}/ensemble.toml'
     with open(os.path.join(d, 'NOTE.md'), 'w') as f:
         f.write(f'# {e["title"]}\n\n'
                 f'**Setting.** {e["process"][0].upper()}{e["process"][1:]}.'
                 f'\n\n**Nearest analog.** {e["analog"]}.\n\n'
                 f'**What to check.** {e["check"]}\n\n'
                 f'Run (from `SedArch_Python_GUI_v1`):\n\n'
-                f'```bash\npython -m sedarch {D}/run.toml\n```\n\n'
-                f'The result is written to `{D}/output/result.gridb`; open it '
-                'in the GUI viewer. `python examples/check_examples.py '
+                f'```bash\n{run}\n```\n\n'
+                + (f'The members are written to `{D}/output/ensemble/` '
+                   '(`members.csv`, `sensitivity.csv`). '
+                   if 'ensemble' in e else
+                   f'The result is written to `{D}/output/result.gridb`; '
+                   'open it in the GUI viewer. ') +
+                '`python examples/check_examples.py '
                 f'{fname}` prints the measures to compare with the analog.\n')
     return fname
 
 
+def truth(program=None):
+    """Twin experiment of delta_calibration: run the truth (TRUTH_51) and
+    write the observed maps (maps/observed_isopach.grid, the deposit
+    thickness, and maps/observed_top.grid, the surface at the end) and
+    the observed measures (put into the targets of ensemble.toml)"""
+    import subprocess
+    import tempfile
+    from check_examples import Result
+    program = program or [sys.executable, '-m', 'sedarch']
+    name = 'delta_calibration'
+    fname = folder(ORDER.index(name), name)
+    d = os.path.join(HERE, fname)
+    maps = {'observed_isopach': 'ISOPACH', 'observed_top': 'HORIZON'}
+    for f, key in maps.items():                # Placeholders first
+        path = os.path.join(d, 'maps', f + '.grid')
+        if not os.path.exists(path):
+            write_grid(path, key, np.zeros((NX, NY)))
+    root = os.path.dirname(HERE)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, 'truth.gridb')
+        args = list(program) + [f'examples/{fname}/run.toml']
+        for s in TRUTH_51 + [f"output='{out}'"]:
+            args += ['--set', s]
+        mfile = os.path.join(tmp, 'measures.toml')
+        with open(mfile, 'w') as f:                # The [[measure]] tables
+            f.write(ENSEMBLE_51.split('# Observations')[0].replace(
+                '{D}', f'examples/{fname}'))
+        args += ['--measures', mfile]
+        subprocess.run(args, cwd=root, check=True, capture_output=True)
+        r = Result(out)
+        write_grid(os.path.join(d, 'maps', 'observed_isopach.grid'),
+                   'ISOPACH', r.surf[-1] - r.surf[0])
+        write_grid(os.path.join(d, 'maps', 'observed_top.grid'), 'HORIZON',
+                   r.abs_top[-1])
+        with open(os.path.join(tmp, 'measures.csv')) as f:
+            print(f.read(), end='')
+
+
 def main(argv):
+    if argv[:1] == ['--truth']:
+        truth(argv[1:] or None)
+        return
     names = argv or ORDER
     for n in names:
         if n[:2].isdigit() and n[2:3] == '_':  # a folder name: 05_cuspate_...

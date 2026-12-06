@@ -5,6 +5,7 @@
 | `.toml` | run file (input) and curve files |
 | `.grid` | maps (input) and results (output), text |
 | `.gridb` | results and maps, binary (32-bit floats) |
+| `ensemble.toml`, `.csv` | ensemble file (input; a `.toml` file) and the measures, sensitivity and calibration of an ensemble (output, section 7) |
 
 ## 1. Run file (`.toml`)
 
@@ -88,6 +89,9 @@ and `nan` are not supported. A key given twice is an error.
 | `[[sheet_flow]]` `factor`, `map`, `time_curve`, `sed_factor`, `plume_length` | unconfined flow from sources over the land: `map` (required) gives the sources, `factor` the water (m³/s) per unit of the map; the water runs downhill, split among the lower neighbours by slope, and carries `sed_factor` × discharge × slope × time (m³ per m³/s, unit slope and ka) of sediment, eroding below and depositing (coarsest first) above that; at the sea coarse grains fill the water next to the entry up to sea level and fine ones spread as a plume, `plume_length` (m, default 2000) being the decay length of the finest sediment (others settle faster). `sed_factor` and `plume_length` are one value for all groups |
 | `[compaction]` `porosity`, `decay_length` | mechanical compaction by burial, one table, one value per sediment each: porosity at the surface (0 to below 1) and the depth (m) at which it falls to 1/e of that (φ = φ0·e^(−z/c)); a layer takes the thickness-weighted mean of its sediments. A layer keeps its solid and thins as it goes deeper, after the other processes of the step; it does not swell when erosion unloads it. Typical values for deep burial: sand 0.49 and 3700 m, shale 0.63 and 1960 m, chalk 0.70 and 1400 m; young muds near the surface are looser and compact faster (example 25: 0.75 and 300 m) |
 | `[backstrip]` `grain_density`, `mantle_density`, `water_density` | backstripping after the last step, one table (section 4k; needs `[compaction]`): `grain_density` (kg/m3, one value or one per sediment, default 2650), `mantle_density` (default 3300), `water_density` (default 1030) |
+| `[synthetic]` `matrix_velocity`, `grain_density`, `porosity`, `decay_length`, `fluid_velocity`, `fluid_density`, `basement_velocity`, `basement_density`, `replacement_velocity`, `datum`, `frequency`, `sample_interval`, `length`, `well_step` | synthetic seismic and wells after the last step, one table (section 4n): `matrix_velocity` (m/s, one value or one per sediment; required), `grain_density` (kg/m3, default 2650), `porosity` and `decay_length` (per sediment; default those of `[compaction]`, required without it; no `decay_length`: constant porosity), `fluid_velocity` 1500 m/s and `fluid_density` 1030 kg/m3 (pore water and sea), `basement_velocity` 4500 m/s and `basement_density` 2600 kg/m3, `replacement_velocity` 2000 m/s (above sea level), `datum` (elevation of time zero, m; default the highest of the final surface and sea level), `frequency` (Ricker peak, Hz, default 30), `sample_interval` (ms, default 2, at most 65), `length` (ms; 0, the default: to the deepest basement plus the wavelet), `well_step` (m, default 0.5) |
+| `[[seismic]]` `file`, `x`, `y`, `every` | a synthetic seismic line or volume, one table each (needs `[synthetic]`): `file` (`.sgy` or `.segy`, in the folder of the result; required), `x`, `y` (m from the grid origin: a number for the nearest node line, `[min, max]`; absent: the whole grid), `every` (every n-th node, default 1) |
+| `[[well]]` `name`, `x`, `y`, `file` | a synthetic well log at the node nearest to `x`, `y` (m from the grid origin; required), one table each (needs `[synthetic]`): `name` (required), `file` (`.las`, in the folder of the result; default `<name>.las`) |
 | `[[tectonics]]` `factor`, `map`, `time_curve` | vertical uplift / subsidence |
 | `[[fault]]` | a kinematic fault (section 4) |
 | `[flexure]` `elastic_thickness`, `mantle_density`, `sediment_density`, `water_density`, `tectonic_density`, `youngs_modulus`, `poisson_ratio` | flexural isostasy, one table (section 4b); `elastic_thickness` Te (m) is required, 0 for local (Airy) isostasy. Defaults: 3300, 2300 and 1030 kg/m³, 0 (structural uplift is no load), 7·10¹⁰ Pa, 0.25 |
@@ -789,6 +793,76 @@ meteoric_rate = 0.05 # 1/ka
 
 Examples: `48_carbonate_factory_ramp`, `49_cemented_platform_top`.
 
+## 4n. Synthetic seismic and wells
+
+`[synthetic]` turns the final sediment columns into velocity and density
+after the last step and writes synthetic seismic (`[[seismic]]`, SEG-Y)
+and synthetic wells (`[[well]]`, LAS) into the folder of the result
+(`sedarch/model/synthetic.py`, `sedarch/io/seismic_files.py`). It does not
+change the run or the result file.
+
+Each layer of a column (one per step) gets:
+
+| Property | From |
+|---|---|
+| porosity φ | mean over the layer of φ0·e^(−z/c), z the depth below the final surface, φ0 and c the thickness-weighted means of its sediments (`porosity`, `decay_length`, by default those of `[compaction]`; without `decay_length` φ = φ0) |
+| matrix velocity Vm, grain density ρm | Vm: harmonic (time-average) mean of the sediments' `matrix_velocity`; ρm: their mean, both weighted by thickness |
+| density | ρ = φ ρf + (1 − φ) ρm |
+| P-wave velocity | Raymer–Hunt–Gardner V = (1 − φ)² Vm + φ Vf up to φ = 0.37; Wood's suspension 1/(ρV²) = φ/(ρf Vf²) + (1 − φ)/(ρm Vm²) from φ = 0.47; slowness linear in φ in between (Raymer et al. 1980) |
+
+The acoustic impedance is I = ρV and the reflection coefficient at the top
+of a layer R = (I_below − I_above)/(I_below + I_above): the sea above the
+deposit (on land the first layer itself, no reflection), the basement
+(`basement_velocity`, `basement_density`) below it. The two-way time t is
+counted from `datum`: `replacement_velocity` above sea level, the fluid
+velocity in the water, then the layers (2h/V each). A trace is Σ R·w(t −
+t_R) with the zero-phase Ricker wavelet w(s) = (1 − 2(πfs)²)·e^(−(πfs)²)
+placed at the exact time of each interface: normal incidence, no
+multiples, no transmission loss, no attenuation. Layers thinner than about
+a quarter of the wavelength (V/4f) are not resolved, as in real seismic.
+
+```toml
+[synthetic]
+matrix_velocity = [5500, 5500, 3500]  # m/s: gravel, sand, mud
+grain_density = [2650, 2650, 2700]
+basement_velocity = 2400
+basement_density = 2100
+frequency = 250                       # Hz (high-resolution shelf seismic)
+sample_interval = 0.25                # ms
+well_step = 0.1                       # m
+
+[[seismic]]                           # a west-east line
+file = "dip_line.sgy"
+y = 5000
+
+[[well]]
+name = "W3_slope"
+x = 14000
+y = 5000
+```
+
+**SEG-Y** (revision 1): 3200-byte textual header (40 lines, EBCDIC) with
+the wavelet, sampling, datum and the header bytes used; 400-byte binary
+header (sample interval in µs, samples per trace, format 5 = IEEE float,
+metres); then per trace a 240-byte header and its samples, all
+big-endian. Trace header bytes (from 1): 1–8 trace sequence, 9–12 and
+189–192 inline = grid row (1 = south), 13–16 and 193–196 crossline = grid
+column (1 = west), 21–24 CDP, 45–48 surface elevation (scalar −100 at
+69–70), 73–88 and 181–188 world X and Y (`XORIGIN`, `YORIGIN`, `ROTATION`;
+scalar −100 at 71–72), 115–118 samples and interval. Any seismic program
+(e.g. OpendTect, Python `segyio`) reads it.
+
+**LAS** (2.0): depth below the final surface every `well_step` metres down
+to the basement. `~Well` gives `WELL`, `X`, `Y` (world), `BASE` (deposit
+thickness, m), `TBASE` (two-way time of the basement, ms), `DATUM` and
+`SEA` (final sea level). Curves: `DEPT` (m), `ELEV` (m), `TWT` (ms),
+`AGE` (ka, the end of the step that laid the layer down; null for the
+layers of a run continued from), `PHI`, `VP` (m/s), `RHOB` (kg/m3), `AI`
+(10³ kg/m²/s), `SYN` (the synthetic trace at that time: a well tie), and
+`SED1`… (fraction of each sediment). Null: −999.25.
+
+Example: `52_synthetic_seismic_margin`.
+
 ## 5. Results (`.grid`)
 
 ```
@@ -926,3 +1000,160 @@ Layout, little-endian:
 
 Continuing from a `.gridb` result starts from the unrounded state, so it can
 differ slightly from a run continued from the text result.
+
+## 7. Command line, measures, ensembles and calibration
+
+```
+python -m sedarch [--set key=value ...] [--measures file.toml] run.toml [run2.toml ...]
+python -m sedarch --ensemble ensemble.toml
+```
+
+**`--set key=value`** changes one value of the run files as they are read,
+before they are checked; it can be given any number of times. The key is
+the path of the value in the run file: table names and keys separated by
+`.`, and elements of arrays and of `[[...]]` tables counted from 1 in
+brackets. The value is written as in TOML:
+
+| Setting | Changes |
+|---|---|
+| `output='runs/a/result.gridb'` | the result file (a TOML literal string: no escapes, also for Windows paths) |
+| `tide.range=6` | `range` in `[tide]` |
+| `dispersion[1].factor=0.05` | `factor` of the first `[[dispersion]]` table |
+| `channel[1].sources[1][5]=0.8` | the 5th number of the first source of the first channel group (sand supply, m3/s) |
+| `time.sealevel_curve[2][2]=-20` | the level of the second point of the sea-level curve |
+
+A key may be new in a table that exists (it is then checked like any key);
+tables and elements on the way must exist. The settings are listed at the
+start of the run's log.
+
+**`--measures file.toml`** reads the `[[measure]]` tables of the file (other
+keys are ignored) and writes their values at the end of each run to
+`measures.csv` in the folder of the result (`measure,value` lines; `nan`
+where there is nothing to measure):
+
+| Key | Value |
+|---|---|
+| `name` | name of the measure (no spaces, commas or quotes) |
+| `kind` | `thickness` (mean thickness of the deposit over the region, m), `volume` (km3), `fraction` (part of the deposit made of the sediments listed), `net_to_gross` (part of the deposit in layers in which the sediments listed make at least `cutoff`), `elevation` (mean surface, m), `shoreline` (mean distance of the shoreline from the grid origin, km), `thickness_misfit` (root mean square, m, of the deposit thickness of the sediments listed less the map `map`: an observed isopach), `surface_misfit` (root mean square, m, of the surface at the end less the map `map`: an observed horizon) |
+| `sediments` | sediments counted (from 1; default all) |
+| `cutoff` | `net_to_gross`: least part of the sediments listed in a net layer (default 0.5) |
+| `from` | `shoreline`: the land side, `"west"` (default), `"east"`, `"south"` or `"north"`; along each row (or column) of the region the shoreline is the first node below sea level coming from that side, and the measure is the mean over the rows that have one |
+| `map` | `thickness_misfit`, `surface_misfit`: the map file (`.grid` or `.gridb`, the size of the grid; a map of another size gives `nan`); its path follows the rule of run files |
+| `x`, `y` | region, in m from the grid origin (as channel sources): a number (the nearest row or column of nodes) or `[min, max]`; the whole grid when not given |
+
+The deposit is everything above the basement at the end of the run, after
+compaction, erosion and the moves of the faults; the sea level is the one
+at the end.
+
+**`--ensemble ensemble.toml`** runs a base run file many times, each member
+with some of its values changed, collects the measures of every member and
+says which values the measures depend on most. Example
+(`examples/50_delta_supply_ensemble/ensemble.toml`, shortened):
+
+```toml
+run = "examples/50_delta_supply_ensemble/run.toml"  # base run file
+output = "examples/50_delta_supply_ensemble/output/ensemble"  # members folder
+method = "morris"
+trajectories = 8  # 8 x (4 parameters + 1) = 40 members
+levels = 4
+seed = 50
+threads = 4
+
+[[parameter]]
+key = "channel[1].sources[1][5]"  # sand supply (m3/s)
+min = 0.2
+max = 1.0
+
+[[parameter]]
+key = "dispersion[1].factor"
+min = 0.01
+max = 0.1
+scale = "log"
+
+[[measure]]
+name = "shoreline_km"
+kind = "shoreline"
+```
+
+| Key | Value |
+|---|---|
+| `run` | base run file |
+| `output` | folder of the members (made if needed) |
+| `method` | `latin_hypercube` (default), `grid`, `morris`, `list` or `calibrate` (below) |
+| `members` | `latin_hypercube`: number of members (at least 2) |
+| `levels` | `grid`: values per parameter (default 3; a `[[parameter]]` may give its own); `morris`: values per parameter on the Morris grid (default 4) |
+| `trajectories` | `morris`: number of trajectories (default 10) |
+| `seed` | seed of the random numbers (default 1): the same seed gives the same members on every computer |
+| `threads` | members run at a time (default 0: one per processor core) |
+| `keep_results` | keep the result of each member (default false: only its log and measures) |
+| `max_runs` | `calibrate`: most members (default 100) |
+| `tolerance` | `calibrate`: stop when the simplex is smaller than this part of each range (default 0.01) |
+| `initial_step` | `calibrate`: the first steps from the start, as a part of each range (default 0.25) |
+| `[[parameter]]` | `key` (a path as for `--set`), `min` and `max` (all methods but `list`), `scale` (`"linear"`, default, or `"log"`: values spread evenly in log10, `min` > 0), `levels` (`grid`), `values` (`list`), `start` (`calibrate`: the first guess, default the middle of the range) |
+| `[[measure]]` | as for `--measures` (at least one) |
+| `[[target]]` | `calibrate` (at least one): `measure` (a name of the `[[measure]]` tables), `value` (observed) and `sigma` (its uncertainty, default 1) |
+
+Methods:
+
+- `latin_hypercube`: each parameter's range is cut into `members` equal
+  parts with one value in each, and the parts of the parameters are
+  paired at random. Sensitivity: the Spearman rank correlation of each
+  measure with each parameter (−1 to 1).
+- `grid`: every combination of `levels` values per parameter, from `min` to
+  `max` (the last parameter changing fastest). Sensitivity as above.
+- `morris`: Morris elementary effects. Each trajectory starts at a random
+  point of a grid of `levels` values per parameter and changes one
+  parameter at a time, in random order, by `levels / (2 (levels − 1))` of
+  its range (2/3 for 4 levels); `trajectories × (parameters + 1)` members.
+  The elementary effect of a step is the change of the measure divided by
+  the change of the parameter as a part of its range. Sensitivity:
+  `mu_star` (mean of the absolute effects: how much the measure depends on
+  the parameter), `mu` (mean effect, with its sign) and `sigma` (their
+  standard deviation: large when the effect depends on the other
+  parameters or is not linear), in measure units per whole range.
+- `list`: the members take the `values` of the parameters in turn (every
+  parameter gives as many). No sensitivity.
+- `calibrate`: a Nelder–Mead simplex search for the values that fit the
+  targets best. The misfit of a member is the mean over the targets of
+  `((measure − value) / sigma)²` (10^30 for a failed member or a `nan`
+  measure). The search works with each range scaled to [0, 1] (`log`
+  parameters in log10) and stays in it. The first simplex is the start and
+  one point `initial_step` away along each parameter. Each iteration then
+  runs the reflection, expansion, outside and inside contraction of the
+  worst point at once and keeps the one the Nelder–Mead rules take (a
+  shrink runs the other points again); a point already run is not run
+  again. Because all four run, the search takes the same path at any
+  number of `threads`. It stops when every point of the simplex is
+  within `tolerance` of the best, or when the next iteration would pass
+  `max_runs`. For a misfit map (`thickness_misfit`, `surface_misfit`) the
+  target is `value = 0`, with `sigma` the misfit the model can be
+  expected to reach.
+
+The values are written with six significant digits and the members run
+with exactly those. A parameter that must be a whole number (e.g.
+`time.step_count`) is used as the run file uses it (step counts are
+rounded to the nearest).
+
+Each member runs as its own `python -m sedarch` process (the program that runs the
+ensemble), with `--set` for its values and its result, and `--measures`
+with the ensemble file: `output/member_001/` holds its `run.log` and
+`measures.csv` (and `result.gridb` with `keep_results`). Paths in the
+ensemble file follow the rule of run files (the current folder, or the
+ensemble file's folder with `SEDARCH_RUN_RELATIVE`); the base run file reads
+its own paths as when it runs alone. The base run file is checked with the
+values of the first member before any member runs. A failed member is
+marked `failed` in `members.csv` and left out of the sensitivity.
+
+Outputs in the `output` folder:
+
+| File | Contents |
+|---|---|
+| `members.csv` | `member,status,<parameter keys>,<measure names>`: one line per member, its values and measures |
+| `sensitivity.csv` | `morris`: `measure,parameter,mu_star,mu,sigma,rank`; `latin_hypercube` and `grid`: `measure,parameter,spearman,rank`; rank 1 is the parameter the measure depends on most |
+| `members.csv` (`calibrate`) | `member,status,stage,<parameter keys>,<measure names>,misfit`, in the order run; `stage` is `start`, `reflect`, `expand`, `contract_out`, `contract_in` or `shrink` |
+| `best.csv` (`calibrate`) | `kind,name,value,observed,sigma`: the best member (`member`), its misfit (`misfit`), values (`parameter`) and measures (`measure`, with the observed value and sigma of the targets) |
+
+The log of the ensemble lists, for each measure, the parameters from the
+most to the least influential; calibrating, the best misfit of each
+iteration, the fit of the best member to each target and the command
+that runs it.

@@ -38,9 +38,12 @@ from ..processes.bedrock import BedrockUnits, bedrock_units_on
 from ..processes.cementation import cemented_fractions, cementation_on
 from ..processes.compaction import compaction_on
 from .horizons import Horizons, move_with_columns
+from .measures import (compute_measures, measure_text, measures_path,
+                       read_measure_file, write_measures)
 from .processes import make_transport, stream_power_on
 from .state import ModelState, initial_state
 from .structure import Structure
+from .synthetic import setup_synthetic, write_synthetics
 
 # Environment variable: when set, relative paths of a run file start from
 # the folder of the run file instead of the current folder
@@ -72,11 +75,18 @@ class Budget:
 
 
 class Simulation:
-    def __init__(self, infile, err=sys.stderr, step_callback=None):
+    def __init__(self, infile, err=sys.stderr, step_callback=None,
+                 settings=(), measure_file=''):
         """step_callback(step, total, time, top, sealevel) is called after
         each step is written (top is a copy, (nx, ny)); returning True
-        stops the run."""
+        stops the run. settings: changes of the run file as read
+        ("key=value", see config.apply_setting); measure_file: a file of
+        [[measure]] tables, whose values at the end of the run are written
+        to measures.csv in the folder of the result."""
         self.infile = infile
+        self.settings = list(settings)
+        self.measure_file = measure_file
+        self.measures = []
         self.err = err
         self.step_callback = step_callback
         self.cancelled = False
@@ -102,6 +112,7 @@ class Simulation:
         self.bs_water = []
         self.bs_sea = []
         self.bs_layers = []
+        self.layer_times = []  # time of each bs_layers entry (ka)
         self.layer_counts = False
         self.bedrock = False
         self.bedrock_units = BedrockUnits()
@@ -150,8 +161,40 @@ class Simulation:
             gw.write_volume(state.output, 'CEMENT_FRACTION', frac)
         self.say()
         self.report_budget()
+        if self.measures:
+            self.write_measure_file()
+        if cfg.synthetic.on and self.ok:
+            self.write_synthetic_files()
         self.postprocess()
         return True
+
+    def write_measure_file(self):
+        state = self.state
+        path = measures_path(state.output)
+        sea = interpolate_value(self.cfg.time.sealevel_curve, self.timelast)
+        v = compute_measures(self.measures, state.columns, state.top,
+                             state.cellside, sea)
+        if not write_measures(path, self.measures, v):
+            self.say(f"ERROR: cannot write '{path}'")
+            return
+        self.say(f'\nMeasures ({path}):')
+        for m, x in zip(self.measures, v):
+            self.say(f'  {m.name:<24} {measure_text(x)}')
+
+    def write_synthetic_files(self):
+        sy = self.cfg.synthetic
+        if not sy.seismic and not sy.wells:
+            return
+        state = self.state
+        if not state.output:
+            self.say('WARNING: [synthetic] needs a result file (its folder '
+                     'holds the SEG-Y and LAS files); nothing written')
+            return
+        sea = interpolate_value(self.cfg.time.sealevel_curve, self.timelast)
+        write_synthetics(sy, state.columns, state.top, sea, state.cellside,
+                         state.xorigin, state.yorigin, state.rotation,
+                         self.bs_layers, self.layer_times,
+                         os.path.dirname(state.output), self.err)
 
     # Set up
 
@@ -167,7 +210,11 @@ class Simulation:
                              '(see FILE_FORMATS.md)')
         folder = run_folder(infile)
         self.say(f"Relative paths are taken from '{folder or os.getcwd()}'")
-        self.cfg = cfg = read_run(infile, folder)
+        self.cfg = cfg = read_run(infile, folder, self.settings)
+        for setting in self.settings:
+            self.say(f'Setting: {setting}')
+        if self.measure_file:
+            self.measures = read_measure_file(self.measure_file)
         self.state = state = initial_state(cfg, self.err)
         self.timelast = REAL(state.time)
         g = format_g
@@ -219,9 +266,15 @@ class Simulation:
             sea0 = REAL(interpolate_value(state.sealevel_curve, state.time))
             self.bs_sea = [sea0]
             self.bs_water = [(sea0 - state.top).astype(REAL)]
-        self.layer_counts = b.on or cementation_on(cfg.cementation)
+        if cfg.synthetic.on:
+            setup_synthetic(cfg.synthetic,
+                            comp.porosity if self.compaction else [],
+                            comp.decay if self.compaction else [], self.err)
+        self.layer_counts = b.on or cementation_on(cfg.cementation) or \
+            cfg.synthetic.on
         if self.layer_counts:
             self.bs_layers = [layer_counts(state.columns)]
+            self.layer_times = [REAL(state.time)]
         self.bedrock = bedrock_units_on(cfg.bedrock)
         if self.bedrock:
             self.bedrock_units.setup(cfg.bedrock, state.columns)
@@ -251,6 +304,17 @@ class Simulation:
             if not stream_power_on(cfg.stream_power):
                 self.say('WARNING: bedrock units without [stream_power]: '
                          'only their fractions are used')
+        if cfg.synthetic.on:
+            sy = cfg.synthetic
+            line = (f'Synthetics after the run: Ricker {g(sy.frequency)} Hz, '
+                    f'{g(sy.sample_interval)} ms; matrix velocity ' +
+                    ' '.join(g(x) for x in sy.matrix_velocity) +
+                    ' m/s, porosity ' + ' '.join(g(x) for x in sy.porosity))
+            if len(sy.decay):
+                line += ', decay length (m) ' + ' '.join(
+                    g(x) for x in sy.decay)
+            self.say(line + f'; {len(sy.seismic)} section(s), '
+                     f'{len(sy.wells)} well(s)')
         if b.on:
             self.say('Backstripping after the run: grain density ' +
                      ' '.join(g(x) for x in b.grain_density) +
@@ -435,6 +499,7 @@ class Simulation:
             self.bs_water.append((REAL(sealevel_end) - s.top).astype(REAL))
         if self.layer_counts:
             self.bs_layers.append(layer_counts(s.columns))
+            self.layer_times.append(REAL(s.time))
         s.columns.write_sed(out, 'SED')
         for name, m in (('WAVE_ERG_MAP', s.wave_energy),
                         ('WAVE_ERGVX_MAP', s.wave_energy_x),

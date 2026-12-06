@@ -6,19 +6,27 @@
 For each example it reads output/result.gridb, prints measures to compare
 with the analog named in NOTE.md and writes output/summary.png: initial and
 final surface with the shorelines, deposit thickness and composition, and a
-west-east and a south-north section coloured by composition. The measures
-and the figure come from sedarch_check.py, which works on any result.
+west-east and a south-north section coloured by composition. Where the
+run wrote synthetic seismic (output/*.sgy) and wells (output/*.las) it also
+checks them and draws output/seismic.png; for an ensemble or calibration
+(ensemble.toml) it reports output/ensemble and draws output/summary.png.
+The measures and the figure come from sedarch_check.py, which works on any
+result.
 """
 
 from __future__ import annotations
 
 import os
+import struct
 import sys
+
+import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-from sedarch_check import Result, measures, figure  # noqa: E402
+from sedarch_check import (Result, measures, figure, colours,  # noqa: E402
+                           _section, TYPE_COLORS)
 
 # Section lines: (west-east row y in km, south-north column x in km)
 SECTIONS = {'01_scree_apron': (5.2, 3.5), '15_halfgraben_lake': (5.0, 8.0),
@@ -30,7 +38,401 @@ SECTIONS = {'01_scree_apron': (5.2, 3.5), '15_halfgraben_lake': (5.0, 8.0),
             '28_offset_fan_belt': (5.0, 5.5),
             '33_detachment_fold_growth': (5.0, 9.0),
             '43_pelagic_drape_ccd': (5.0, 7.0),
-            '45_salt_withdrawal_minibasins': (2.0, 12.5)}
+            '45_salt_withdrawal_minibasins': (2.0, 12.5),
+            '52_synthetic_seismic_margin': (5.0, 11.5)}
+
+
+# ------------------------------------------------------------- synthetics
+
+def read_segy(path):
+    """Traces (n, ns), sample interval (ms), and per trace (inline,
+    crossline, cdp x, cdp y, elevation) of a SEG-Y file written by SedArch"""
+    with open(path, 'rb') as f:
+        b = f.read()
+    dt = struct.unpack('>H', b[3216:3218])[0] / 1000.0
+    ns = struct.unpack('>H', b[3220:3222])[0]
+    size = 240 + 4 * ns
+    n = (len(b) - 3600) // size
+    tr = np.zeros((n, ns), np.float32)
+    head = []
+    for k in range(n):
+        o = 3600 + k * size
+        h = b[o:o + 240]
+        il, xl = struct.unpack('>ii', h[188:196])
+        x, y = struct.unpack('>ii', h[180:188])
+        elev = struct.unpack('>i', h[44:48])[0]
+        head.append((il, xl, x / 100, y / 100, elev / 100))
+        tr[k] = np.frombuffer(b, '>f4', ns, o + 240)
+    return tr, dt, np.array(head)
+
+
+def read_las(path):
+    """Well name, x, y and the curves (name -> array; null as NaN) with
+    the other values of the ~Well section (name -> number)"""
+    well, x, y, names, rows = '', 0.0, 0.0, [], []
+    params = {}
+    section = ''
+    with open(path) as f:
+        for line in f:
+            if line.startswith('~'):
+                section = line[1].upper()
+                continue
+            if section == 'W':
+                key = line.split('.')[0].strip()
+                val = line[line.index('.') + 1:line.rindex(':')].split(
+                    None, 1)[-1].strip()
+                if key == 'WELL':
+                    well = val
+                elif key == 'X':
+                    x = float(val)
+                elif key == 'Y':
+                    y = float(val)
+                elif key not in ('STRT', 'STOP', 'STEP', 'NULL'):
+                    params[key] = float(val)
+            elif section == 'C':
+                names.append(line.split('.')[0].strip())
+            elif section == 'A' and line.strip():
+                rows.append([float(v) for v in line.split()])
+    a = np.array(rows).reshape(-1, len(names))
+    a[a == -999.25] = np.nan
+    curves = {n: a[:, i] for i, n in enumerate(names)}
+    curves.update(params)                          # BASE, TBASE, DATUM, SEA
+    return well, x, y, curves
+
+
+def ricker(t, f):
+    a = (np.pi * f * t) ** 2
+    return np.where(a > 40, 0.0, (1 - 2 * a) * np.exp(-a))
+
+
+def rock(phi, vm, rhom, vf=1500.0, rhof=1030.0):
+    """Velocity of the synthetics (Raymer-Hunt-Gardner, Wood, slowness
+    interpolated between porosities 0.37 and 0.47)"""
+    def raymer(p):
+        return (1 - p) ** 2 * vm + p * vf
+
+    def wood(p):
+        rho = p * rhof + (1 - p) * rhom
+        comp = p / (rhof * vf * vf) + (1 - p) / (rhom * vm * vm)
+        return np.sqrt(1 / (rho * comp))
+    if phi <= 0.37:
+        return raymer(phi)
+    if phi >= 0.47:
+        return wood(phi)
+    a = (phi - 0.37) / 0.10
+    return 1 / ((1 - a) / raymer(0.37) + a / wood(0.47))
+
+
+def check_well(c, run, trace, dt):
+    """Check a synthetic well against the rock physics and the trace:
+    velocity and density made again from its porosity and fractions
+    (largest relative difference), and the trace made again from its
+    impedance blocks (correlation with the SEG-Y trace)"""
+    import tomllib
+    sy = tomllib.loads(run)['synthetic']
+    seds = sorted(k for k in c if k.startswith('SED') and k[3:].isdigit())
+    n = len(seds)
+
+    def per(key, d):
+        v = sy.get(key, d)
+        return np.array(v if isinstance(v, list) else [v] * n, float)
+    vm, rhom = per('matrix_velocity', 0), per('grain_density', 2650)
+    vf, rhof = sy.get('fluid_velocity', 1500), sy.get('fluid_density', 1030)
+    ib = sy.get('basement_velocity', 4500) * sy.get('basement_density', 2600)
+    f = sy['frequency']
+    ok = np.isfinite(c['VP'])
+    if not ok.any():
+        return np.nan, np.nan
+    fr = np.array([c[k][ok] for k in seds])
+    fr = fr / fr.sum(0)
+    phi = c['PHI'][ok]
+    vmat = 1 / (fr / vm[:, None]).sum(0)
+    rm = (fr * rhom[:, None]).sum(0)
+    v = np.array([rock(p, a, b, vf, rhof) for p, a, b in zip(phi, vmat, rm)])
+    rho = phi * rhof + (1 - phi) * rm
+    err = max(np.max(np.abs(v / c['VP'][ok] - 1)),
+              np.max(np.abs(rho / c['RHOB'][ok] - 1)))
+    # Impedance blocks: an interface half a step above the first sample
+    # of a new value; the sea above, the basement below
+    ai = c['AI'][ok] * 1e3
+    tw = c['TWT'][ok] * 1e-3
+    above = rhof * vf if c['SEA'] > c['ELEV'][0] else ai[0]
+    st, sr = [], []
+    for i in range(len(ai)):
+        if ai[i] != above:
+            t = tw[i] if i == 0 else 0.5 * (tw[i - 1] + tw[i])
+            st.append(t)
+            sr.append((ai[i] - above) / (ai[i] + above))
+            above = ai[i]
+    st.append(c['TBASE'] * 1e-3)
+    sr.append((ib - above) / (ib + above))
+    st, sr = np.array(st), np.array(sr)
+    tt = np.arange(trace.size) * dt * 1e-3
+    win = (tt > tw[0] - 0.01) & (tt < c['TBASE'] * 1e-3 + 0.01)
+    own = (sr[None, :] * ricker(tt[win, None] - st[None, :], f)).sum(1)
+    return err, float(np.corrcoef(own, trace[win])[0, 1])
+
+
+def seismic_report(r, name, folder, path):
+    """Check the synthetic seismic and wells of a run and draw them"""
+    import glob
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    run = open(os.path.join(HERE, name, 'run.toml')).read()
+    freq = float(run.split('frequency =')[1].split()[0])
+    lines = {os.path.basename(p)[:-4]: read_segy(p)
+             for p in sorted(glob.glob(os.path.join(folder, '*.sgy')))}
+    wells = [read_las(p) for p in sorted(glob.glob(os.path.join(folder,
+                                                                '*.las')))]
+    cs = r.cellside
+    print('  synthetic seismic (Ricker {:g} Hz)'.format(freq))
+    for k, (tr, dt, hd) in lines.items():
+        print(f'    {k:18s} {tr.shape[0]} traces x {tr.shape[1]} samples '
+              f'of {dt:g} ms, peak amplitude {np.abs(tr).max():.3f}')
+    dip = next(iter(lines.values()))
+    for well, x, y, c in wells:
+        ok = np.isfinite(c['VP'])
+        h, t0, t1 = c['BASE'], c['TWT'][0], c['TBASE']
+        vint = 2 * h / ((t1 - t0) * 1e-3) if t1 > t0 else np.nan
+        sand = np.nanmean(c['SED2'][ok]) if ok.any() else np.nan
+        # Same trace in the SEG-Y line (by its coordinates)
+        tr, dt, hd = dip
+        j = np.argmin(np.hypot(hd[:, 2] - x, hd[:, 3] - y))
+        trace = tr[j]
+        tt = np.arange(trace.size) * dt
+        seis = np.interp(c['TWT'], tt, trace)
+        tie = np.corrcoef(seis, c['SYN'])[0, 1]
+        rock_err, rec = check_well(c, run, trace, dt)
+        print(f'    well {well}: {h:.1f} m of deposit in {t1 - t0:.1f} ms '
+              f'(mean velocity {vint:.0f} m/s), porosity '
+              f'{np.nanmax(c["PHI"]):.2f} to {np.nanmin(c["PHI"]):.2f}, '
+              f'sand {sand * 100:.0f} %, top Vp {c["VP"][0]:.0f} m/s; '
+              f'tie SEG-Y/LAS r = {tie:.4f}; from the logs: velocity and '
+              f'density within {rock_err * 100:.4f} %, trace r = {rec:.3f}')
+
+    fig = plt.figure(figsize=(15, 11))
+    gs = fig.add_gridspec(3, 4, height_ratios=[1, 1, 1.15])
+    ysec = SECTIONS.get(name, (5.0, 8.0))[0]
+    iy = min(int(round(ysec * 1000 / cs)), r.ny - 1)
+    xk = np.arange(r.nx) * cs / 1000
+    a = fig.add_subplot(gs[0, :])
+    _section(a, r, xk, r.surf[:, :, iy], colours(r)[:, :, iy],
+             f'Geological dip section at y = {ysec:g} km')
+    for well, x, y, c in wells:
+        a.axvline(x / 1000, color='m', lw=1)
+        a.text(x / 1000, a.get_ylim()[0], ' ' + well, color='m',
+               fontsize=8, ha='left', va='bottom')
+    for row, (k, (tr, dt, hd)) in zip((1, 2), lines.items()):
+        if row == 2:
+            a = fig.add_subplot(gs[2, :2])
+        else:
+            a = fig.add_subplot(gs[1, :])
+        along = hd[:, 2] if np.ptp(hd[:, 2]) > np.ptp(hd[:, 3]) else hd[:, 3]
+        along = along / 1000
+        v = np.percentile(np.abs(tr), 99.5)
+        busy = np.nonzero(np.abs(tr).max(0) > 0.02 * v)[0]
+        t0 = max(busy[0] - 10, 0) * dt
+        t1 = min(busy[-1] + 10, tr.shape[1] - 1) * dt
+        a.imshow(tr.T, aspect='auto', cmap='seismic', vmin=-v, vmax=v,
+                 extent=[along[0], along[-1], tr.shape[1] * dt, 0])
+        a.set_ylim(t1, t0)
+        a.set_ylabel('two-way time (ms)')
+        a.set_xlabel('km')
+        a.set_title(f'Synthetic seismic: {k} (Ricker {freq:g} Hz; red: '
+                    'impedance increase)')
+        if row == 1:
+            for well, x, y, c in wells:
+                a.axvline(x / 1000, color='m', lw=0.8)
+    # Logs of the deepest well against the trace
+    well, x, y, c = max(wells, key=lambda w: np.nanmax(w[3]['DEPT']))
+    tr, dt, hd = dip
+    j = np.argmin(np.hypot(hd[:, 2] - x, hd[:, 3] - y))
+    tt = np.arange(tr.shape[1]) * dt
+    ok = np.isfinite(c['VP'])
+    a = fig.add_subplot(gs[2, 2])
+    a.plot(c['VP'][ok], c['TWT'][ok], 'k', lw=1, label='Vp (m/s)')
+    a.plot(c['RHOB'][ok], c['TWT'][ok], 'g', lw=1, label='density (kg/m3)')
+    a.set_ylim(c['TWT'][ok][-1] + 5, c['TWT'][0] - 5)
+    a.set_ylabel('two-way time (ms)')
+    a.legend(fontsize=7, loc='lower left')
+    a.set_title(f'{well}: logs')
+    b = fig.add_subplot(gs[2, 3], sharey=a)
+    sand = c['SED2'][ok] + c['SED1'][ok]
+    b.fill_betweenx(c['TWT'][ok], 0, sand, color=TYPE_COLORS['sand'],
+                    step='mid', label='sand + gravel fraction')
+    b.plot(tr[j] / max(np.abs(tr[j]).max(), 1e-9) * 0.5 + 0.5, tt, 'b',
+           lw=1, label='trace (SEG-Y)')
+    b.plot(c['SYN'] / max(np.abs(tr[j]).max(), 1e-9) * 0.5 + 0.5,
+           c['TWT'], 'r:', lw=1.5, label='SYN (LAS)')
+    b.set_xlim(0, 1)
+    b.legend(fontsize=7, loc='lower left')
+    b.set_title(f'{well}: lithology and synthetic')
+    title = open(os.path.join(HERE, name, 'run.toml')).readline()[2:].strip()
+    fig.suptitle(f'{name}: {title}', fontsize=12)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+# ------------------------------------------------------------- ensembles
+
+# Short names of ensemble parameters for the figures
+PARAM_LABELS = {
+    'channel[1].sources[1][5]': 'sand supply (m3/s)',
+    'tectonics[1].factor': 'subsidence factor (m/ka)',
+    'time.sealevel_curve[2][2]': 'sea level at the end (m)',
+    'dispersion[1].factor': 'dispersion (m2/ka)',
+}
+
+
+def read_csv(path):
+    with open(path) as f:
+        rows = [line.rstrip('\n').split(',') for line in f if line.strip()]
+    return rows[0], rows[1:]
+
+
+def ensemble_report(name, folder, path):
+    """Print the sensitivity ranking of an ensemble and draw its figure:
+    mu* (or the rank correlation) of every measure and parameter, and each
+    of the first two measures against its most influential parameter"""
+    head, rows = read_csv(os.path.join(folder, 'members.csv'))
+    shead, srows = read_csv(os.path.join(folder, 'sensitivity.csv'))
+    ok = [r for r in rows if r[1] == 'ok']
+    params = [h for h in head[2:] if any(h == s[1] for s in srows)]
+    meas = [h for h in head[2 + len(params):]]
+    morris = shead[2] == 'mu_star'
+    val = {(s[0], s[1]): float(s[2]) for s in srows}
+    print(f'  members: {len(rows)} ({len(rows) - len(ok)} failed), '
+          f'{"Morris mu* per whole range" if morris else "Spearman rho"}')
+    top = {}
+    for m in meas:
+        order = sorted(params, key=lambda p: -abs(val[(m, p)]))
+        top[m] = order
+        print(f'  {m:20s} ' + ', '.join(
+            f'{PARAM_LABELS.get(p, p)} {val[(m, p)]:.3g}' for p in order))
+    col = {h: i for i, h in enumerate(head)}
+
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(1, 3, figsize=(16, 5.2),
+                           gridspec_kw={'width_ratios': [1.3, 1, 1]})
+    a = ax[0]
+    grid = np.array([[abs(val[(m, p)]) for p in params] for m in meas])
+    norm = grid / np.maximum(grid.max(axis=1, keepdims=True), 1e-12)
+    a.imshow(norm, cmap='Blues', vmin=0, vmax=1, aspect='auto')
+    for i in range(len(meas)):
+        for j in range(len(params)):
+            a.text(j, i, f'{grid[i, j]:.3g}', ha='center', va='center',
+                   color='w' if norm[i, j] > 0.6 else 'k', fontsize=9)
+    a.set_xticks(range(len(params)))
+    a.set_xticklabels([PARAM_LABELS.get(p, p) for p in params],
+                      rotation=25, ha='right', fontsize=8)
+    a.set_yticks(range(len(meas)))
+    a.set_yticklabels(meas, fontsize=8)
+    a.set_title(('Morris mu* (measure units per whole range)' if morris else
+                 '|Spearman rank correlation|') + '\nshaded per measure')
+    for a, m in zip(ax[1:], meas[:2]):
+        p, q = top[m][0], top[m][1]
+        x = [float(r[col[p]]) for r in ok]
+        y = [float(r[col[m]]) for r in ok]
+        c = [float(r[col[q]]) for r in ok]
+        sc = a.scatter(x, y, c=c, cmap='viridis', s=30, edgecolors='k',
+                       linewidths=0.4)
+        fig.colorbar(sc, ax=a, label=PARAM_LABELS.get(q, q))
+        a.set_xlabel(PARAM_LABELS.get(p, p))
+        a.set_ylabel(m)
+        a.set_title(f'{m}: most influential parameter')
+        a.grid(alpha=0.3)
+    fig.suptitle(f'{name}: {len(rows)} members')
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def calibration_report(name, folder, path):
+    """Print the best member of a calibration and draw its figure: the
+    misfit of the members in order, the members in the plane of two
+    parameters, and the fit of the best member to each target"""
+    head, rows = read_csv(os.path.join(folder, 'members.csv'))
+    _, best = read_csv(os.path.join(folder, 'best.csv'))
+    col = {h: i for i, h in enumerate(head)}
+    member = next(r[1] for r in best if r[0] == 'member')
+    misfit = next(r[2] for r in best if r[0] == 'misfit')
+    value = {r[1]: float(r[2]) for r in best if r[0] == 'parameter'}
+    params = list(value)
+    targets = [r[1:] for r in best if r[0] == 'measure' and r[3] != '']
+    print(f'  members: {len(rows)}, best {member}, misfit {misfit}')
+    for p in params:
+        print(f'  {PARAM_LABELS.get(p, p):34s} {value[p]:g}')
+    for r in targets:
+        print(f'  {r[0]:34s} {r[1]} (observed {r[2]} +- {r[3]})')
+    truth = {}
+    try:                      # A twin experiment: the values of the truth
+        from make_examples import TRUTH_51
+        if name.endswith('delta_calibration'):
+            truth = {k: float(v) for k, v in
+                     (t.split('=') for t in TRUTH_51)}
+    except ImportError:
+        pass
+
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(1, 3, figsize=(16, 5.2))
+    f = np.array([float(r[col['misfit']]) for r in rows])
+    a = ax[0]
+    a.semilogy(np.arange(1, len(f) + 1), f, 'o', ms=4, color='0.6',
+               label='member')
+    a.semilogy(np.arange(1, len(f) + 1), np.minimum.accumulate(f), '-',
+               color='C3', label='best so far')
+    a.set_xlabel('member (run order)')
+    a.set_ylabel('misfit (mean of squared residual / sigma)')
+    a.set_title('Nelder-Mead search')
+    a.legend()
+    a.grid(alpha=0.3)
+    a = ax[1]
+    px, py = params[0], params[-1]
+    x = [float(r[col[px]]) for r in rows]
+    y = [float(r[col[py]]) for r in rows]
+    sc = a.scatter(x, y, c=np.log10(f), cmap='viridis_r', s=30,
+                   edgecolors='k', linewidths=0.4)
+    a.plot(x, y, '-', color='0.8', lw=0.5, zorder=0)
+    fig.colorbar(sc, ax=a, label='log10 misfit')
+    a.plot(value[px], value[py], '*', ms=16, color='C3',
+           mec='k', label='best')
+    if px in truth and py in truth:
+        a.plot(truth[px], truth[py], 'P', ms=13, color='w', mec='k',
+               label='truth')
+    a.set_xlabel(PARAM_LABELS.get(px, px))
+    a.set_ylabel(PARAM_LABELS.get(py, py))
+    a.set_title('members')
+    a.legend()
+    a.grid(alpha=0.3)
+    a = ax[2]
+    res = [(float(r[1]) - float(r[2])) / float(r[3]) for r in targets]
+    a.barh(range(len(res)), res, color=['C0' if abs(v) <= 1 else 'C3'
+                                        for v in res])
+    a.axvline(0, color='k', lw=0.8)
+    for v in (-1, 1):
+        a.axvline(v, color='0.5', ls='--', lw=0.8)
+    a.set_yticks(range(len(res)))
+    a.set_yticklabels([r[0] for r in targets], fontsize=8)
+    lim = max(1.5, 1.1 * max(abs(v) for v in res))
+    a.set_xlim(-lim, lim)
+    a.set_xlabel('(model - observed) / sigma')
+    a.set_title('fit of the best member')
+    a.grid(alpha=0.3, axis='x')
+    lines = [f'{PARAM_LABELS.get(p, p)}: {value[p]:.3g}' +
+             (f' (truth {truth[p]:g})' if p in truth else '')
+             for p in params]
+    fig.suptitle(f'{name}: {len(rows)} members; best ' + '; '.join(lines),
+                 fontsize=10)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
 
 
 def main(argv):
@@ -38,6 +440,17 @@ def main(argv):
                            if n[:2].isdigit() and os.path.isdir(
                                os.path.join(HERE, n)))
     for name in names:
+        ens = os.path.join(HERE, name, 'output', 'ensemble')
+        if os.path.exists(os.path.join(HERE, name, 'ensemble.toml')):
+            if not os.path.exists(os.path.join(ens, 'members.csv')):
+                print(f'{name}: no ensemble yet')
+                continue
+            print(f'\n{name}')
+            report = calibration_report if os.path.exists(
+                os.path.join(ens, 'best.csv')) else ensemble_report
+            report(name, ens, os.path.join(HERE, name, 'output',
+                                           'summary.png'))
+            continue
         res = os.path.join(HERE, name, 'output', 'result.gridb')
         if not os.path.exists(res):
             print(f'{name}: no result yet')
@@ -50,6 +463,9 @@ def main(argv):
         ysec, xsec = SECTIONS.get(name, (5.0, 8.0))
         figure(r, os.path.join(HERE, name, 'output', 'summary.png'),
                f'{name}: {title[2:].strip()}', ysec, xsec)
+        out = os.path.join(HERE, name, 'output')
+        if any(f.endswith('.sgy') for f in os.listdir(out)):
+            seismic_report(r, name, out, os.path.join(out, 'seismic.png'))
 
 
 if __name__ == '__main__':

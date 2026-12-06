@@ -4,7 +4,8 @@
     python examples/run_examples.py -j 2 04_birdsfoot_lobes 13_basin_floor_lobes
 
 Run from the SedArch_Python_GUI_v1 folder. Each run's log goes to
-examples/<name>/output/run.log.
+examples/<name>/output/run.log. An example with an ensemble.toml runs its
+ensemble (python -m sedarch --ensemble).
 """
 
 from __future__ import annotations
@@ -24,8 +25,11 @@ def run(name):
     os.makedirs(out, exist_ok=True)
     t0 = time.monotonic()
     with open(os.path.join(out, 'run.log'), 'w') as log:
-        rc = subprocess.call([sys.executable, '-m', 'sedarch',
-                              f'examples/{name}/run.toml'], cwd=ROOT,
+        ens = os.path.join(HERE, name, 'ensemble.toml')
+        args = ['--ensemble', f'examples/{name}/ensemble.toml'] \
+            if os.path.exists(ens) else [f'examples/{name}/run.toml']
+        rc = subprocess.call([sys.executable, '-m', 'sedarch'] + args,
+                             cwd=ROOT,
                              stdout=log, stderr=subprocess.STDOUT)
     status = 'ok' if rc == 0 else f'FAILED ({rc})'
     print(f'{name:28s} {status}  {time.monotonic() - t0:6.0f} s', flush=True)

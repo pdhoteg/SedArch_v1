@@ -17,7 +17,7 @@ import numpy as np
 
 from .errors import InputError
 from .io import toml
-from .io.grid_file import GridFile, is_grid_path, read_grid_file
+from .io.grid_file import GridFile, has_extension, is_grid_path, read_grid_file
 from .io.numbers import parse_int, parse_prefix, same_real
 from .io.toml import TABLE, TomlError, Value
 from .numerics import COMPLEX, REAL
@@ -305,6 +305,50 @@ class BedrockUnit:
 
 
 @dataclass
+class SeismicSection:
+    """A [[seismic]] table: traces of a region of the grid to a SEG-Y file"""
+    file: str = ''  # relative to the folder of the result
+    has_x: bool = False
+    has_y: bool = False
+    x0: REAL = REAL(0)  # region (m from the grid origin)
+    x1: REAL = REAL(0)
+    y0: REAL = REAL(0)
+    y1: REAL = REAL(0)
+    every: REAL = REAL(1)  # every n-th node in both directions
+
+
+@dataclass
+class SyntheticWell:
+    """A [[well]] table: a LAS log at the node nearest to (x, y)"""
+    name: str = ''
+    file: str = ''  # relative to the folder of the result; default name.las
+    x: REAL = REAL(0)  # m from the grid origin
+    y: REAL = REAL(0)
+
+
+@dataclass
+class SyntheticSettings:
+    on: bool = False  # a [synthetic] table is given
+    matrix_velocity: np.ndarray = field(default_factory=_empty_vec)  # m/s
+    grain_density: np.ndarray = field(default_factory=_empty_vec)  # kg/m3
+    porosity: np.ndarray = field(default_factory=_empty_vec)
+    decay: np.ndarray = field(default_factory=_empty_vec)  # m
+    fluid_velocity: REAL = REAL(1500)  # pore water and sea (m/s)
+    fluid_density: REAL = REAL(1030)  # kg/m3
+    basement_velocity: REAL = REAL(4500)
+    basement_density: REAL = REAL(2600)
+    replacement_velocity: REAL = REAL(2000)  # above sea level, to the datum
+    has_datum: bool = False
+    datum: REAL = REAL(0)  # elevation of time zero (m)
+    frequency: REAL = REAL(30)  # peak frequency of the Ricker wavelet (Hz)
+    sample_interval: REAL = REAL(2)  # ms
+    length: REAL = REAL(0)  # trace length (ms; 0: to the deepest basement)
+    well_step: REAL = REAL(0.5)  # depth step of the well logs (m)
+    seismic: list = field(default_factory=list)
+    wells: list = field(default_factory=list)
+
+
+@dataclass
 class TideSettings:
     range: REAL = REAL(0)  # tidal range (m); 0: off
     factor: REAL = REAL(0)  # erosion rate scale (m/ka)
@@ -390,6 +434,7 @@ class RunConfig:
     salt: SaltSettings = field(default_factory=SaltSettings)
     backstrip: BackstripSettings = field(default_factory=BackstripSettings)
     bedrock: list[BedrockUnit] = field(default_factory=list)
+    synthetic: SyntheticSettings = field(default_factory=SyntheticSettings)
     map_erosion: bool = False  # [maps] erosion: EROSION, EXHUMATION
     thrust_seq: ThrustSequenceSettings = field(
         default_factory=ThrustSequenceSettings)
@@ -842,12 +887,80 @@ def _read_bathymetry(r: _Reader, root: Value, cfg: RunConfig):
                      for ix in range(nx)) for iy in range(ny)])
 
 
-def read_run(path: str, folder: str = '') -> RunConfig:
-    """Read and check a run file. Raises InputError."""
+def _trim(s: str) -> str:
+    return s.strip(' \t\r')
+
+
+def apply_setting(root: Value, setting: str):
+    """Change one value of a TOML table: setting is "path=value", the path a
+    key with its tables and array elements, e.g. "output", "tide.range",
+    "dispersion[1].factor", "time.sealevel_curve[2][2]" (elements counted
+    from 1), the value TOML ("0.5", "'out/r.gridb'", "[1, 2]"). The key may
+    be new in an existing table; the tables and elements on the way must
+    exist. Raises InputError."""
+    eq = setting.find('=')
+    path = _trim(setting[:eq]) if eq >= 0 else _trim(setting)
+    if eq < 0 or not path:
+        raise InputError(f"setting '{setting}' is not path=value")
+    where = f"setting '{setting}'"
+    try:
+        parsed = toml.parse_text('v = ' + setting[eq + 1:], where)
+    except TomlError as e:
+        raise InputError(str(e))
+    if len(parsed.fields) != 1:
+        raise InputError(where + ': not one TOML value')
+    value = parsed.fields[0][1]
+    cur = root
+    pos = 0
+    while True:
+        end = path.find('.', pos)
+        part = path[pos:] if end < 0 else path[pos:end]
+        br = part.find('[')
+        name = _trim(part if br < 0 else part[:br])
+        if not name or not cur.is_table():
+            raise InputError(f"{where}: '{path[:pos + len(part)]}' does not "
+                             'name a key of a table')
+        last = end < 0
+        nxt = cur.find(name)
+        if nxt is None:
+            if not last or br >= 0:
+                raise InputError(f"{where}: no '{name}' in the run file")
+            nxt = Value()
+            cur.fields.append((name, nxt))
+        while br >= 0:
+            cl = part.find(']', br)
+            num = '' if cl < 0 else part[br + 1:cl]
+            k = int(num) if num.isdigit() or (num[:1] in '+-' and
+                                                num[1:].isdigit()) else None
+            if k is None or k < 1 or not nxt.is_array() or \
+                    k > len(nxt.items):
+                there = (f'{len(nxt.items)} there, counted from 1'
+                         if nxt.is_array() else 'not an array')
+                raise InputError(f"{where}: '{part if cl < 0 else part[:cl + 1]}"
+                                 f"': no element [{num}] ({there})")
+            nxt = nxt.items[k - 1]
+            br = part.find('[', cl)
+        if last:
+            value.file = where
+            value.line = 1
+            # Replace in place: the parent holds this object
+            for a in Value.__slots__:
+                setattr(nxt, a, getattr(value, a))
+            return
+        cur = nxt
+        pos = end + 1
+
+
+def read_run(path: str, folder: str = '', settings=()) -> RunConfig:
+    """Read and check a run file; each of settings ("key=value", see
+    apply_setting) changes it as read, before it is checked. Raises
+    InputError."""
     try:
         root = toml.parse_file(path)
     except TomlError as e:
         raise InputError(str(e))
+    for setting in settings:
+        apply_setting(root, setting)
     try:
         return _read_run(root, path, folder)
     except TomlError as e:
@@ -863,7 +976,8 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
              'initial_tectonics', 'structure', 'flexure', 'thermal',
              'stream_power', 'hillslope', 'slope_failure', 'karst',
              'cementation', 'pelagic', 'organic', 'salt', 'backstrip',
-             'bedrock_unit', 'maps', 'thrust_sequence', 'wave_currents',
+             'bedrock_unit', 'maps', 'thrust_sequence', 'synthetic',
+             'seismic', 'well', 'wave_currents',
              'compaction', 'tide'}
     known.update(g[0] for g in _GROUPS)
     r.check_keys(root, '', known)
@@ -1005,6 +1119,7 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
         cfg.compaction.decay = r.vector(t.find('decay_length'),
                                         'decay_length')
     _read_backstrip(r, root, cfg)
+    _read_synthetic(r, root, cfg)
     return cfg
 
 
@@ -1370,3 +1485,113 @@ def _read_bedrock_units(r: _Reader, root: Value, cfg: RunConfig):
         if x is not None:
             u.fractions = r.vector(x, 'fractions')
         cfg.bedrock.append(u)
+
+
+def _tables(r: _Reader, root: Value, name, keys, required):
+    """Tables [name] or [[name]], includes merged and keys checked; each
+    must give required"""
+    v = root.find(name)
+    if v is None:
+        return []
+    if v.is_table():
+        tabs = [v]
+    elif v.is_array() and v.table_array:
+        tabs = list(v.items)
+    else:
+        r.fail(v, f'{name} must be a table [{name}] or tables [[{name}]]')
+    out = []
+    for t in tabs:
+        t = r.table(t, name, keys)
+        if t.find(required) is None:
+            r.fail(t, f'[{name}] needs {required}')
+        out.append(t)
+    return out
+
+
+def _read_synthetic(r: _Reader, root: Value, cfg: RunConfig):
+    sy = cfg.synthetic
+    v = root.find('synthetic')
+    if v is not None:
+        t = r.single(v, 'synthetic', {
+            'matrix_velocity', 'grain_density', 'porosity', 'decay_length',
+            'fluid_velocity', 'fluid_density', 'basement_velocity',
+            'basement_density', 'replacement_velocity', 'datum', 'frequency',
+            'sample_interval', 'length', 'well_step'})
+        sy.on = True
+        if t.find('matrix_velocity') is None:
+            r.fail(t, '[synthetic] needs matrix_velocity (m/s: one value, '
+                   'or one per sediment)')
+        for k, attr in (('matrix_velocity', 'matrix_velocity'),
+                        ('grain_density', 'grain_density'),
+                        ('porosity', 'porosity'), ('decay_length', 'decay')):
+            x = t.find(k)
+            if x is None:
+                continue
+            if x.is_number():
+                setattr(sy, attr, np.array([r.number(x, k)], REAL))
+            else:
+                setattr(sy, attr, r.vector(x, k))
+        if t.find('decay_length') is not None and t.find('porosity') is None:
+            r.fail(t.find('decay_length'), '[synthetic] decay_length needs '
+                   'porosity')
+        _numbers(r, t, sy, ('fluid_velocity', 'fluid_density',
+                            'basement_velocity', 'basement_density',
+                            'replacement_velocity', 'datum', 'frequency',
+                            'sample_interval', 'length', 'well_step'))
+        sy.has_datum = t.find('datum') is not None
+
+    def rng(x, what):
+        if x.is_number():
+            a = r.number(x, what)
+            return a, a
+        if not x.is_array() or len(x.items) != 2 or \
+                not x.items[0].is_number() or not x.items[1].is_number():
+            r.fail(x, f'{what} must be a number or [min, max]')
+        a, b = _float(x.items[0].text), _float(x.items[1].text)
+        if b < a:
+            r.fail(x, f'{what} = [min, max] with max < min')
+        return a, b
+
+    for t in _tables(r, root, 'seismic', {'file', 'x', 'y', 'every'},
+                     'file'):
+        s = SeismicSection()
+        x = t.find('file')
+        if not x.is_string():
+            r.fail(x, 'file must be a string')
+        s.file = x.text
+        if not (has_extension(s.file, '.sgy') or
+                has_extension(s.file, '.segy')):
+            r.fail(x, '[[seismic]] file must end in .sgy or .segy')
+        if t.find('x') is not None:
+            s.has_x = True
+            s.x0, s.x1 = rng(t.find('x'), 'x')
+        if t.find('y') is not None:
+            s.has_y = True
+            s.y0, s.y1 = rng(t.find('y'), 'y')
+        if t.find('every') is not None:
+            s.every = r.number(t.find('every'), 'every')
+        sy.seismic.append(s)
+    for t in _tables(r, root, 'well', {'name', 'x', 'y', 'file'}, 'name'):
+        w = SyntheticWell()
+        for k in ('x', 'y'):
+            if t.find(k) is None:
+                r.fail(t, f'[[well]] needs {k} (m from the grid origin)')
+        x = t.find('name')
+        if not x.is_string():
+            r.fail(x, 'name must be a string')
+        w.name = x.text
+        w.x = r.number(t.find('x'), 'x')
+        w.y = r.number(t.find('y'), 'y')
+        if t.find('file') is not None:
+            if not t.find('file').is_string():
+                r.fail(t.find('file'), 'file must be a string')
+            w.file = t.find('file').text
+        if not w.name or '/' in w.name or '\\' in w.name:
+            r.fail(x, '[[well]] name must be a plain, non-empty name')
+        if w.file and not has_extension(w.file, '.las'):
+            r.fail(t.find('file'), '[[well]] file must end in .las')
+        sy.wells.append(w)
+    if not sy.on and (sy.seismic or sy.wells):
+        r.fail(root.find('well' if not sy.seismic else 'seismic'),
+               '[[seismic]] and [[well]] need a [synthetic] table (the '
+               'velocities and the wavelet)')

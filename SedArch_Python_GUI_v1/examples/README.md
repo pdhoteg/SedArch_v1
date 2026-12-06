@@ -1,6 +1,6 @@
 # Depositional-system examples
 
-Forty-nine runs, each a classic depositional setting, from alluvial fans to atolls,
+Fifty-two runs, each a classic depositional setting, from alluvial fans to atolls,
 rift lakes, sinking margins, eroding uplands and sea-level cycles. Each one names its nearest real-world analog and
 says what to look for in the result, so you can check the model against geology
 you know.
@@ -67,6 +67,9 @@ All examples use the same grid and time span:
 | [47_cuesta_scarp_retreat](47_cuesta_scarp_retreat/NOTE.md) | **Cuesta scarp retreat**: rivers cutting a rising upland of dipping sandstones and shales | Dispersion · Tectonics · Stream power · Bedrock units (erodibility, what each sheds) | Book Cliffs and Grand Staircase, Colorado Plateau (Utah); Cotswold and Chiltern escarpments, England |
 | [48_carbonate_factory_ramp](48_carbonate_factory_ramp/NOTE.md) | **Carbonate factory ramp**: tropical shoal, cool-water ramp and mud mounds sorted by depth | Dispersion · Growth (factory presets: tropical, cool-water, mud mound; growth map) | Mississippian ramps of Ireland, Belgium and New Mexico (Waulsortian mud mounds) |
 | [49_cemented_platform_top](49_cemented_platform_top/NOTE.md) | **Cemented platform top**: hardgrounds and meteoric cement under sea-level cycles | Dispersion · Waves · Growth · Sea-level curve · Cementation (marine, meteoric) | Pleistocene of the Bahamas and Florida; hardgrounds of the Persian Gulf |
+| [50_delta_supply_ensemble](50_delta_supply_ensemble/NOTE.md) | **Delta supply ensemble**: 40 runs of a shelf delta, which value moves the shoreline | Dispersion · Channels · Tectonics · Ensemble (Morris method; measures) | supply versus accommodation in shelf deltas (Holocene Rhône and Ebro) |
+| [51_delta_calibration](51_delta_calibration/NOTE.md) | **Delta calibration**: sand supply, subsidence and sea level of the same delta found again from its sand fraction, shoreline, isopach and top surface (a twin experiment) | Dispersion · Channels · Tectonics · Calibration (Nelder–Mead; misfit maps) | calibration of forward models to wells and seismic horizons |
+| [52_synthetic_seismic_margin](52_synthetic_seismic_margin/NOTE.md) | **Synthetic seismic margin**: a shelf-margin delta through two sea-level cycles, seen as a high-resolution seismic dip line and strike line (SEG-Y) and three wells (LAS) | Dispersion · Channels · Waves · Tectonics · Compaction · Synthetic seismic and wells | high-resolution seismic of the Late Quaternary shelf-margin wedges of the Gulf of Lions |
 
 Each folder holds:
 
@@ -76,7 +79,8 @@ Each folder holds:
 | `maps/*.grid` | Bathymetry and any growth, tectonics, subsidence, stretching-factor or bedrock-unit base maps |
 | `curves/*.toml` | Dispersion, carbonate and sea-level curves |
 | `NOTE.md` | Setting, nearest analog and what to check |
-| `output/` | The result (`result.gridb`), the run log (`run.log`) and the summary figure (`summary.png`) |
+| `ensemble.toml` | (50 and 51 only) The ensemble of the run file: its parameters and measures (51: and the observed targets) |
+| `output/` | The result (`result.gridb`), the run log (`run.log`) and the summary figure (`summary.png`); for 52 also the synthetic seismic (`*.sgy`), wells (`*.las`) and their figure (`seismic.png`); for 50 and 51 the members (`ensemble/members.csv`, `ensemble/sensitivity.csv` or `ensemble/best.csv`, `ensemble/member_*/`) instead of a result |
 
 ## Running
 
@@ -84,6 +88,8 @@ From the `SedArch_Python_GUI_v1` folder:
 
 ```bash
 python -m sedarch examples/04_birdsfoot_lobes/run.toml
+python -m sedarch --ensemble examples/50_delta_supply_ensemble/ensemble.toml
+python -m sedarch --ensemble examples/51_delta_calibration/ensemble.toml
 ```
 
 or open the `run.toml` in the GUI. To run several at a time (four in parallel by default):
@@ -184,6 +190,26 @@ Without names it rebuilds all 49.
   as fast as the rock allows (detachment-limited) and the contrast of the units
   shows in the relief; most of the debris is carried off the grid. Compare with
   the same run without the `[[bedrock_unit]]` tables.
+- `50_delta_supply_ensemble` stores no result of its own: its test compares
+  `output/ensemble/members.csv` and `sensitivity.csv` (built from the 40
+  members, which keep only their logs and measures). Its base run file runs
+  alone as any other (`python -m sedarch examples/50_delta_supply_ensemble/run.toml`).
+- `51_delta_calibration` is a twin experiment: its observations (the target
+  values in `ensemble.toml` and `maps/observed_isopach.grid`,
+  `maps/observed_top.grid`) come from its own run file with known values,
+  made by `python examples/make_examples.py --truth python -m sedarch`. Its test
+  compares `members.csv` and `best.csv`. Measures at a single well are not
+  used as targets: the delta lobes move with any change of the values, so a
+  point measure jumps from run to run, and a local search cannot follow it.
+- `52_synthetic_seismic_margin` writes `dip_line.sgy`, `strike_line.sgy`
+  and three `.las` wells next to its result; its test compares them too.
+  `check_examples.py` reads them back, makes velocity and density again
+  from the logged porosity and fractions, and the trace again from the
+  logged impedance, and draws `output/seismic.png`. The wavelet (250 Hz)
+  is that of high-resolution shelf seismic; at 30 Hz, the usual
+  exploration band (`--set synthetic.frequency=30 --set
+  synthetic.sample_interval=2`), the 46 m at the slope well show as three
+  or four broad loops instead of its beds.
 - The cemented grains of `49_cemented_platform_top` are a class of their own
   (SED5) with a diameter of 10 m, so that transport hardly moves them; the
   result layers keep the composition they had when written, so the cement

@@ -58,6 +58,10 @@ class ModelState:
     current_x: np.ndarray = field(default_factory=_empty_grid)
     current_y: np.ndarray = field(default_factory=_empty_grid)
     sheet_discharge: np.ndarray = field(default_factory=_empty_grid)
+    # grid origin (m) and rotation (degrees) as written to the result
+    xorigin: REAL = REAL(0)
+    yorigin: REAL = REAL(0)
+    rotation: REAL = REAL(0)
     sheet_depth: np.ndarray = field(default_factory=_empty_grid)
     turbidity: np.ndarray = field(default_factory=_empty_grid)
     # deposit (> 0) or scar (< 0) of slope failure in the step (m)
@@ -361,6 +365,8 @@ def initial_state(cfg: RunConfig, log=sys.stderr) -> ModelState:
         columns=columns, top=top, cellside=REAL(hdr.cellside),
         time=REAL(last.time), sealevel_curve=cfg.time.sealevel_curve,
         output=output, numlayers=nlayers, diameters=hdr.diameters,
+        xorigin=REAL(hdr.xorigin), yorigin=REAL(hdr.yorigin),
+        rotation=REAL(hdr.rotation),
         tectonics=tectonics,
         carried=frozenset(k for k, v in last.maps.items() if v.size),
         carried_fault_throw=kept.get('FAULT_THROW'),

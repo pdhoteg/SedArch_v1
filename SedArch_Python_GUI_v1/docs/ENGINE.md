@@ -8,6 +8,9 @@ The `sedarch` package is the SedArch simulation engine. File formats are in
 ```bash
 python -m sedarch examples/08_ooid_ramp/run.toml             # one run
 python -m sedarch stage_1.toml stage_2.toml                  # runs in turn
+python -m sedarch run.toml --set "tide.range=6"              # a value changed
+python -m sedarch run.toml --measures measures.toml          # measures.csv at the end
+python -m sedarch --ensemble ensemble.toml                   # ensemble or calibration
 ```
 
 Relative paths in a run file (maps, curves, `output`) are taken from the
@@ -24,7 +27,9 @@ def on_step(step, total, time, top, sealevel):
     print(step, total, time, top.shape, sealevel)
     return False            # True stops the run after this step
 
-sim = Simulation("examples/08_ooid_ramp/run.toml", step_callback=on_step)
+sim = Simulation("examples/08_ooid_ramp/run.toml", step_callback=on_step,
+                 settings=["tide.range=6"],          # as --set
+                 measure_file="measures.toml")       # as --measures
 sim.run()                   # False when the run file or initial state is wrong
 sim.ok, sim.cancelled, sim.output
 sim.cfg                     # the run settings (sedarch.config.RunConfig)
@@ -39,7 +44,7 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | Module | Contents |
 |---|---|
 | `cli.py`, `__main__.py` | command line |
-| `config.py` | run file (TOML) read into typed settings: `RunConfig`, one settings class per process group |
+| `config.py` | run file (TOML) read into typed settings: `RunConfig`, one settings class per process group; `apply_setting` (`--set`) |
 | `numerics.py` | number types (`REAL`, `COMPLEX`, `FILE_FLOAT`), precision switch, elementary functions, rounding |
 | `errors.py` | `InputError` |
 | **model/** | |
@@ -47,6 +52,9 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `model/state.py` | `ModelState` (surface, columns, tectonics, process maps); initial state of a new or continued run (carried maps, horizon shifts and offsets); output header |
 | `model/processes.py` | the transport processes in their order (`ChannelRefill`, `Waves`, `WaveCurrents`, `Dispersion`, `ChannelFlow`, `SheetFlow`, `Tides`, `Hillslope`, `StreamPower`, `Growth`, `Pelagic`, `SlopeFailure`, `Karst`, `Cementation`, `Organic`), `make_transport` |
 | `model/structure.py` | `Structure`: tectonics, faults (lateral motion, folding of buried layers, thrust stacking and `FAULT_BURIED`), salt flow, thermal subsidence, flexure; `[structure]` order and sub-steps |
+| `model/measures.py` | `[[measure]]` tables, their values at the end of a run, `measures.csv` |
+| `model/ensemble.py` | `--ensemble`: designs (Latin hypercube, grid, Morris, list), members run as `python -m sedarch` processes, sensitivity (Morris, Spearman), Nelder–Mead calibration |
+| `model/synthetic.py` | `[synthetic]`: rock physics of the final columns, synthetic seismic traces and well logs |
 | `model/horizons.py` | `Horizons`: written surfaces lowered by compaction, folded with the buried layers and moved with the columns; `HORIZON_SHIFT`, `HORIZON_DX`, `HORIZON_DY` |
 | **io/** | |
 | `io/toml.py` | small TOML reader |
@@ -58,6 +66,7 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `io/gridb.py` | binary results; `gridb_to_text` |
 | `io/surface_names.py` | `BATHYMETRY`, `SURFACE_<time>` |
 | `io/surface_import.py` | bathymetry from scattered points or an IRAP grid |
+| `io/seismic_files.py` | SEG-Y and LAS writers |
 | `io/numbers.py` | reading numbers, `%g` output |
 | **core/** | |
 | `core/sediment_column.py` | `SedColumn`: layers of sediment thicknesses, erosion, deposition |
@@ -146,8 +155,10 @@ lateral motion or folding of buried layers), then, with `[backstrip]`,
 `BACKSTRIP_THICKNESS` and `BACKSTRIP_SUBSIDENCE` and, with `[cementation]`,
 `CEMENT_FRACTION` (from the number of layers of each column kept at the end
 of every step); the log shows the volume by
-which each process raised and lowered the surface, and the `postprocess`
-command, if any, is run.
+which each process raised and lowered the surface, the measures
+(`--measures`, `measures.csv`) and the synthetic seismic and wells
+(`[synthetic]`, `.sgy` and `.las` beside the result) are written, and the
+`postprocess` command, if any, is run.
 
 A new transport process is a `Process` subclass in `model/processes.py`
 (`describe`, `prepare`, `run`) with its numerical work in `processes/`, a
