@@ -1,0 +1,11 @@
+kind,name,value,observed,sigma
+member,member_097,,,
+misfit,,0.344137,,
+parameter,channel[1].sources[1][5],0.704672,,
+parameter,tectonics[1].factor,-0.293069,,
+parameter,time.sealevel_curve[2][2],-5.91914,,
+measure,sand_fraction,0.28393,0.285568,0.005
+measure,shoreline_km,3.962,3.935,0.2
+measure,isopach_rms_m,2.32322,0,3
+measure,top_rms_m,2.42109,0,3
+measure,delta_volume_km3,0.66394,,
