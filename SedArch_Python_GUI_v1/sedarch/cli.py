@@ -7,6 +7,8 @@ Each run file is a separate run (see model/simulation.py).
   --measures file   write the [[measure]] values of file at the end of each
                     run to measures.csv next to its result
   --ensemble file   run the ensemble of file (see model/ensemble.py)
+  --restart file    go on from checkpoint file (one run file; see
+                    model/checkpoint.py)
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ def _usage():
     print('No run file given', file=e)
     print('Usage: SedArch [--set key=value ...] [--measures file] run.toml '
           '[run2.toml ...]', file=e)
+    print('       SedArch [--set key=value ...] --restart file.ckpt run.toml',
+          file=e)
     print('       SedArch --ensemble ensemble.toml', file=e)
     print('   OR: SedArch run.toml > result.grid', file=e)
     print('Note: In the last case, do not give output in the run file.',
@@ -39,6 +43,9 @@ def _usage():
           file=e)
     print('  --ensemble file   run the ensemble of file (see '
           'model/ensemble.py)', file=e)
+    print('  --restart file    go on from checkpoint file (one run file; see',
+          file=e)
+    print('                    model/checkpoint.py)', file=e)
 
 
 def main(argv=None) -> int:
@@ -46,14 +53,14 @@ def main(argv=None) -> int:
     print(f'Program SedArch, {VERSION} - NO WARRANTY', file=sys.stderr)
     begin = time.monotonic()
     runfiles, settings = [], []
-    measures = ensemble = ''
+    measures = ensemble = restart = ''
     i = 0
     while i < len(argv):
         arg = argv[i]
         i += 1
         if not arg:
             continue
-        if arg in ('--set', '--measures', '--ensemble'):
+        if arg in ('--set', '--measures', '--ensemble', '--restart'):
             if i >= len(argv):
                 print(f'ERROR: {arg} needs a value', file=sys.stderr)
                 return 1
@@ -63,6 +70,8 @@ def main(argv=None) -> int:
                 settings.append(val)
             elif arg == '--measures':
                 measures = val
+            elif arg == '--restart':
+                restart = val
             else:
                 ensemble = val
             continue
@@ -74,6 +83,10 @@ def main(argv=None) -> int:
     if not runfiles and not ensemble:
         _usage()
         return -1
+    if restart and (len(runfiles) != 1 or ensemble):
+        print('ERROR: --restart needs one run file (the one that wrote the '
+              'checkpoint)', file=sys.stderr)
+        return 1
     ok = True
     if ensemble:
         if runfiles or settings or measures:
@@ -90,7 +103,8 @@ def main(argv=None) -> int:
     for infile in runfiles:
         print('\n' + '=' * 58, file=sys.stderr)
         print(f'Run file = {infile}', file=sys.stderr)
-        sim = Simulation(infile, settings=settings, measure_file=measures)
+        sim = Simulation(infile, settings=settings, measure_file=measures,
+                         restart=restart)
         if not sim.run():
             return -1
         ok = ok and sim.ok

@@ -42,6 +42,7 @@ MAX_SUBSTEPS = 20000  # Sub-steps of one call, at most
 GRAVITY = 9.81  # m/s2
 SECONDS_PER_KA = 3.15576e10
 STABILITY = 0.2  # Of the explicit limit cs^2 / (4 D)
+_SALT = 3  # model/stability.py
 
 
 def salt_on(a) -> bool:
@@ -177,11 +178,12 @@ class SaltFlow:
         b = (self.roof + deposit).astype(REAL)
         return np.clip(b, REAL(0.0), np.finfo(REAL).max).astype(REAL)
 
-    def step(self, deposit, surface, sealevel, duration, log):
+    def step(self, deposit, surface, sealevel, duration, log, st=None):
         """Flow over duration (ka). deposit: net deposit since the start of
         the run (m); surface: the surface (m); sealevel (m). Returns dz, the
         change of the salt thickness (m, + up), or None after writing the
-        error to log."""
+        error to log. st: the record of the explicit schemes
+        (model/stability.py; None: not recorded)."""
         a = self.a
         nx, ny = self.h.shape
         n = nx * ny
@@ -198,13 +200,20 @@ class SaltFlow:
         nsub = 1
         if dmax > 0:
             need = float(duration) * 4.0 * dmax / (STABILITY * cs * cs)
-            if need > MAX_SUBSTEPS:
+            most = st.cap(MAX_SUBSTEPS) if st is not None else MAX_SUBSTEPS
+            if need > most:
+                if st is not None:
+                    st.record(_SALT, most, dmax * float(duration) / most /
+                              (cs * cs), STABILITY / 4.0, need)
                 print(f'\nERROR: [salt] the salt flows too fast for the step '
                       f'({int(math.ceil(need))} sub-steps needed, at most '
-                      f'{MAX_SUBSTEPS}); raise the viscosity or use '
-                      '[structure] substeps', file=log)
+                      f'{most}); raise the viscosity, use [structure] '
+                      'substeps or [stability] cap_factor', file=log)
                 return None
             nsub = int(math.ceil(need)) if need > 1 else 1
+        if st is not None:
+            st.record(_SALT, nsub, dmax * float(duration) / nsub / (cs * cs),
+                      STABILITY / 4.0, 0)
         dt = float(duration) / nsub
         b = self.overburden(deposit).ravel(order='F')
         sea = REAL(sealevel)

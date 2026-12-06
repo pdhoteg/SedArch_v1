@@ -13,7 +13,8 @@ checks them and draws output/seismic.png; where it tracked provenance
 coloured by source, and the source logs of the wells; where it classed
 facies (FACIES maps) it draws output/facies.png: net-to-gross, the part of
 the net in the largest body, the facies logs of the wells and sections by
-facies and by net body. For an ensemble or
+facies and by net body. Where the run wrote checkpoints (output/*.ckpt) it
+lists them and checks their headers. For an ensemble or
 calibration (ensemble.toml) it reports output/ensemble and draws
 output/summary.png. The measures and the figure come from sedarch_check.py,
 which works on any result.
@@ -46,7 +47,8 @@ SECTIONS = {'01_scree_apron': (5.2, 3.5), '15_halfgraben_lake': (5.0, 8.0),
             '45_salt_withdrawal_minibasins': (2.0, 12.5),
             '52_synthetic_seismic_margin': (5.0, 11.5),
             '53_rift_provenance_fans': (5.0, 7.5),
-            '54_shoreface_facies_cycles': (5.0, 8.5)}
+            '54_shoreface_facies_cycles': (5.0, 8.5),
+            '55_gulf_rift_checkpoints': (5.2, 6.2)}
 
 
 # ------------------------------------------------------------- synthetics
@@ -780,6 +782,31 @@ def calibration_report(name, folder, path):
     plt.close(fig)
 
 
+def checkpoint_report(name, folder):
+    """List the checkpoints of a run (output/*.ckpt): step, time, the part
+    of the result file written up to them and the size of the state;
+    checks the header (FILE_FORMATS.md, checkpoint file)"""
+    files = sorted((f for f in os.listdir(folder) if f.endswith('.ckpt')),
+                   key=lambda f: int(f.rsplit('_', 1)[1].split('.')[0]))
+    result = os.path.getsize(os.path.join(folder, 'result.gridb'))
+    print(f'  checkpoints: {len(files)}')
+    prev = None
+    for f in files:
+        path = os.path.join(folder, f)
+        with open(path, 'rb') as h:
+            head = h.read(60)
+        magic, version, fp, step, time, rsize, rhash, ssize, shash = \
+            struct.unpack('<8sIQifQQQQ', head)
+        ok = (magic == b'SEDARCKP' and version == 1 and
+              os.path.getsize(path) == 60 + ssize and rsize <= result)
+        grow = '' if prev is None else f', +{(rsize - prev) / 1048576:.2f} MB'
+        prev = rsize
+        print(f'    {f:16s} step {step:3d} ({time:g} ka): result written '
+              f'{rsize / 1048576:.2f} MB ({rsize / result:.0%}{grow}), '
+              f'state {ssize / 1048576:.1f} MB, header '
+              f'{"ok" if ok else "BAD"}')
+
+
 def main(argv):
     names = argv or sorted(n for n in os.listdir(HERE)
                            if n[:2].isdigit() and os.path.isdir(
@@ -816,6 +843,8 @@ def main(argv):
                               os.path.join(out, 'provenance.png'))
         if r.facies is not None:
             facies_report(r, name, out, os.path.join(out, 'facies.png'))
+        if any(f.endswith('.ckpt') for f in os.listdir(out)):
+            checkpoint_report(name, out)
 
 
 if __name__ == '__main__':

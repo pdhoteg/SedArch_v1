@@ -37,6 +37,8 @@ to build, run, visualise and compare simulations.
 | **Synthetic seismic and wells** | after the run, the deposits turned into porosity, velocity and density (rock physics per sediment) and written as synthetic seismic lines or volumes (SEG-Y, normal incidence, Ricker wavelet) and well logs (LAS: porosity, velocity, density, impedance, age, lithology and the synthetic trace) |
 | **Provenance** | sediment tagged by where it came from (the basement and what is eroded from it, each channel source, growth, pelagic rain, bedrock units; named sources): maps of the part of each step's deposit from each source, source volumes in the log, source logs in the synthetic wells and measures per source |
 | **Facies, net-to-gross and sand bodies** | the deposit of every step classed by user rules (grain fractions, water depth, bed thickness) into named facies; net-to-gross, net thickness and connected sand bodies after the run (the part of the net in the largest body), facies logs in the synthetic wells |
+| **Checkpoints and restarts** | the full state of a run written at chosen steps; a stopped run continues from any of them, or a finished one runs on to a later time, with the same result byte for byte as a run without a stop |
+| **Stability control** | every run records how many increments each explicit scheme (dispersion, hillslope, salt, sheet flow, stream power, growth, tides, slope failure) needed and used, the diffusion number it reached against its explicit limit and the calls cut short by a cap, and warns at the end; `[stability]` sets the largest diffusion number of an increment, raises the caps, or stops the run when a cap is reached |
 | **Input** | TOML run files; maps as `.grid`; bathymetry import from X Y Z points or IRAP grids |
 | **Output** | `.grid` (text) or `.gridb` (binary) results, with optional erosion and exhumation maps; synthetic seismic (`.sgy`) and wells (`.las`); ensemble measures and sensitivity (`.csv`); PNG export at 200 dpi |
 | **GUI** | PySide6 (Qt 6): TOML editor with curve editors, runner with live preview, batch runs, result check against the expected result, viewer, run comparison |
@@ -327,6 +329,8 @@ analog and what to check:
 | Seismic and wells | synthetic seismic margin (shelf-margin clinoforms in SEG-Y lines and LAS wells) |
 | Provenance | rift provenance fans (footwall fans, axial river and dip-slope stream tracked in the fill of a half-graben) |
 | Facies and net-to-gross | shoreface facies cycles (shoreface, shelf and channel sands, net-to-gross and connected sand bodies through two sea-level cycles) |
+| Checkpoints and restarts | gulf rift checkpoints (a linked-fault rift run written in four restartable parts) |
+| Stability control | ria stability control (steep valley walls, slope dispersion and a slow-mud tide, with the increments that keep the schemes stable) |
 
 Each folder holds the run file, its maps and curves, a note, and the result with a summary
 figure (`output/summary.png`: maps, thickness, composition and two sections; for the
@@ -362,6 +366,8 @@ python -m sedarch examples/25_compacting_mud_delta/run.toml \
   --set "dispersion[1].factor=0.05" --set "output='my_runs/d/result.gridb'"
 python -m sedarch --ensemble examples/50_delta_supply_ensemble/ensemble.toml
 python -m sedarch --ensemble examples/51_delta_calibration/ensemble.toml
+python -m sedarch --restart examples/55_gulf_rift_checkpoints/output/result_30.ckpt \
+  examples/55_gulf_rift_checkpoints/run.toml
 ```
 
 The second runs 40 members of a delta, four at a time, and writes `members.csv` (the values
@@ -373,7 +379,13 @@ searches the sand supply, subsidence and sea level that fit observations of the 
 (example 52) to look at its result as seismic and wells in any seismic or log viewer, and
 `[provenance]` with names for the sources (example 53) to see where the deposit came from
 in the `PROV_<NAME>` maps, and `[[facies]]` rules (example 54) to class the deposit into
-named facies with net-to-gross and connected sand bodies. See section 7, 4n, 4o and 4p of [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md).
+named facies with net-to-gross and connected sand bodies. The fourth goes on from the
+checkpoint that a run with `[checkpoint]` wrote after step 30 (example 55) to the same
+result as the run without a stop; with a larger `step_count` it runs a finished run on.
+The log of every run ends with a stability table: a warning names the scheme and what to
+change, e.g. `[stability] diffusion_number = 0.2` for more dispersion increments or
+`cap_factor` for a cap that was reached (example 56). See section 7, 4n, 4o, 4p, 4q and
+4r of [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md).
 
 The engine can also be used from Python, with a callback after every step (see
 [`docs/ENGINE.md`](docs/ENGINE.md)):

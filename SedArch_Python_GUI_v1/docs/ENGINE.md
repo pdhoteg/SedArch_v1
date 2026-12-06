@@ -30,6 +30,8 @@ def on_step(step, total, time, top, sealevel):
 sim = Simulation("examples/08_ooid_ramp/run.toml", step_callback=on_step,
                  settings=["tide.range=6"],          # as --set
                  measure_file="measures.toml")       # as --measures
+# restart="examples/55_gulf_rift_checkpoints/output/result_30.ckpt"
+# goes on from a checkpoint, as --restart
 sim.run()                   # False when the run file or initial state is wrong
 sim.ok, sim.cancelled, sim.output
 sim.cfg                     # the run settings (sedarch.config.RunConfig)
@@ -56,6 +58,8 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `model/ensemble.py` | `--ensemble`: designs (Latin hypercube, grid, Morris, list), members run as `python -m sedarch` processes, sensitivity (Morris, Spearman), Nelder–Mead calibration |
 | `model/synthetic.py` | `[synthetic]`: rock physics of the final columns, synthetic seismic traces and well logs |
 | `model/facies.py` | `[[facies]]`: the class of the deposit of every step (`FACIES`), net-to-gross and the net bodies (union of touching net layers) after the last step |
+| `model/checkpoint.py` | `[checkpoint]` and `--restart`: checkpoint file (header, hashes of the result written so far and of the state), the state saved as a pickle read back only with sedarch, numpy and plain Python types |
+| `model/stability.py` | `Stability`: the increments, diffusion numbers and caps of every explicit scheme (`[stability]`), the table and warnings at the end of the log |
 | `model/provenance.py` | `[provenance]`: names of the sources, per-sediment settings turned into per-copy settings, `PROV_<NAME>` maps and source volumes |
 | `model/horizons.py` | `Horizons`: written surfaces lowered by compaction, folded with the buried layers and moved with the columns; `HORIZON_SHIFT`, `HORIZON_DX`, `HORIZON_DY` |
 | **io/** | |
@@ -150,7 +154,15 @@ when it has groups). Each step:
    `SED1..n` and the maps of the step, `TECTONICS`, `FAULT_THROW`,
    `FAULT_BURIED`, `FLEX_DEFLECTION`, `THERMAL_SUBS` and, with `[maps]
    erosion = true`, `EROSION` (what the transport took off the surface in
-   the step) and `EXHUMATION` (its sum since the start).
+   the step) and `EXHUMATION` (its sum since the start);
+7. with `[checkpoint]`, writes the checkpoint of the step when it is due
+   (`<result>_<step>.ckpt`); with `[stability]` on_limit = "stop", ends
+   the run when a cap of increments or passes cut a call short.
+
+A restart (`--restart file.ckpt`) builds the set-up from the run file as a
+new run does, checks that the run file and the result written so far are
+those of the checkpoint, cuts the result file back to them, loads the
+state and runs on from the next step.
 
 After the last step the horizon volumes are written (with compaction,
 lateral motion or folding of buried layers), then, with `[backstrip]`,
@@ -161,7 +173,7 @@ which each process raised and lowered the surface and, with `[provenance]`,
 the volume of each source in the deposit, with `[[facies]]`,
 `NET_TO_GROSS`, `NET_THICKNESS`, `CONNECTED_FRACTION` and `NET_BODY` are
 written and the log shows the volume of each facies and the net bodies,
-the measures
+the log ends with the stability table of the explicit schemes, the measures
 (`--measures`, `measures.csv`) and the synthetic seismic and wells
 (`[synthetic]`, `.sgy` and `.las` beside the result) are written, and the
 `postprocess` command, if any, is run.

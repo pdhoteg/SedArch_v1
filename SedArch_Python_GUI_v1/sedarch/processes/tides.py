@@ -108,7 +108,7 @@ def heap_pop(lev, nod, size):
 @njit
 def _tides(top, sed, nlay, nsed, cs, duration, sealevel, rng, factor,
            ucrit_sed, ws_sed, period, open_depth, excursion, velocity, dx,
-           dy):
+           dy, most):
     nx, ny = top.shape
     n = nx * ny
     flat = np.empty(n, REAL)
@@ -293,7 +293,7 @@ def _tides(top, sed, nlay, nsed, cs, duration, sealevel, rng, factor,
             eroded += np.float64(lost) * area
             anything = True
     if not anything:
-        return eroded
+        return eroded, 0, False, False
 
     # Spread the load over the wet nodes; it settles where the water is
     # quiet, a part each pass (passes stand for the excursion)
@@ -304,6 +304,8 @@ def _tides(top, sed, nlay, nsed, cs, duration, sealevel, rng, factor,
     one = np.zeros(nsed, REAL)
     settle = np.ones(n, REAL)
     tiny = np.float64(REAL(REAL(TINY_LOAD) * REAL(n)))
+    passes_used = 0
+    unsettled = False
     for s in range(nsed):
         c = load[s].copy()
         uc = ucrit_sed[s]
@@ -315,7 +317,10 @@ def _tides(top, sed, nlay, nsed, cs, duration, sealevel, rng, factor,
                 else REAL(0.0)
             reach = wv * half / np.float64(depth[i])
             settle[i] = REAL(quiet * REAL(reach if reach < 1 else 1.0)) * step
-        for npass in range(MAX_PASSES):
+        npass = 0
+        done = False
+        while npass < most and not done:
+            npass += 1
             moving = 0.0
             nxt[:] = REAL(0.0)
             for i in order:
@@ -345,8 +350,9 @@ def _tides(top, sed, nlay, nsed, cs, duration, sealevel, rng, factor,
                 nxt[i] = nxt[i] + kept
                 moving += np.float64(ld)
             c, nxt = nxt, c
-            if moving < tiny:
-                break
+            done = moving < tiny
+        passes_used = max(passes_used, npass)
+        unsettled = unsettled or not done
         for i in order:  # What is still moving settles where it is
             if c[i] > 0:
                 ix, iy = i % nx, i // nx
@@ -354,13 +360,15 @@ def _tides(top, sed, nlay, nsed, cs, duration, sealevel, rng, factor,
                 col_deposit_all(sed[i, nlay[i] - 1], one, nsed)
                 top[ix, iy] = top[ix, iy] + c[i]
                 c[i] = REAL(0.0)
-    return eroded
+    return eroded, passes_used, unsettled, True
 
 
 def move_by_tides(top, columns, cellside, timebeg, timeend, sealevel,
-                  diameters, d, totals):
+                  diameters, d, totals, st=None):
     """Tidal currents, erosion and settling from timebeg to timeend (ka) at
-    mean sea level sealevel; returns the peak velocity (m/s)"""
+    mean sea level sealevel; returns the peak velocity (m/s). st: the
+    record of the explicit schemes (model/stability.py; None: not
+    recorded)"""
     nx, ny = top.shape
     velocity = np.zeros((nx, ny), REAL)
     p = Packed(columns)
@@ -378,11 +386,14 @@ def move_by_tides(top, columns, cellside, timebeg, timeend, sealevel,
         return velocity
     ws = np.array([np.float64(settling_velocity(diameters[i]))
                    for i in range(nsed)])
-    eroded = _tides(top, p.sed, p.nlay, nsed, np.float64(REAL(cellside)),
-                    duration, REAL(sealevel), rng, REAL(d.factor),
-                    np.asarray(d.critical_velocity, REAL), ws,
-                    REAL(d.period), REAL(d.open_depth), REAL(d.excursion),
-                    velocity, _DX, _DY)
+    most = st.cap(MAX_PASSES) if st is not None else MAX_PASSES
+    eroded, used, unsettled, spread = _tides(
+        top, p.sed, p.nlay, nsed, np.float64(REAL(cellside)), duration,
+        REAL(sealevel), rng, REAL(d.factor),
+        np.asarray(d.critical_velocity, REAL), ws, REAL(d.period),
+        REAL(d.open_depth), REAL(d.excursion), velocity, _DX, _DY, int(most))
     p.unpack()
+    if st is not None and spread:
+        st.passes(7, used, unsettled)  # tides (model/stability.py)
     totals.eroded += eroded
     return velocity

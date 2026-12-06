@@ -87,6 +87,8 @@ class ModelState:
     carried_salt_roof: np.ndarray | None = None
     # the surfaces of the initial state, as written
     surfaces_written: list = field(default_factory=list)
+    # record of the explicit schemes (model/stability.py; None: none)
+    stability: object = None
 
     @property
     def continued(self) -> bool:

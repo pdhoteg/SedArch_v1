@@ -46,7 +46,8 @@ def _diffusivity_at(s, dif, sc):
 
 
 @njit
-def _diffuse(top, sed, nlay, nsed, cs, duration, sealevel, dif, sc, dx, dy):
+def _diffuse(top, sed, nlay, nsed, cs, duration, sealevel, dif, sc, dx, dy,
+             dnum, most):
     nx, ny = top.shape
     area = cs * cs
     moved = 0.0
@@ -63,8 +64,13 @@ def _diffuse(top, sed, nlay, nsed, cs, duration, sealevel, dif, sc, dx, dy):
                 s = (np.float64(top[ix, iy]) - np.float64(top[jx, jy])) / cs
                 if s > 0:
                     kmax = max(kmax, _diffusivity_at(s, dif, sc))
-    nsub = int(math.ceil(4.0 * kmax * np.float64(duration) / area))
-    nsub = min(max(nsub, 1), MAX_SUBSTEPS)
+    number = kmax * np.float64(duration) / area  # over the whole step
+    need = math.ceil(4.0 * number)
+    if dnum > 0:
+        need = max(need, math.ceil(number / dnum))
+    nsub = most if need > most else int(need)
+    nsub = max(nsub, 1)
+    limited = 0
     dt = np.float64(duration) / nsub
 
     n = nx * ny
@@ -102,6 +108,7 @@ def _diffuse(top, sed, nlay, nsed, cs, duration, sealevel, dif, sc, dx, dy):
                                     np.float64(top[jx, jy])) / 4.0)
                 cap = lim * area
                 if out[i] > cap and out[i] > 0:
+                    limited += 1
                     f = cap / out[i]
                     for d in range(4):
                         share[4 * i + d] *= f
@@ -140,19 +147,33 @@ def _diffuse(top, sed, nlay, nsed, cs, duration, sealevel, dif, sc, dx, dy):
             moved += np.float64(t) * area
             if sea:
                 to_sea += np.float64(t) * area
-    return moved, to_sea
+    return moved, to_sea, nsub, number, np.float64(need), limited
 
 
-def diffuse_hillslopes(top, columns, cellside, duration, sealevel, h):
+def diffuse_hillslopes(top, columns, cellside, duration, sealevel, h,
+                       st=None):
     """Diffuse the land over duration (ka) at sea level sealevel; returns
-    (volume moved, volume moved into the sea) in m3"""
+    (volume moved, volume moved into the sea) in m3; st: the record of the
+    explicit schemes (model/stability.py; None: not recorded)"""
     nx, ny = top.shape
     if not duration > 0 or nx < 1 or ny < 1:
         return 0.0, 0.0
     p = Packed(columns)
-    moved, to_sea = _diffuse(top, p.sed, p.nlay, p.nsed,
-                             np.float64(REAL(cellside)), REAL(duration),
-                             REAL(sealevel), np.float64(REAL(h.diffusivity)),
-                             np.float64(REAL(h.critical_slope)), _DX, _DY)
+    dnum = 0.0
+    most = MAX_SUBSTEPS
+    if st is not None:
+        if st.diffusion_number() > 0:
+            dnum = float(st.diffusion_number())
+        most = st.cap(MAX_SUBSTEPS)
+    moved, to_sea, nsub, number, need, limited = _diffuse(
+        top, p.sed, p.nlay, p.nsed, np.float64(REAL(cellside)),
+        REAL(duration), REAL(sealevel), np.float64(REAL(h.diffusivity)),
+        np.float64(REAL(h.critical_slope)), _DX, _DY, np.float64(dnum),
+        int(most))
     p.unpack()
+    if st is not None:
+        from ..model.stability import HILLSLOPE
+        st.record(HILLSLOPE, nsub, number / nsub, 0.25, need)
+        if limited > 0:
+            st.limited(HILLSLOPE, limited)
     return moved, to_sea

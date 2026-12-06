@@ -107,6 +107,8 @@ and `nan` are not supported. A key given twice is an error.
 | `[salt]` `thickness`, `roof`, `viscosity`, `load_spread`, `salt_density`, `overburden_density`, `water_density` | salt flow, one table (section 4j): `thickness` (salt thickness, m, a number or a map; required), `roof` (overburden on the salt at the start, m, a number or a map; default 0), `viscosity` (Pa s, default 1e19), `load_spread` (m over which the overburden smooths the head, default 500), `salt_density` (kg/m3, default 2200), `overburden_density` (default 2300), `water_density` (default 1030) |
 | `[karst]` `rate`, `soluble`, `cover`, `time_curve` | subaerial exposure and karst, one table (section 4f): `rate` (m of soluble sediment dissolved per ka above the sea, required), `soluble` (the sediments that dissolve, 1 = SED1, required), `cover` (m of insoluble sediment that seals the surface, default 1), `time_curve` (factor of the rate vs time, for the climate) |
 | `[cementation]` `from`, `to`, `marine_rate`, `marine_depth`, `marine_max_depth`, `meteoric_rate`, `meteoric_depth`, `time_curve` | early cementation, one table (section 4m): `from` (sediments cemented, 1 = SED1) and `to` (the cemented sediment of each, required), `marine_rate` and `meteoric_rate` (part of the grains cemented per ka, 1/ka; one of them required), `marine_depth` (m below the sea floor, default 1), `marine_max_depth` (m of water at most, default 30), `meteoric_depth` (m below the surface, default 10), `time_curve` (factor of both rates vs time) |
+| `[checkpoint]` `every`, `times`, `keep` | checkpoints for a restart, one table (section 4q): `every` (a whole number of steps, 1 or more: after steps n, 2n, ...) and/or `times` (ka: after the step that ends within half a step of each); `keep` `"last"` (default: a new checkpoint removes the one this run wrote before) or `"all"`. One of `every`, `times` is required |
+| `[stability]` `diffusion_number`, `cap_factor`, `on_limit` | increments of the explicit schemes, one table (section 4r): `diffusion_number` (largest diffusion number of an increment of slope and wave dispersion and hillslope diffusion, above 0 and at most 0.25; absent: each scheme's own count), `cap_factor` (factor on every cap of increments and passes, 1 to 1000, default 1), `on_limit` `"warn"` (default) or `"stop"` (stop the run when a cap cut a call short) |
 | `[maps]` `erosion` | `erosion = true` writes `EROSION` and `EXHUMATION` with every step (section 5) |
 | `[thermal]` `beta`, `rift_end`, `time_constant`, `e0` | thermal subsidence after rifting, one table (section 4b): `beta` (required) a map of the stretching factor (1 or more), `rift_end` (required) the time stretching ended (ka; before or during the run), `time_constant` (ka, default 62800), `e0` (m; default 3200, or 3200·(ρm − ρw)/ρm with `[flexure]`) |
 
@@ -972,6 +974,150 @@ of the net of the largest. Synthetic wells log `FACIES` with depth
 
 Example: `54_shoreface_facies_cycles`.
 
+## 4q. Checkpoints and restarts
+
+A `[checkpoint]` table writes the full state of the run at chosen steps,
+and `python -m sedarch --restart` continues the run from it
+(`sedarch/model/checkpoint.py`):
+
+```toml
+[checkpoint]
+every = 15         # after steps 15, 30, 45, ...
+times = [100]      # and after the step that ends at 100 ka
+keep = "all"       # "last" (default): only the newest is kept
+```
+
+The checkpoint after step k is `<result>_<k>.ckpt` next to the result
+(`output/result_15.ckpt` for `output/result.gridb`). It holds the sediment
+columns, the surface and every map of the state, and the state each
+process carries from step to step: channel paths and the loads they hold,
+fault slip, linkage and the traces of linked faults, thrust sequence,
+flexure, salt thickness, horizons, facies classes, budgets, the record
+of the explicit schemes (section 4r) and the grain-class constants of the
+run. It also holds the length of the result
+file written up to it and a hash of those bytes. Writing checkpoints does
+not change the result. A checkpoint is about the size of the sediment
+columns, so it grows with the steps (85 to 187 MB in example 55). It is
+written to a temporary file and renamed, so a stopped run leaves no
+broken checkpoint.
+
+```
+python -m sedarch --restart output/result_30.ckpt run.toml
+```
+
+reads the run file, builds the set-up as a new run would, and checks:
+
+- the run file and `--set` values are the ones that wrote the checkpoint;
+  only `[time]` `step_count`, `[checkpoint]` and `output` may differ;
+- the run has at least as many steps as the checkpoint;
+- the result file starts with the bytes written up to the checkpoint;
+- the initial state is the one at the start of the result, which catches
+  a changed map or curve file that the run reads;
+- the checkpoint is whole (its length and a hash of its content).
+
+Any of these failing stops the run with a message, and nothing is
+changed. Otherwise the result file is cut back to the checkpoint and the
+run goes on from the next step. The result and the files written after
+the run (wells, seismic, exports) are byte for byte those of the run
+without a stop. A larger `step_count` continues a finished run, from its
+last checkpoint, to a later time: the same as a run with that many steps
+from the start. The result file and its checkpoints may be moved together
+(`--set output=...` for the new place).
+
+The checkpoint file is binary, little-endian, with a 60-byte header:
+
+| Bytes | Content |
+|---|---|
+| 8 | `SEDARCKP` |
+| 4 | version (1) |
+| 8 | fingerprint of the run file (a hash of its keys and values after `--set`, without `step_count`, `[checkpoint]` and `output`) |
+| 4 | step k (int32) |
+| 4 | time at the end of step k (ka, float32) |
+| 8 | length of the result file at the checkpoint (bytes) |
+| 8 | hash of those bytes |
+| 8 | length n of the state (bytes) |
+| 8 | hash of the state |
+| n | the state: the objects of the run (a Python pickle, read back only as sedarch, numpy and plain Python objects) |
+
+The hashes are 8-byte BLAKE2b.
+
+Limits: a restart needs the same version of sedarch and the same
+precision (`SEDARCH_PRECISION`), as the state holds its objects as they
+are. Input
+files are checked only through the initial state they give: a change
+that leaves it the same (a curve point after the checkpoint, for
+example) is not seen. `--restart` takes one run file, and not with
+`--ensemble`.
+
+Example: `55_gulf_rift_checkpoints`; `examples/check_examples.py` lists
+the checkpoints of a run and checks their headers.
+
+## 4r. Stability of the explicit schemes
+
+The explicit schemes split each step into increments (sub-steps or
+passes) to stay stable. Every run records, per scheme, how many each call
+needed and used, and the log ends with a table and warnings
+(`sedarch/model/stability.py`):
+
+```
+Stability of the explicit schemes (...):
+  scheme               calls        most   number   limit  capped
+  slope dispersion        40          12    0.271   0.250       0
+  hillslope               40           1    0.008   0.250       0
+  tides                   40        2000        -       -       4
+  slope dispersion: 3140 of 15235200 ties between neighbours (0.021 %) turned the other way round by more than 1 cm in one increment, at most 1.13 m
+WARNING: slope dispersion: the diffusion number reached 0.271, above the explicit limit 0.25: ...
+WARNING: tides: 4 call(s) cut short by the cap of passes (first in step 6); ...
+```
+
+- `most`: the most increments (or passes) of one call;
+- `number`: for the diffusions, the highest diffusion number D·dt/dx²
+  of an increment for the fastest sediment (the coefficient map times
+  the largest transportability), and `limit` its explicit limit: 0.25
+  for the five-point scheme of slope and wave dispersion and of hillslope
+  diffusion, 0.05 for salt (a fifth of it, as the flow is non-linear);
+- `capped`: calls that reached the scheme's cap before they were done.
+  The caps: hillslope 2000 sub-steps, salt 20000 (above it the run
+  stops with an error), sheet flow and stream power 500 increments,
+  growth 1000, tides 2000 spreading passes, slope failure 100 passes;
+- slope dispersion also counts the ties between neighbours that one
+  increment turned the other way round by more than 1 cm. A few turn in
+  a stable increment too (a node between a high and a low neighbour);
+  above the limit the count and the largest turn grow.
+
+Recording does not change the result. Slope dispersion takes the whole
+part of 4 × its diffusion number over the step, at least 5 increments,
+which lets the number of an increment reach about 0.3 (0.26 to 0.28 in
+most of the examples); a pit or a peak then overshoots. `[stability]`
+changes the increments:
+
+```toml
+[stability]
+diffusion_number = 0.2   # at most per increment (limit 0.25)
+cap_factor = 15          # on every cap of increments and passes
+on_limit = "warn"        # "stop": stop the run when a cap is reached
+```
+
+- `diffusion_number` (above 0, at most 0.25): slope and wave dispersion
+  and hillslope diffusion take at least the increments that keep the
+  number of an increment at most this (never fewer than without it).
+  0.2 keeps a pit or a peak from overshooting (the five-point scheme
+  turns a single pit or peak round above 1/5);
+- `cap_factor` (1 to 1000, default 1): multiplies every cap above;
+- `on_limit`: `"warn"` (default) writes the warnings at the end;
+  `"stop"` stops the run after the first step in which a cap cut a call
+  short, with a message naming the scheme, the step and the cap. The
+  steps written stay in the result; the program ends with an error.
+
+Without the table the run is the same as before, to the byte. The table
+is part of the run file checked by a restart (section 4q); the record so
+far is kept in the checkpoint. The channels have their own stable
+increments (at most 0.25, one dimension along the path), growth is
+not a diffusion, and the tides and slope failure run passes until the
+load has settled.
+
+Example: `56_ria_stability_control`.
+
 ## 5. Results (`.grid`)
 
 ```
@@ -1125,8 +1271,12 @@ differ slightly from a run continued from the text result.
 
 ```
 python -m sedarch [--set key=value ...] [--measures file.toml] run.toml [run2.toml ...]
+python -m sedarch [--set key=value ...] --restart file.ckpt run.toml
 python -m sedarch --ensemble ensemble.toml
 ```
+
+**`--restart file.ckpt`** continues the run of the run file from a
+checkpoint written by its `[checkpoint]` table (section 4q).
 
 **`--set key=value`** changes one value of the run files as they are read,
 before they are checked; it can be given any number of times. The key is

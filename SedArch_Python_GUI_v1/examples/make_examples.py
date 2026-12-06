@@ -2543,6 +2543,156 @@ sigma = 3
 """
 
 
+# Restart: the full state written at chosen steps; a run continues from it
+@example
+def gulf_rift_checkpoints():
+    z = profile([0, 4, 16], [60, 8, -30]) + noise(0.5, 55, 6)
+    f1 = [[5000, 500], [5000, 6500]]     # western fault, south
+    f2 = [[7000, 4000], [7000, 9500]]    # eastern fault, north
+    src = [_river(5250, 300, 0.01, 0.03, 0.03),  # through the relay ramp
+           _river(2000, 100, 0.004, 0.006, 0.002)]  # over the footwall
+    common = dict(type='"normal"', dip=60, hw_side='1  # hanging wall east',
+                  hw_decay=3000, fw_decay=1500, fw_ratio=0.2,
+                  taper='"elliptical"')
+    return dict(
+        title='Gulf rift checkpoints: a long rift run written in four '
+              'restartable parts',
+        process='two en-echelon normal faults that hard-link half way '
+                'through the run, a river through the relay ramp and a '
+                'footwall stream, waves from the east, compaction, flexure '
+                'of the plate under the fill and water, facies and a '
+                'synthetic well; [checkpoint] writes the full state every '
+                '15 steps (keep = "all"), and python -m sedarch --restart '
+                'continues the run from any of them',
+        analog='the linked border faults and fan deltas of the Gulf of '
+               'Corinth rift (Greece), simulated as long runs that are '
+               'stopped and continued',
+        check='The run writes four checkpoints, result_15.ckpt to '
+              'result_60.ckpt next to the result: the log names each '
+              'with its size (85, 119, 153 and 187 MB: the state grows '
+              'with the layers of every column). The model itself is a linked '
+              'rift: the faults link at 50 ka (joined length 9.7 km) and '
+              'speed up; 1.07 km3 of deposit, up to 93 m in the hanging '
+              'walls, the plate bent down 0.7 to 1.5 m under it; facies: '
+              'prodelta 60 %, basin mud 15 %, fan-delta front 14 % and '
+              'top 7 % (net), net-to-gross 0.21, the largest sand body '
+              '85 % of the net. Restarting with python -m sedarch --restart '
+              'examples/55_gulf_rift_checkpoints/output/result_30.ckpt '
+              'examples/55_gulf_rift_checkpoints/run.toml cuts the result '
+              'back to step 30 (20.8 of 48.5 MB; check_examples.py lists '
+              'each checkpoint, its step and the part of the result '
+              'written up to it) and runs steps 31 to 60 again: result '
+              'and well log are the same bytes as the full run, from any '
+              'of the four. With --set time.step_count=70 the step-60 '
+              'checkpoint continues the run to 140 ka, the same bytes as a '
+              '70-step run. A restart is refused, with a message, when a '
+              'parameter differs (e.g. --set flexure.elastic_thickness='
+              '4000), when the result file is not the one written up to '
+              'the checkpoint, when the run is shorter than the '
+              'checkpoint, when the checkpoint is damaged, and when a file '
+              'the run reads has changed (the initial state differs).',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.2, 0.4, 0.4]) + _time(2, 60, 0) +
+        '[checkpoint]  # full state for a restart\n'
+        'every = 15  # steps: after steps 15, 30, 45 and 60\n'
+        'keep = "all"  # keep every checkpoint ("last": only the newest)\n' +
+        '[structure]\norder = "start"  # faults move before transport\n'
+        'substeps = 2\n' +
+        _disp(0.03) +
+        _channel(src, rework=0.1, comment='relay river and footwall stream')
+        + _wave(90, 1.0, 6, 1.0, 0.3)
+        + _fault(1.0, f1, 'western fault: links to the eastern one',
+                 **common, link_to=2,
+                 link_threshold='50  # m of slip: links at 50 ka',
+                 time_curve='[[0, 1], [50, 1], [50.5, 1.6], [200, 1.6]]'
+                 '  # faster once linked')
+        + _fault(1.0, f2, 'eastern fault', **common) +
+        '[flexure]\nelastic_thickness = 3000  # m\n'
+        'mantle_density = 3300  # kg/m3\n'
+        'sediment_density = 2300  # deposits\nwater_density = 1030\n' +
+        _compaction([0.40, 0.45, 0.70], [2000, 1500, 500]) +
+        _facies('fan_delta_top', 'above sea level, coarse', (-1000, 0),
+                [1, 2], (0.6, 1), net=True) +
+        _facies('alluvial_mud', 'above sea level, the rest', (-1000, 0)) +
+        _facies('fan_delta_front', 'shallow marine gravel and sand',
+                (0, 15), [1, 2], (0.5, 1), net=True) +
+        _facies('prodelta', 'heterolithic', (0, 40), [1, 2], (0.2, 1)) +
+        _facies('basin_mud', 'everything else') +
+        _synthetic([5500, 5500, 3500], [2650, 2650, 2700], 120, 0.5,
+                   'after the run: a well in the relay depocentre') +
+        '[[well]]  # hanging wall at the relay ramp\nname = "W1_relay"\n'
+        'x = 6200\ny = 5200\n')
+
+
+@example
+def ria_stability_control():
+    # Plateau 40 m above sea level cut by a drowned river valley (a ria):
+    # steep walls, 0.8 km wide at its head (x = 3 km) and 2.4 km at its
+    # mouth (x = 12 km), floor -2 to -14 m; open shelf beyond
+    z = profile([0, 3.0, 12.0, 13.0, 16], [45, 42, 38, -15, -25])
+    half = np.clip(0.4 + 0.8 * (XK - 3.0) / 9.0, 0.4, 1.2)
+    inside = np.exp(-((YK - 5.0) / half) ** 6) * (XK > 2.6)
+    z = z - inside * (z - profile([0, 3.0, 12.0, 13.0, 16],
+                                  [2.0, -2.0, -14.0, -15, -25]))
+    z += noise(0.5, 56, 4)
+    src = [_river(5000, 200, 0.002, 0.006, 0.010, x=100)]
+    return dict(
+        title='Ria stability control: steep valley walls and a tide, '
+              'with the increments that keep the schemes stable',
+        process='a drowned river valley with steep walls fills with river '
+                'sand and mud, slope dispersion, soil creep and a 6 m '
+                'tide that keeps the mud moving (critical velocity 0.07 '
+                'm/s); '
+                '[stability] diffusion_number = 0.2 takes the increments '
+                'that keep slope and wave dispersion and hillslope '
+                'diffusion at a number of 0.2 (the default keeps the '
+                'explicit limit 0.25; below 0.2 a pit or a peak does not '
+                'turn round), and cap_factor = 15 '
+                'raises the cap of tidal passes from 2000 to 30000; the '
+                'log ends with a '
+                'table of what every explicit scheme needed and used',
+        analog='the rias of Galicia (NW Spain) and the drowned valleys of '
+               'south-west England (Fal, Dart)',
+        check='The run fills the ria: 77 % of the valley floor '
+              'starts below sea level and 11 % is still below it after '
+              '80 ka, under 11.6 m of fill on average (up to 29 m). The '
+              'log ends with the stability table: slope dispersion took '
+              'at most 17 increments a step and reached a diffusion '
+              'number of 0.191 (limit 0.25); 0.01 % of the ties between '
+              'neighbours turned the other way round by more than 1 cm in '
+              'one increment, at most 0.90 m; the tides needed up to '
+              '3553 passes, above their own cap of 2000 and under the '
+              'raised cap of 30000; there is no warning. Delete the '
+              '[stability] table and the run takes each scheme\'s own '
+              'increments: dispersion 12 a step at most, the number '
+              'reaches 0.271, above the limit 0.25, and 0.019 % of the '
+              'ties turn round (at most 0.92 m), and the tides stop at '
+              '2000 passes in 3 steps (the first is step 4) with mud '
+              'still moving; the log warns about both. The valley '
+              'fills a little differently (the surface differs by 0.4 m '
+              'on average, up to 7 m where the river took another way). '
+              'With --set '
+              'stability.cap_factor=1 --set stability.on_limit=\'"stop"\' '
+              'the run stops after step 5, the first step the tides need '
+              'more than 2000 passes, with a message naming the scheme, '
+              'the step and the cap, and python -m sedarch ends with an '
+              'error (the steps written stay in the result). The numbers '
+              'are those of double precision; with SEDARCH_PRECISION=32 '
+              'the tides need up to 22894 passes and the run with the '
+              'cap of 2000 stops after step 4.',
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves=_curves('disp_level'),
+        toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(2, 40, 0) +
+        '[stability]  # explicit schemes: increments and caps\n'
+        'diffusion_number = 0.2  # at most per increment (limit 0.25)\n'
+        'cap_factor = 15  # on every cap of increments and passes\n'
+        'on_limit = "warn"  # "stop": stop the run when a cap is reached\n' +
+        _disp(0.05) + _channel(src, rework=0.1, comment='river') +
+        _hillslope(40, comment='soil creep on the plateau and walls') +
+        _tide(6, 0.02, [1.0, 0.3, 0.07], 'semidiurnal tide; slow mud'))
+
+
 ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'birdsfoot_lobes', 'cuspate_wavefront', 'tidal_funnel',
          'strandplain_drift', 'ooid_ramp', 'windward_rim', 'lagoon_ring',
@@ -2565,7 +2715,8 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'cuesta_scarp_retreat', 'carbonate_factory_ramp',
          'cemented_platform_top', 'delta_supply_ensemble',
          'delta_calibration', 'synthetic_seismic_margin',
-         'rift_provenance_fans', 'shoreface_facies_cycles']
+         'rift_provenance_fans', 'shoreface_facies_cycles',
+         'gulf_rift_checkpoints', 'ria_stability_control']
 
 
 def folder(i, name):

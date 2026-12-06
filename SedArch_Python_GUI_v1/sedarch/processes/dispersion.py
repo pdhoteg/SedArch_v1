@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import sys
 
 import numpy as np
@@ -102,10 +103,46 @@ def count_node_types(top):
     return numunin, numunou, nodes
 
 
+# Explicit limit of the diffusion number of the five-point scheme
+_EXPLICIT_LIMIT = 0.25
+
+
+def _increments(numinct, timeinc, max_coeff, cellside, st):
+    """Increments with a largest diffusion number of an increment set by
+    [stability] (never fewer than numinct, the scheme's own count)"""
+    if st is None or not st.diffusion_number() > 0:
+        return numinct
+    r = float(timeinc) * 100.0 * float(SedColumn.max_trans()) * \
+        float(max_coeff) / (float(cellside) * float(cellside))
+    need = math.ceil(r / float(st.diffusion_number()))
+    if need > numinct:
+        return 100000000 if need > 1.0e8 else int(need)
+    return numinct
+
+
+def _count_reversals(before, after, st):
+    """Ties between neighbours (along x and y) that one increment turned
+    the other way round by more than 1 cm"""
+    b = before.astype(np.float64)
+    a = after.astype(np.float64)
+    ties = reversed_ = 0
+    worst = 0.0
+    for d0, d1 in ((b[:-1, :] - b[1:, :], a[:-1, :] - a[1:, :]),
+                   (b[:, :-1] - b[:, 1:], a[:, :-1] - a[:, 1:])):
+        ties += d0.size
+        turned = (d0 * d1 < 0) & (np.abs(d1) > 0.01)
+        n = int(np.count_nonzero(turned))
+        if n:
+            reversed_ += n
+            worst = max(worst, float(np.abs(d1[turned]).max()))
+    st.reversals(ties, reversed_, worst)
+
+
 def disperse_sediment(top, columns, cellside, timebeg, timeend,
-                      sealevel_curve, groups) -> bool:
+                      sealevel_curve, groups, st=None) -> bool:
     """Move sediments by slope dispersion (top and columns in place) for
-    the dispersion groups (config.DispersionGroup)"""
+    the dispersion groups (config.DispersionGroup); st: the record of the
+    explicit schemes (model/stability.py; None: not recorded)"""
     if all(g.factor == 0 for g in groups):
         return True
     timebeg = REAL(timebeg)
@@ -131,6 +168,7 @@ def disperse_sediment(top, columns, cellside, timebeg, timeend,
                   max_disp_sum / (cellside * cellside))
     if numinct < 5:
         numinct = 5
+    numinct = _increments(numinct, timeinc, max_disp_sum, cellside, st)
     coeff = timeinc * scoeff / (cellside * cellside * REAL(numinct))
 
     columns.add_empty_layer()
@@ -157,6 +195,7 @@ def disperse_sediment(top, columns, cellside, timebeg, timeend,
     topnew = top.copy()
     coeffs_map = None
     incs = None
+    number = 0.0  # largest diffusion number of an increment
     fnum = REAL(numinct)
     for inct in range(numinct):
         sealevelused = sealev_start + (sealev_end - sealev_start) / fnum * \
@@ -168,9 +207,19 @@ def disperse_sediment(top, columns, cellside, timebeg, timeend,
                                                                 sealevelused)
         if incs is None:
             incs = Increments(columns, coeffs_map)
+        if st is not None:
+            if inct == 0 or not all_fixed:
+                number = max(number, float(coeff) * float(coeffs_map.max()) *
+                             float(SedColumn.max_trans()))
+            before = topnew.copy()
         topnew = incs.step(topnew, coeffs_map, coeff)
+        if st is not None:
+            _count_reversals(before, topnew, st)
     if incs is not None:
         incs.finish()
+    if st is not None:
+        from ..model.stability import DISPERSION
+        st.record(DISPERSION, numinct, number, _EXPLICIT_LIMIT, 0)
 
     columns.remove_top_layer()
     topnew -= top
@@ -180,7 +229,7 @@ def disperse_sediment(top, columns, cellside, timebeg, timeend,
 
 def disperse_by_waves(top, columns, cellside, timebeg, timeend,
                       time_sealevel_curve, wave_sed_factor,
-                      wave_erg_map) -> bool:
+                      wave_erg_map, st=None) -> bool:
     """Move sediments according to wave energy (top and columns in place)"""
     timebeg = REAL(timebeg)
     timeend = REAL(timeend)
@@ -196,6 +245,8 @@ def disperse_by_waves(top, columns, cellside, timebeg, timeend,
     numinct = int(val) if np.isfinite(val) else 0
     if numinct < 5:
         numinct = 5
+    if wave_erg_map.size:
+        numinct = _increments(numinct, timeinc, max_disp_sum, cellside, st)
     coeff = timeinc * scoeff / (cellside * cellside * REAL(numinct))
 
     columns.add_empty_layer()
@@ -209,6 +260,11 @@ def disperse_by_waves(top, columns, cellside, timebeg, timeend,
     for _ in range(numinct):
         topnew = incs.step(topnew, coeffs_map, c)
     incs.finish()
+    if st is not None:
+        from ..model.stability import WAVE_DISPERSION
+        st.record(WAVE_DISPERSION, numinct, float(coeff) *
+                  float(wave_sed_factor) * float(emax) *
+                  float(SedColumn.max_trans()), _EXPLICIT_LIMIT, 0)
     columns.remove_top_layer()
     topnew -= wave_erg_map
     top += topnew

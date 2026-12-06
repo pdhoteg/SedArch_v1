@@ -215,7 +215,7 @@ class Waves(Process):
         disperse_by_waves(s.top, s.columns, s.cellside, t.begin, t.end,
                           self.cfg.time.sealevel_curve,
                           REAL(self.cfg.wave_sed_factor),
-                          s.wave_energy * REAL(0.01))
+                          s.wave_energy * REAL(0.01), s.stability)
         return True
 
 
@@ -275,7 +275,8 @@ class Dispersion(Process):
 
     def run(self, t, s) -> bool:
         disperse_sediment(s.top, s.columns, s.cellside, t.begin, t.end,
-                          self.cfg.time.sealevel_curve, self.cfg.dispersion)
+                          self.cfg.time.sealevel_curve, self.cfg.dispersion,
+                          s.stability)
         return True
 
 
@@ -308,7 +309,7 @@ class SheetFlow(Process):
         q, d, lost, to_sea = move_by_sheet_flow(
             s.top, s.columns, s.cellside, t.begin, t.end, sea, s.diameters,
             cfg.sheet_flow, cfg.sheet_flow_sed_factor,
-            cfg.sheet_flow_plume_length)
+            cfg.sheet_flow_plume_length, s.stability)
         s.sheet_discharge[...] = q
         s.sheet_depth[...] = d
         self.lost += lost
@@ -350,7 +351,8 @@ class StreamPower(Process):
         self.discharge, lost, to_sea = erode_by_stream_power(
             s.top, s.columns, s.cellside, t.begin, t.end, sea, s.diameters,
             self.cfg.stream_power,
-            s.rock_erodibility if s.rock_erodibility.size else None)
+            s.rock_erodibility if s.rock_erodibility.size else None,
+            s.stability)
         self.lost += lost
         self.to_sea += to_sea
         bad = _first_nonfinite(self.discharge)
@@ -385,7 +387,7 @@ class Hillslope(Process):
         sea = mean_sea_level(self.cfg.time.sealevel_curve, t.begin, t.end)
         moved, to_sea = diffuse_hillslopes(s.top, s.columns, s.cellside,
                                            t.duration, sea,
-                                           self.cfg.hillslope)
+                                           self.cfg.hillslope, s.stability)
         self.moved += moved
         self.to_sea += to_sea
         return True
@@ -421,7 +423,8 @@ class Tides(Process):
         first = not s.tide_velocity.size
         s.tide_velocity = move_by_tides(s.top, s.columns, s.cellside,
                                         t.begin, t.end, sea, s.diameters,
-                                        self.cfg.tide, self.totals)
+                                        self.cfg.tide, self.totals,
+                                        s.stability)
         if first:  # first step: written as initial state too
             gw.write_grid(s.output, 'TIDE_VELOCITY_MAP', s.tide_velocity)
         bad = _first_nonfinite(s.top)
@@ -745,7 +748,8 @@ class SlopeFailure(Process):
             self.step = t.step
         sea = mean_sea_level(self.cfg.time.sealevel_curve, t.begin, t.end)
         fail_slopes(s.top, s.columns, s.cellside, sea, s.diameters,
-                    self.cfg.slope_failure, s.slope_failure, self.totals)
+                    self.cfg.slope_failure, s.slope_failure, self.totals,
+                    s.stability)
         bad = _first_nonfinite(s.slope_failure)
         if bad:
             return self.not_number(t, 'failure', *bad)
@@ -825,7 +829,7 @@ class Growth(Process):
                                         self.clastic_before, t.duration)
         if not grow_sediment(s.top, s.columns, t.begin, t.end,
                              cfg.time.sealevel_curve, cfg.growth,
-                             s.wave_energy, s.turbidity):
+                             s.wave_energy, s.turbidity, s.stability):
             return self.failed(t)
         return True
 

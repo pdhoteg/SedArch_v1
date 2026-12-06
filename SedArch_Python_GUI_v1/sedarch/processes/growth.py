@@ -15,13 +15,14 @@ TURBIDITY_PASSES = 25  # smoothing of the turbidity: about 3.5 cells around
 
 
 def grow_sediment(top, columns, timebeg, timeend, sealevel_curve, groups,
-                  erg_map, turbidity_map=None) -> bool:
+                  erg_map, turbidity_map=None, st=None) -> bool:
     """Grow or accumulate sediments in situ (top and columns in place) for
     the growth groups (config.GrowthGroup); erg_map is the wave energy
     (used by the energy curves) or an empty grid, turbidity_map the
     turbidity (used by the clarity curves) or None. The nodes are processed
     together; every node gets the same operations in the same
-    order."""
+    order. st: the record of the explicit schemes (model/stability.py;
+    None: not recorded)."""
     timebeg = REAL(timebeg)
     timeend = REAL(timeend)
     timeinc = timeend - timebeg
@@ -31,6 +32,7 @@ def grow_sediment(top, columns, timebeg, timeend, sealevel_curve, groups,
     nsed = SedColumn.nsed
     nx, ny = top.shape
     numinct = 100
+    need = 100.0  # increments wanted
     topmin = top.min()
     topmax = top.max()
     toprange = topmax - topmin
@@ -38,7 +40,12 @@ def grow_sediment(top, columns, timebeg, timeend, sealevel_curve, groups,
         ncells = max(nx, ny)
         searate = max_curve_rate(sealevel_curve)
         numinct = int(REAL(ncells) * searate * timeinc / toprange * REAL(2))
-    numinct = min(max(numinct, 1), 1000)
+        need = np.floor(float(ncells) * float(searate) * float(timeinc) /
+                          float(toprange) * 2)
+    most = st.cap(1000) if st is not None else 1000
+    numinct = min(max(numinct, 1), most)
+    if st is not None:
+        st.record(6, numinct, 0, 0, need)  # growth (model/stability.py)
 
     useerg = erg_map is not None and erg_map.shape == (nx, ny)
     useturb = turbidity_map is not None and turbidity_map.shape == (nx, ny)

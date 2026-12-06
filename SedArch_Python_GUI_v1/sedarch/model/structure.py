@@ -289,7 +289,7 @@ class Structure:
             sea = REAL(interpolate_value(cfg.time.sealevel_curve, t.end))
             deposit = s.top - self.salt_top0
             dz = self.salt.step(deposit, s.top + s.tectonics, sea,
-                                t.duration, log)
+                                t.duration, log, s.stability)
             if dz is None:
                 print(f'\nERROR: salt failed in step {t.step + 1}', file=log)
                 return False

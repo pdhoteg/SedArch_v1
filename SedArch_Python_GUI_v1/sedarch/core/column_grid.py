@@ -23,6 +23,15 @@ class ColumnGrid:
         self.ny = 0
         self.cols: list[SedColumn] = []  # Row by row (iy), ix fastest
 
+    def __reduce__(self):
+        # Saved (checkpoints) as the layer counts and one array of all
+        # layers x sediments
+        counts = np.array([len(c.layers) for c in self.cols], np.int64)
+        rows = [layer for c in self.cols for layer in c.layers]
+        a = np.array(rows, REAL) if rows else \
+            np.zeros((0, SedColumn.nsed), REAL)
+        return _grid_from, (self.nx, self.ny, counts, a)
+
     def num_cols(self):
         return self.nx
 
@@ -155,3 +164,17 @@ class ColumnGrid:
             return True
         except OSError:
             return False
+
+
+def _grid_from(nx, ny, counts, a):
+    """A grid of columns from its layers (ColumnGrid.__reduce__)"""
+    g = ColumnGrid()
+    g.nx, g.ny = nx, ny
+    g.cols = []
+    k = 0
+    for n in counts:
+        c = SedColumn.__new__(SedColumn)
+        c.layers = [row.copy() for row in a[k:k + n]]
+        k += n
+        g.cols.append(c)
+    return g

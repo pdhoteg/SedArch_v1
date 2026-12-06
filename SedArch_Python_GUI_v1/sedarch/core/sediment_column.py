@@ -34,6 +34,13 @@ class SedColumn:
 
     __slots__ = ('layers',)
 
+    def __reduce__(self):
+        # Saved (checkpoints) as one array of layers x sediments
+        n = len(self.layers)
+        a = np.array(self.layers, REAL) if n else \
+            np.zeros((0, SedColumn.nsed), REAL)
+        return _column_from, (a,)
+
     def __init__(self, totalthick=0.0, fractions=None):
         n = SedColumn.nsed
         assert n > 0
@@ -639,3 +646,10 @@ class SedColumn:
         if fdenom <= 0:
             return _ZERO
         return fnum / fdenom
+
+
+def _column_from(a):
+    """A column from the array of its layers (SedColumn.__reduce__)"""
+    c = SedColumn.__new__(SedColumn)
+    c.layers = [row.copy() for row in a]
+    return c

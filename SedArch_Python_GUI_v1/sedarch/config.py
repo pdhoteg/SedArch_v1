@@ -305,6 +305,27 @@ class BedrockUnit:
 
 
 @dataclass
+class CheckpointSettings:
+    """[checkpoint]: the full state of the run written at the ends of chosen
+    steps (model/checkpoint.py)"""
+    every: int = 0  # every so many steps (0: not by count)
+    times: np.ndarray = field(default_factory=lambda: np.zeros(0, REAL))
+    keep_all: bool = False  # keep = "all": keep every checkpoint written
+
+    def on(self) -> bool:
+        return self.every > 0 or self.times.size > 0
+
+
+@dataclass
+class StabilitySettings:
+    """[stability]: increments and caps of the explicit schemes
+    (model/stability.py)"""
+    diffusion_number: REAL = REAL(0)  # 0: each scheme's own count
+    cap_factor: REAL = REAL(1)  # on every cap of increments and passes
+    stop: bool = False  # on_limit = "stop"
+
+
+@dataclass
 class FaciesClass:
     """A [[facies]] table: a class with rules (a rule not given holds)"""
     name: str = ''
@@ -476,6 +497,9 @@ class RunConfig:
     provenance: ProvenanceSettings = field(
         default_factory=ProvenanceSettings)
     facies: list[FaciesClass] = field(default_factory=list)  # file order
+    checkpoint: CheckpointSettings = field(
+        default_factory=CheckpointSettings)
+    stability: StabilitySettings = field(default_factory=StabilitySettings)
     map_erosion: bool = False  # [maps] erosion: EROSION, EXHUMATION
     thrust_seq: ThrustSequenceSettings = field(
         default_factory=ThrustSequenceSettings)
@@ -992,6 +1016,45 @@ def apply_setting(root: Value, setting: str):
         pos = end + 1
 
 
+def _canonical(v: Value, out: list):
+    out.append(chr(ord('0') + v.kind) + v.text + '\x1f')
+    if v.is_array():
+        out.append(f'{len(v.items)}' + ('T' if v.table_array else 'A'))
+        for e in v.items:
+            _canonical(e, out)
+    if v.is_table():
+        out.append(f'{len(v.fields)}{{')
+        for k, e in v.fields:
+            out.append(k + '=')
+            _canonical(e, out)
+    out.append('\x1e')
+
+
+def run_fingerprint(path: str, settings=()) -> int:
+    """Hash of a run file as read, with settings ("key=value") applied,
+    without [checkpoint], output and [time] step_count: the part of a run a
+    restart must share with the run that wrote the checkpoint (files the run
+    file includes or reads are checked by the initial state). Raises
+    InputError."""
+    import hashlib
+    try:
+        root = toml.parse_file(path)
+    except TomlError as e:
+        raise InputError(str(e))
+    for setting in settings:
+        apply_setting(root, setting)
+    root.fields = [f for f in root.fields
+                   if f[0] not in ('checkpoint', 'output')]
+    time = root.find('time')
+    if time is not None and time.is_table():
+        time.fields = [f for f in time.fields if f[0] != 'step_count']
+    out = []
+    _canonical(root, out)
+    h = hashlib.blake2b(''.join(out).encode('utf-8', 'surrogateescape'),
+                        digest_size=8)
+    return int.from_bytes(h.digest(), 'little')
+
+
 def read_run(path: str, folder: str = '', settings=()) -> RunConfig:
     """Read and check a run file; each of settings ("key=value", see
     apply_setting) changes it as read, before it is checked. Raises
@@ -1019,7 +1082,8 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
              'cementation', 'pelagic', 'organic', 'salt', 'backstrip',
              'bedrock_unit', 'maps', 'thrust_sequence', 'synthetic',
              'seismic', 'well', 'provenance', 'wave_currents',
-             'compaction', 'tide', 'facies'}
+             'compaction', 'tide', 'facies', 'checkpoint',
+             'stability'}
     known.update(g[0] for g in _GROUPS)
     r.check_keys(root, '', known)
 
@@ -1163,7 +1227,62 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
     _read_synthetic(r, root, cfg)
     _read_provenance(r, root, cfg)
     _read_facies(r, root, cfg)
+    _read_checkpoint(r, root, cfg)
+    _read_stability(r, root, cfg)
     return cfg
+
+
+def _read_stability(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('stability')
+    if v is None:
+        return
+    t = r.single(v, 'stability', {'diffusion_number', 'cap_factor',
+                                  'on_limit'})
+    st = cfg.stability
+    x = t.find('diffusion_number')
+    if x is not None:
+        st.diffusion_number = r.number(x, 'diffusion_number')
+        if not (st.diffusion_number > 0 and
+                st.diffusion_number <= REAL(0.25)):
+            r.fail(x, '[stability] diffusion_number must be above 0 and at '
+                   'most 0.25 (the explicit limit)')
+    x = t.find('cap_factor')
+    if x is not None:
+        st.cap_factor = r.number(x, 'cap_factor')
+        if not (st.cap_factor >= 1 and st.cap_factor <= 1000):
+            r.fail(x, '[stability] cap_factor must be from 1 to 1000')
+    x = t.find('on_limit')
+    if x is not None:
+        k = r.string(x, 'on_limit')
+        if k not in ('warn', 'stop'):
+            r.fail(x, '[stability] on_limit must be "warn" or "stop"')
+        st.stop = k == 'stop'
+
+
+def _read_checkpoint(r: _Reader, root: Value, cfg: RunConfig):
+    v = root.find('checkpoint')
+    if v is None:
+        return
+    t = r.single(v, 'checkpoint', {'every', 'times', 'keep'})
+    c = cfg.checkpoint
+    x = t.find('every')
+    if x is not None:
+        n = r.number(x, 'every')
+        if n < 1 or n != np.floor(n):
+            r.fail(x, '[checkpoint] every must be a whole number of steps, '
+                   '1 or more')
+        c.every = int(n)
+    x = t.find('times')
+    if x is not None:
+        c.times = r.vector(x, 'times')
+    x = t.find('keep')
+    if x is not None:
+        k = r.string(x, 'keep')
+        if k not in ('last', 'all'):
+            r.fail(x, '[checkpoint] keep must be "last" or "all"')
+        c.keep_all = k == 'all'
+    if not c.on():
+        r.fail(t, '[checkpoint] needs every (steps) or times (ka)')
 
 
 def _read_structure(r: _Reader, root: Value, cfg: RunConfig):

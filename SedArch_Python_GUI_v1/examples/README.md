@@ -72,6 +72,8 @@ All examples use the same grid and time span:
 | [52_synthetic_seismic_margin](52_synthetic_seismic_margin/NOTE.md) | **Synthetic seismic margin**: a shelf-margin delta through two sea-level cycles, seen as a high-resolution seismic dip line and strike line (SEG-Y) and three wells (LAS) | Dispersion · Channels · Waves · Tectonics · Compaction · Synthetic seismic and wells | high-resolution seismic of the Late Quaternary shelf-margin wedges of the Gulf of Lions |
 | [53_rift_provenance_fans](53_rift_provenance_fans/NOTE.md) | **Rift provenance fans**: a marine half-graben fed by footwall fans, an axial river and a dip-slope stream, the sediment of each (and the eroded bedrock) tracked as a named source; two wells log the sources with depth | Dispersion · Channels · Faults · Compaction · Provenance · Synthetic wells | footwall fan deltas and axial deltas of the Gulf of Corinth and Gulf of Suez rifts |
 | [54_shoreface_facies_cycles](54_shoreface_facies_cycles/NOTE.md) | **Shoreface facies cycles**: a wave-influenced delta and shelf wedge through two sea-level cycles, its deposit classed by `[[facies]]` rules into fluvial channel, floodplain, shoreface, offshore transition, shelf sand and offshore mud; net-to-gross, connected sand bodies and three wells logging the facies | Dispersion · Channels · Waves · Tectonics · Compaction · Facies · Synthetic wells | regressive–transgressive shoreface cycles of the Book Cliffs (Utah) and the Late Quaternary Rhône shelf |
+| [55_gulf_rift_checkpoints](55_gulf_rift_checkpoints/NOTE.md) | **Gulf rift checkpoints**: two normal faults that link half way through the run, a river through the relay ramp, waves, compaction, flexure, facies and a well; `[checkpoint]` writes the full state every 15 steps and `python -m sedarch --restart` continues the run from any of them to the same bytes | Dispersion · Channels · Waves · Faults · Flexure · Compaction · Facies · Synthetic wells · Checkpoints | linked border faults and fan deltas of the Gulf of Corinth rift (Greece) |
+| [56_ria_stability_control](56_ria_stability_control/NOTE.md) | **Ria stability control**: a drowned river valley with steep walls fills with river sand and mud, slope dispersion, soil creep and a 6 m tide whose mud is slow to settle; `[stability] diffusion_number = 0.2` keeps the dispersion stable and `cap_factor = 15` lets the tide spread its load to the end; the log ends with the stability table | Dispersion · Channels · Hillslope · Tides · Stability | the rias of Galicia (NW Spain) and the drowned valleys of south-west England (Fal, Dart) |
 
 Each folder holds:
 
@@ -239,6 +241,31 @@ Without names it rebuilds all 49.
   Removing `[[facies]]` gives the same result without those maps. Try
   other rules, e.g. a sand cutoff of 0.7 for the shoreface, and see the
   net-to-gross and the connectivity change.
+- `55_gulf_rift_checkpoints` writes checkpoints after steps 15, 30, 45
+  and 60 (`output/result_15.ckpt` ...; 85 to 187 MB, so they are not
+  stored with the example). Restart from one:
+  `python -m sedarch --restart examples/55_gulf_rift_checkpoints/output/result_30.ckpt examples/55_gulf_rift_checkpoints/run.toml`
+  cuts the result back to step 30 and runs steps 31 to 60 again, giving
+  the same result and well log byte for byte. Add
+  `--set time.step_count=70` to restart from `result_60.ckpt` and run on
+  to 140 ka. Change a value of the run file
+  (`--set "flexure.elastic_thickness=4000"`) and the restart is refused.
+  `check_examples.py` lists the checkpoints with their step and the part
+  of the result written up to them.
+- Every run ends its log with the stability table: what each explicit
+  scheme needed and used, the diffusion number against its limit, the
+  calls cut short by a cap and warnings. By default slope and wave
+  dispersion take 4 x their number count of increments (at least 5),
+  which lets the diffusion number reach 0.25 to 0.28: most examples warn
+  about it (`[stability] diffusion_number = 0.2` keeps it lower, with a
+  slightly different result); `42_macrotidal_estuary` also warns that
+  its tides reach the cap of passes in 5 steps.
+  `56_ria_stability_control` shows the settings: delete its
+  `[stability]` table and the number reaches 0.271, about twice as many
+  ties turn round and the tides stop at their cap of 2000 passes in 3
+  steps, with warnings; add `--set stability.cap_factor=1 --set
+  'stability.on_limit="stop"'` and the run stops at step 5 with a
+  message.
 - The cemented grains of `49_cemented_platform_top` are a class of their own
   (SED5) with a diameter of 10 m, so that transport hardly moves them; the
   result layers keep the composition they had when written, so the cement

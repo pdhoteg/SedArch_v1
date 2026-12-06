@@ -261,7 +261,7 @@ def _stream_incision(order, q, slope, recv, frac, land, z, ln, soft, k, m,
 def _overland(top, sed, nlay, trans, iord, nsed, nx, ny, cellside, duration,
               sealevel, src, sed_factor, plume, coarse, use_law, k, m, n,
               sed_k, rock_k, maxtrans, dxs, dys, dist, offx, offy, discharge,
-              depth):
+              depth, most):
     zero = REAL(0.0)
     npts = nx * ny
     cellarea = np.float64(cellside) * np.float64(cellside)
@@ -305,8 +305,8 @@ def _overland(top, sed, nlay, trans, iord, nsed, nx, ny, cellside, duration,
     maxinc = REAL(MAX_STREAM_INCREMENT) if use_law else \
         REAL(MAX_THICK_INCREMENT)
     c = np.ceil(capmax / maxinc)
-    nsteps = MAX_INCREMENTS if c > MAX_INCREMENTS else int(c)
-    nsteps = min(max(nsteps, 1), MAX_INCREMENTS)
+    nsteps = most if c > most else int(c)
+    nsteps = min(max(nsteps, 1), most)
     dt = duration / REAL(nsteps)
     capcoeff = sed_factor * dt / fcellarea / maxtrans
 
@@ -474,18 +474,19 @@ def _overland(top, sed, nlay, trans, iord, nsed, nx, ny, cellside, duration,
     for c_ in range(npts):
         if nlay[c_] >= 2:
             nlay[c_] -= 1
-    return lost, to_sea
+    return lost, to_sea, nsteps, np.float64(c)
 
 
 # ---------------------------------------------------------------------------
 
 def move_by_overland_flow(top, columns, cellside, timebeg, timeend,
                           sealevel, diameters, src, sed_factor, plume_length,
-                          law=None, rock_k=None):
+                          law=None, rock_k=None, st=None):
     """The flow from the source discharge src (m3/s per node); law: stream
     power settings (k, m, n, sed_k) or None; rock_k: erodibility of the bare
-    rock at each node / k (bedrock units; None: 1). top and the columns are
-    changed; returns (discharge, depth, lost, to_sea)"""
+    rock at each node / k (bedrock units; None: 1); st: the record of the
+    explicit schemes (model/stability.py; None: not recorded). top and the
+    columns are changed; returns (discharge, depth, lost, to_sea)"""
     nx, ny = top.shape
     discharge = np.zeros(nx * ny, REAL)
     depth = np.zeros(nx * ny, REAL)
@@ -521,19 +522,22 @@ def move_by_overland_flow(top, columns, cellside, timebeg, timeend,
         rk = np.ones(nx * ny, REAL)
     dist = np.array([1, 1, 1, 1, 1.41421356, 1.41421356, 1.41421356,
                      1.41421356], REAL)
-    lost, to_sea = _overland(
+    most = st.cap(MAX_INCREMENTS) if st is not None else MAX_INCREMENTS
+    lost, to_sea, nsteps, need = _overland(
         tf, p.sed, p.nlay, p.trans, p.iord, p.nsed, nx, ny, cellside,
         duration, REAL(sealevel), sf, REAL(sed_factor), plume, coarse,
         use_law, k, m, n, sed_k, rk, REAL(SedColumn.max_trans()), _DX, _DY,
-        dist, _OFFX, _OFFY, discharge, depth)
+        dist, _OFFX, _OFFY, discharge, depth, int(most))
     p.unpack()
+    if st is not None:
+        st.record(5 if use_law else 4, nsteps, 0, 0, need)  # stability.py
     top[...] = tf.reshape(shape, order='F')
     return (discharge.reshape(shape, order='F'),
             depth.reshape(shape, order='F'), lost, to_sea)
 
 
 def move_by_sheet_flow(top, columns, cellside, timebeg, timeend, sealevel,
-                       diameters, groups, sed_factor, plume_length):
+                       diameters, groups, sed_factor, plume_length, st=None):
     """Sheet flow from the source maps of the groups; returns (discharge,
     depth, lost, to_sea)"""
     nx, ny = top.shape
@@ -541,7 +545,7 @@ def move_by_sheet_flow(top, columns, cellside, timebeg, timeend, sealevel,
     src = sheet_flow_sources(groups, time, nx, ny)
     return move_by_overland_flow(top, columns, cellside, timebeg, timeend,
                                  sealevel, diameters, src, sed_factor,
-                                 plume_length)
+                                 plume_length, st=st)
 
 
 @njit
@@ -568,7 +572,7 @@ def _orographic_rain(top, src, cs, q, sea, grad, windward, wx, wy):
 
 
 def erode_by_stream_power(top, columns, cellside, timebeg, timeend, sealevel,
-                          diameters, sp, rock_k=None):
+                          diameters, sp, rock_k=None, st=None):
     """Stream-power erosion of the land (sp: StreamPowerSettings; rock_k:
     erodibility factor of the bare rock, None: 1); returns (discharge, lost,
     to_sea)"""
@@ -584,5 +588,5 @@ def erode_by_stream_power(top, columns, cellside, timebeg, timeend, sealevel,
                          np.float64(sp.windward), wx, wy)
     discharge, _, lost, to_sea = move_by_overland_flow(
         top, columns, cellside, timebeg, timeend, sealevel, diameters, src,
-        sp.transport, sp.plume_length, sp, rock_k)
+        sp.transport, sp.plume_length, sp, rock_k, st)
     return discharge, lost, to_sea

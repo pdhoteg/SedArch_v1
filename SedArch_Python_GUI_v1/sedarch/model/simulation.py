@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..config import RunConfig, read_run
+from ..config import RunConfig, read_run, run_fingerprint
 from ..core.grid_ops import interpolate_value
 from ..errors import InputError
 from ..io import grid_writer as gw
@@ -46,6 +46,9 @@ from .processes import make_transport, stream_power_on
 from .state import ModelState, initial_state
 from .structure import Structure
 from .facies import Facies, facies_on
+from .stability import Stability
+from . import checkpoint as ckpt
+from ..processes import channel_paths
 from .synthetic import setup_synthetic, write_synthetics
 
 # Environment variable: when set, relative paths of a run file start from
@@ -79,14 +82,20 @@ class Budget:
 
 class Simulation:
     def __init__(self, infile, err=sys.stderr, step_callback=None,
-                 settings=(), measure_file=''):
+                 settings=(), measure_file='', restart=''):
         """step_callback(step, total, time, top, sealevel) is called after
         each step is written (top is a copy, (nx, ny)); returning True
         stops the run. settings: changes of the run file as read
         ("key=value", see config.apply_setting); measure_file: a file of
         [[measure]] tables, whose values at the end of the run are written
-        to measures.csv in the folder of the result."""
+        to measures.csv in the folder of the result; restart: a checkpoint
+        file to continue the run from (model/checkpoint.py)."""
         self.infile = infile
+        self.restart = restart
+        self.fingerprint = 0
+        self.outfile = ''  # the result file (checkpoints, restart)
+        self.last_checkpoint = ''
+        self.output_text = ''  # output as the run file gives it
         self.settings = list(settings)
         self.measure_file = measure_file
         self.measures = []
@@ -140,9 +149,26 @@ class Simulation:
             self.ok = False
             return False
         state = self.state
+        first = 0
+        if self.restart:
+            first = self.restart_run()
+            if first is None:
+                self.ok = False
+                return False
+            state = self.state
         self.say('\nRunning...')
-        for istep in range(self.nsteps):
+        stab = state.stability
+        for istep in range(first, self.nsteps):
+            stab.step = istep
             if not self.step(istep):
+                self.ok = False
+                break
+            if stab.must_stop:
+                self.say(f'\nERROR: {stab.stop_message}')
+                self.ok = False
+                break
+            if self.checkpoint_due(istep + 1) and \
+                    not self.write_checkpoint_file(istep + 1):
                 self.ok = False
                 break
             if self.step_callback is not None and self.step_callback(
@@ -165,6 +191,7 @@ class Simulation:
             gw.write_volume(state.output, 'CEMENT_FRACTION', frac)
         self.say()
         self.report_budget()
+        state.stability.report(self.say)
         if cfg.provenance.on:
             self.report_provenance()
         if facies_on(cfg.facies) and self.ok:
@@ -237,9 +264,21 @@ class Simulation:
         self.cfg = cfg = read_run(infile, folder, self.settings)
         for setting in self.settings:
             self.say(f'Setting: {setting}')
+        if self.restart or cfg.checkpoint.on():
+            if not cfg.output:
+                raise InputError('checkpoints and restarts need a result '
+                                 'file')
+            self.fingerprint = run_fingerprint(infile, self.settings)
+            self.outfile = cfg.resolve(cfg.output)
+            self.output_text = cfg.output
+        if self.restart:  # The set-up is written apart, then compared
+            stem, ext = os.path.splitext(os.path.basename(self.outfile))
+            cfg.output = os.path.join(os.path.dirname(self.outfile),
+                                      stem + '.restart' + ext)
         if self.measure_file:
             self.measures = read_measure_file(self.measure_file)
         self.state = state = initial_state(cfg, self.err)
+        state.stability = Stability(cfg.stability)
         if cfg.provenance.on:
             expand_measures(cfg.provenance, self.measures)
         else:
@@ -339,6 +378,7 @@ class Simulation:
                          'only their fractions are used')
         if facies_on(cfg.facies):
             self.facies.describe(self.say)
+        state.stability.describe(self.say)
         if cfg.synthetic.on:
             sy = cfg.synthetic
             line = (f'Synthetics after the run: Ricker {g(sy.frequency)} Hz, '
@@ -376,6 +416,161 @@ class Simulation:
                 return i
         self.budget.append(Budget(name))
         return len(self.budget) - 1
+
+    # Checkpoints and restarts
+
+    # The objects of a run that change in the time steps
+    _SAVED = ('cfg', 'state', 'transport', 'structure', 'horizons', 'budget',
+              'top_before', 'step_change', 'exhumation', 'last_top',
+              'sealevel_last', 'timelast', 'bs_water', 'bs_sea', 'bs_layers',
+              'layer_times', 'bedrock_units', 'facies')
+
+    def _streams(self):
+        return {'err': self.err, 'stderr': sys.stderr, 'stdout': sys.stdout}
+
+    def save_state(self) -> bytes:
+        objects = {k: getattr(self, k) for k in self._SAVED}
+        objects['sediments'] = (SedColumn.nsed, SedColumn.ngroup,
+                                SedColumn.trans_, SedColumn.iord_)
+        objects['channel_shifts'] = channel_paths._shift_icall
+        return ckpt.dump_state(objects, self._streams())
+
+    def load_state(self, data: bytes):
+        """Raises CheckpointError"""
+        objects = ckpt.load_state(data, self._streams())
+        keys = set(self._SAVED) | {'sediments', 'channel_shifts'}
+        if not isinstance(objects, dict) or set(objects) != keys:
+            raise ckpt.CheckpointError('the checkpoint does not hold the '
+                                       'state of a run')
+        nsed, ngroup, trans, iord = objects['sediments']
+        if nsed != SedColumn.nsed or ngroup != SedColumn.ngroup:
+            raise ckpt.CheckpointError('the checkpoint has another number of '
+                                       'sediments')
+        new = self.cfg
+        for k in self._SAVED:
+            setattr(self, k, objects[k])
+        SedColumn.trans_ = trans
+        SedColumn.iord_ = iord
+        channel_paths._shift_icall = objects['channel_shifts']
+        # What a restart may change
+        cfg = self.cfg
+        cfg.path, cfg.folder = new.path, new.folder
+        cfg.time.step_count = new.time.step_count
+        cfg.checkpoint = new.checkpoint
+        cfg.output = self.output_text
+        self.state.output = self.outfile
+
+    def restart_run(self):
+        """Load the checkpoint self.restart and cut the result file back to
+        it; the number of steps done, or None (with a message)"""
+        tmp = self.state.output  # The set-up of this run, written apart
+        out = self.outfile
+        where = self.restart
+
+        def fail(msg):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            self.say(f"ERROR: restart from '{where}': {msg}")
+            return None
+
+        try:
+            h, data = ckpt.read_checkpoint(where)
+        except ckpt.CheckpointError as e:
+            return fail(str(e))
+        if h.fingerprint != self.fingerprint:
+            return fail('the run file (or a --set value) is not the one that '
+                        'wrote the checkpoint; only [time] step_count, '
+                        '[checkpoint] and output may change')
+        if h.step > self.nsteps:
+            return fail(f'the checkpoint is after step {h.step}; the run has '
+                        f'{self.nsteps} steps')
+        # The result must start with the set-up of this run and hold what
+        # the checkpoint saw
+        try:
+            nset = os.path.getsize(tmp)
+        except OSError:
+            nset = -1
+        a = ckpt.hash_file(tmp, nset) if nset >= 0 else None
+        if a is None:
+            return fail(f"cannot read the set-up written to '{tmp}'")
+        try:
+            nres = os.path.getsize(out)
+        except OSError:
+            return fail(f"the result file '{out}' is not there")
+        if nres < h.result_size or \
+                ckpt.hash_file(out, h.result_size) != h.result_hash:
+            return fail(f"the result file '{out}' is not the one written up "
+                        'to the checkpoint')
+        if ckpt.hash_file(out, nset) != a:
+            return fail(f"the result file '{out}' does not start with the "
+                        'initial state of this run (has a file the run reads '
+                        'changed?)')
+        try:
+            self.load_state(data)
+        except ckpt.CheckpointError as e:
+            return fail(str(e))
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        try:
+            os.truncate(out, h.result_size)
+        except OSError as e:
+            self.say(f"ERROR: cannot cut '{out}' back to the checkpoint: "
+                     f'{e.strerror}')
+            return None
+        self.say(f"Restart from '{where}': after step {h.step} "
+                 f'({format_g(REAL(h.time))} ka); the result file is cut '
+                 'back to it')
+        return h.step
+
+    def checkpoint_due(self, done) -> bool:
+        c = self.cfg.checkpoint
+        if not c.on():
+            return False
+        if c.every > 0 and done % c.every == 0:
+            return True
+        half = REAL(REAL(0.5) * REAL(self.cfg.time.step_duration))
+        t0 = self.state.time
+        for t in c.times:
+            if REAL(t0 - half) < t <= REAL(t0 + half):
+                return True
+        return False
+
+    def write_checkpoint_file(self, done) -> bool:
+        s = self.state
+        out = self.outfile
+        try:
+            size = os.path.getsize(out)
+        except OSError:
+            size = -1
+        rhash = ckpt.hash_file(out, size) if size >= 0 else None
+        if rhash is None:
+            self.say(f"\nERROR: cannot read the result file '{out}' for the "
+                     'checkpoint')
+            return False
+        data = self.save_state()
+        stem = os.path.splitext(os.path.basename(out))[0]
+        path = os.path.join(os.path.dirname(out), f'{stem}_{done}.ckpt')
+        h = ckpt.CheckpointHeader(self.fingerprint, done, float(s.time), size,
+                                  rhash)
+        try:
+            ckpt.write_checkpoint(path, h, data)
+        except ckpt.CheckpointError as e:
+            self.say(f'\nERROR: {e}')
+            return False
+        self.say(f'\n  checkpoint after step {done} ({format_g(s.time)} ka): '
+                 f"'{path}' ({len(data) / 1048576.0:.3g} MB)")
+        if not self.cfg.checkpoint.keep_all and self.last_checkpoint and \
+                self.last_checkpoint != path:
+            try:
+                os.remove(self.last_checkpoint)
+            except OSError:
+                pass
+        self.last_checkpoint = path
+        return True
 
     # Time step
 

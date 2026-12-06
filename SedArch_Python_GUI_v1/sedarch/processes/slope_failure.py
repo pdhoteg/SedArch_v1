@@ -134,8 +134,8 @@ def _run_out(top, sed, nlay, nsed, change, load, start, tanr, cs, dx, dy):
 
 @njit
 def _fail(top, sed, nlay, nsed, change, cs, sealevel, tanc, fine, turbidites,
-          tanr, tant, bedrock, submarine, dx, dy):
-    """Returns (failed, turbidite, events, settled)"""
+          tanr, tant, bedrock, submarine, dx, dy, most):
+    """Returns (failed, turbidite, events, settled, passes)"""
     nx, ny = top.shape
     n = nx * ny
     area = cs * cs
@@ -148,7 +148,7 @@ def _fail(top, sed, nlay, nsed, change, cs, sealevel, tanc, fine, turbidites,
     events = 0.0
     settled = False
     npass = 0
-    while npass < MAX_PASSES and not settled:
+    while npass < most and not settled:
         npass += 1
         # Highest first; equal heights by node index
         for i in range(n):
@@ -209,14 +209,15 @@ def _fail(top, sed, nlay, nsed, change, cs, sealevel, tanc, fine, turbidites,
             if turbidites:
                 _run_out(top, sed, nlay, nsed, change, fines, j, tant, cs,
                          dx, dy)
-    return failed, turb, events, settled
+    return failed, turb, events, settled, npass
 
 
 def fail_slopes(top, columns, cellside, sealevel, diameters, f, change,
-                totals):
+                totals, st=None):
     """Let the oversteepened ground fail and run out at sea level sealevel.
     change (same shape as top) gets the thickness each node gained (> 0,
-    deposit) or lost (< 0, scar) added to."""
+    deposit) or lost (< 0, scar) added to. st: the record of the explicit
+    schemes (model/stability.py; None: not recorded)."""
     nx, ny = top.shape
     p = Packed(columns)
     nsed = p.nsed
@@ -226,14 +227,17 @@ def fail_slopes(top, columns, cellside, sealevel, diameters, f, change,
     fine = np.array([f.fine_diameter > 0 and
                      REAL(diameters[i]) < REAL(f.fine_diameter)
                      for i in range(nsed)], np.bool_)
-    failed, turb, events, settled = _fail(
+    most = st.cap(MAX_PASSES) if st is not None else MAX_PASSES
+    failed, turb, events, settled, npass = _fail(
         top, p.sed, p.nlay, nsed, change, np.float64(REAL(cellside)),
         REAL(sealevel), tanc, fine, bool(fine.any()),
         _tan_deg(f.runout_angle), _tan_deg(f.turbidite_angle),
-        bool(f.bedrock), bool(f.submarine_only), _DX, _DY)
+        bool(f.bedrock), bool(f.submarine_only), _DX, _DY, int(most))
     p.unpack()
     totals.failed += failed
     totals.turbidite += turb
     totals.events += events
     if not settled:
         totals.unsettled += 1
+    if st is not None:
+        st.passes(8, npass, not settled)  # slope failure (stability.py)
