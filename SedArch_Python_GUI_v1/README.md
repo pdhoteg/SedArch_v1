@@ -10,6 +10,9 @@ faults, and records the deposits of every time step as a layered stratigraphy.
 This repository holds the simulation engine (`sedarch/`, Python) and a **PySide6 GUI**
 to build, run, visualise and compare simulations.
 
+The [user manual](docs/USER_MANUAL.md) ([PDF](docs/USER_MANUAL.pdf)) explains every process
+and structural regime with a worked example.
+
 ---
 
 ## Contents
@@ -124,6 +127,7 @@ SedArch_Python_GUI_v1/
 │   ├── check_examples.py   # measures and summary figures
 │   └── structure_analysis.py # folds, thrusts and erosion along a row
 └── docs/
+    ├── USER_MANUAL.md      # user manual: processes, structures, workflow (+ .pdf)
     ├── FILE_FORMATS.md     # run files, maps, results, ensembles, SEG-Y, LAS
     └── ENGINE.md           # engine layout, step loop, Python API
 ```
