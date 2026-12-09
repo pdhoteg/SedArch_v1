@@ -1,4 +1,4 @@
-# Validation case studies: done, queued and candidates
+# Validation case studies: built cases and candidates
 
 One list of published case studies and open datasets for validating SedArch
 against real or benchmark stratigraphy. Update the status table when a case
@@ -20,15 +20,15 @@ is built.
 
 ## Candidate review
 
-The best next validation case for SedArch after the Gulf of Lions work is **Laurent et al. (2020), a DionisosFlow model of the Late Quaternary Congo deep-sea fan**. Of all the Dionisos papers found, it is the only one confirmed to publish, in an open author PDF, every number needed to rebuild the run: grid, time step, two grain sizes with diffusion coefficients, supply, discharge and a sea-level curve. It also publishes dated, decompacted volumes to match ([Archimer](https://archimer.ifremer.fr/doc/00646/75800/76723.pdf)). Two non-Dionisos cases also have inputs you can download, which makes them the most reproducible model-to-model checks:
+This review (2026-12-05) picked **Laurent et al. (2020), a DionisosFlow model of the Late Quaternary Congo deep-sea fan**, as the best next case after the Gulf of Lions; it is now built (case D). Of all the Dionisos papers found, it is the only one confirmed to publish, in an open author PDF, every number needed to rebuild the run: grid, time step, two grain sizes with diffusion coefficients, supply, discharge and a sea-level curve. It also publishes dated, decompacted volumes to match ([Archimer](https://archimer.ifremer.fr/doc/00646/75800/76723.pdf)). Two non-Dionisos cases also have inputs you can download, which makes them the most reproducible model-to-model checks:
 
 - **Ding et al. (2019)**, a synthetic pyBadlands margin with thermal subsidence and sinusoidal sea level, with inputs on GitHub ([GMD](https://gmd.copernicus.org/articles/12/2571/2019/)).
 - **CarboCATLite / CarboKitten**, open carbonate codes that use prescribed fault-block subsidence maps and Bosscher–Schlager production–depth curves ([GitHub](https://github.com/MindTheGap-ERC/CarboCATLite); [GMD](https://gmd.copernicus.org/articles/19/6207/2026/)).
 
-The strongest Dionisos carbonate targets need library access before they can be rebuilt. These are Mururoa (2D, 1.8 Ma), Tahiti (3D, deglacial, IODP 310 cores) and the Great Bahama Bank (2D, 1.7 Ma, ODP 166 cores). Their production curves, subsidence and diffusion coefficients are only in paywalled full texts. Two items already in the plan are tier-1:
+The strongest Dionisos carbonate targets need library access before they can be rebuilt. These are Mururoa (2D, 1.8 Ma), Tahiti (3D, deglacial, IODP 310 cores) and the Great Bahama Bank (2D, 1.7 Ma, ODP 166 cores). Their production curves, subsidence and diffusion coefficients are only in paywalled full texts. Two tier-1 items, both now built:
 
-- **Rabineau et al. 2005** (queued): the open PROMESS1 borehole data on PANGAEA and the Spratt & Lisiecki sea-level stack make it a fully constrained case.
-- **Boyden et al. 2023** (queued): reproducible, but weakly constrained by observations, because it has no boreholes or seismic.
+- **Rabineau et al. 2005** (case B): the open PROMESS1 borehole data on PANGAEA and the Spratt & Lisiecki sea-level stack make it a fully constrained case.
+- **Boyden et al. 2023** (case C): reproducible, but weakly constrained by observations, because it has no boreholes or seismic.
 
 Sources: literature search of 2026-12-05. **Full text was read only for:**
 - Laurent 2020
@@ -59,16 +59,16 @@ The verification column uses these codes:
 | Rank | Case and model | Citation / DOI | Open access | Setting, age, scale | Inputs published | Observations to match | Verified | Status |
 |---|---|---|---|---|---|---|---|---|
 | 0 | Gulf of Lions Plio-Quaternary, Dionisos | Leroux et al. 2014, *Terra Nova* | n/a | Gulf of Lions shelf–slope | (in project) | (in project) | n/a | **DONE (case A)** |
-| 1 | Gulf of Lions last 500 ka, Dionisos + PROMESS1 data | Rabineau et al. 2005, *MPG*; data PANGAEA.484690 and related | Data CC-BY ([PANGAEA](https://doi.pangaea.de/10.1594/PANGAEA.484690)) | Shelf to upper slope, 0–500 ka, 2D strip or 3D | Sea level: Spratt & Lisiecki 2016 ([CP](https://cp.copernicus.org/articles/12/1079/2016/)). Subsidence: hinge-type tilt | PRGL1-4 300 m borehole: 143 ¹⁴C ages, 1392 carbonate points, logs, palaeomagnetics | DATA (paper not re-read in these notes) | **QUEUED (case B)** |
-| 2 | Congo deep-sea fan, DionisosFlow | Laurent et al. 2020, *Mar. Geol.* 429:106334, [10.1016/j.margeo.2020.106334](https://doi.org/10.1016/j.margeo.2020.106334) | [Archimer PDF](https://archimer.ifremer.fr/doc/00646/75800/76723.pdf) | Passive-margin deep-sea fan, 210 ka–0, 1,383 × 468 km, 6 km cells | All numeric: 5 kyr step; sand 0.2 mm and mud 0.004 mm with diffusion coefficients; Qs 37 ± 5 km³/kyr; Qw 41,000 m³/s; LR04 / Spratt & Lisiecki sea level; flexure, no tectonic subsidence | Cycle volumes A–D (1,996 / 1,097 / 3,446 / 962 km³; 7,500 km³ total); fan length and width; avulsion positions | **FT** | Recommended next |
+| 1 | Gulf of Lions last 500 ka, Dionisos + PROMESS1 data | Rabineau et al. 2005, *MPG*; data PANGAEA.484690 and related | Data CC-BY ([PANGAEA](https://doi.pangaea.de/10.1594/PANGAEA.484690)) | Shelf to upper slope, 0–500 ka, 2D strip or 3D | Sea level: Spratt & Lisiecki 2016 ([CP](https://cp.copernicus.org/articles/12/1079/2016/)). Subsidence: hinge-type tilt | PRGL1-4 300 m borehole: 143 ¹⁴C ages, 1392 carbonate points, logs, palaeomagnetics | DATA (paper not re-read in these notes) | **DONE (case B)** |
+| 2 | Congo deep-sea fan, DionisosFlow | Laurent et al. 2020, *Mar. Geol.* 429:106334, [10.1016/j.margeo.2020.106334](https://doi.org/10.1016/j.margeo.2020.106334) | [Archimer PDF](https://archimer.ifremer.fr/doc/00646/75800/76723.pdf) | Passive-margin deep-sea fan, 210 ka–0, 1,383 × 468 km, 6 km cells | All numeric: 5 kyr step; sand 0.2 mm and mud 0.004 mm with diffusion coefficients; Qs 37 ± 5 km³/kyr; Qw 41,000 m³/s; LR04 / Spratt & Lisiecki sea level; flexure, no tectonic subsidence | Cycle volumes A–D (1,996 / 1,097 / 3,446 / 962 km³; 7,500 km³ total); fan length and width; avulsion positions | **FT** | **DONE (case D)** |
 | 3 | Synthetic source-to-sink margin, pyBadlands | Ding et al. 2019, *GMD* 12:2571, [10.5194/gmd-12-2571-2019](https://doi.org/10.5194/gmd-12-2571-2019) | [GMD](https://gmd.copernicus.org/articles/12/2571/2019/); inputs on [GitHub](https://github.com/XuesongDing/GMD-models) | Synthetic, 30 Myr, 300 × 200 km at 0.5 km | Initial profile; McKenzie thermal subsidence; three 10 Myr sea-level cycles; 2 m/yr rain; full input deck | Shoreline and shelf-edge trajectories; five cross-sections; flux every 0.5 Myr | **FT** | Model-to-model |
-| 4 | SW Madagascar LIG fringing reef, DionisosFlow | Boyden, Stocchi & Rovere 2023, *ESurf* 11:917, [10.5194/esurf-11-917-2023](https://doi.org/10.5194/esurf-11-917-2023) | [ESurf](https://esurf.copernicus.org/articles/11/917/2023/) | Stable-margin reef, 400 ka–0, 18 × 5 km at 50 m | Production maxima; depth curves (Fig. 2); time steps; three GIA sea-level scenarios; erosion rates. Diffusion coefficients in Tables 1/3 only | Reef flat +2.1 m; 3.1 m calcarenite | **FT** | **QUEUED (case C)** |
-| 5 | Fault-block carbonate platforms, CarboCAT (enhanced) | Masiero et al. 2020, *Comput. Geosci.* 138:104453, [10.1016/j.cageo.2020.104453](https://doi.org/10.1016/j.cageo.2020.104453) | [Liverpool repo](https://livrepository.liverpool.ac.uk/3079837/); [code](https://github.com/MindTheGap-ERC/CarboCATLite) | Conceptual extensional platforms | Prescribed fault subsidence map; production; transport; wave energy | Platform geometry vs conceptual models | ABS (repo page) | Fault test |
+| 4 | SW Madagascar LIG fringing reef, DionisosFlow | Boyden, Stocchi & Rovere 2023, *ESurf* 11:917, [10.5194/esurf-11-917-2023](https://doi.org/10.5194/esurf-11-917-2023) | [ESurf](https://esurf.copernicus.org/articles/11/917/2023/) | Stable-margin reef, 400 ka–0, 18 × 5 km at 50 m | Production maxima; depth curves (Fig. 2); time steps; three GIA sea-level scenarios; erosion rates. Diffusion coefficients in Tables 1/3 only | Reef flat +2.1 m; 3.1 m calcarenite | **FT** | **DONE (case C)** |
+| 5 | Fault-block carbonate platforms, CarboCAT (enhanced) | Masiero et al. 2020, *Comput. Geosci.* 138:104453, [10.1016/j.cageo.2020.104453](https://doi.org/10.1016/j.cageo.2020.104453) | [Liverpool repo](https://livrepository.liverpool.ac.uk/3079837/); [code](https://github.com/MindTheGap-ERC/CarboCATLite) | Conceptual extensional platforms | Prescribed fault subsidence map; production; transport; wave energy | Platform geometry vs conceptual models | **FT** | **DONE (case E)** |
 | 6 | Central Luconia pinnacle, CarboKitten.jl | Hidding et al. 2026, *GMD* 19:6207, [10.5194/gmd-19-6207-2026](https://doi.org/10.5194/gmd-19-6207-2026) | [GMD](https://gmd.copernicus.org/articles/19/6207/2026/) | Miocene isolated platform, ~15.8–11.8 Ma | Three Bosscher–Schlager factories; subsidence 50 m/Myr; LR04-based sea level; time-step convergence tests | About 550 m modelled vs about 600 m carbonate in wells (qualitative vs seismic) | **FT** | Carbonate code check |
 | 7 | Tulane Delta Basin TDB-12-1 (tank) | Straub lab, Zenodo 18992073 | [Zenodo](https://zenodo.org/records/18992073) (914.5 MB; 32 MB subsample at [19076639](https://zenodo.org/records/19076639)) | Laboratory fan-delta, 1285 h | Constant Qw and Qs; steady RSL rise | Hourly DEMs, which can be stacked into synthetic stratigraphy | DATA (grain mix and RSL rate unconfirmed) | Needs download permission |
 | 8 | SAFL Delta Basin-2 (tank) | UMN Conservancy dataset | [UMN](https://conservancy.umn.edu/items/a4cdf6b2-0039-448e-a579-56b9e6f79add) | Laboratory delta | RSL 0.5 mm/h; Qw 5.0e-5 m³/s; Qs 5.0e-7 m³/s; subsidence 0.5–2 mm/h | Delta topography under varied subsidence (use the zero-tide runs) | DATA | Needs download permission |
 
-The Congo fan ranks first among new cases for three reasons. Its accommodation (flexure plus eustasy), its two-grain transport and its single point source match SedArch's core processes. Every coefficient is printed in the text. Its observations are integrated volumes, which a diffusion model can match even if it does not reproduce channel-scale detail.
+The Congo fan (now case D) ranked first among new cases for three reasons. Its accommodation (flexure plus eustasy), its two-grain transport and its single point source match SedArch's core processes. Every coefficient is printed in the text. Its observations are integrated volumes, which a diffusion model can match even if it does not reproduce channel-scale detail.
 
 The calibration is explicit. Slope-driven diffusion is 10⁻² km²/kyr in marine and 10⁻³ km²/kyr in continental settings for both grain sizes. Water-driven diffusion is 1.5 km²/kyr for sand and 10 km²/kyr for mud, and these values were tuned on fan length and width ([Archimer](https://archimer.ifremer.fr/doc/00646/75800/76723.pdf)). The authors also report what failed, which makes a fair comparison possible:
 
@@ -100,7 +100,7 @@ Montaggioni 2015 and Busson 2018 together form the natural carbonate pair after 
 - **Mururoa** tests production–depth curves, subsidence and subaerial erosion on a 2D strip.
 - **The Great Bahama Bank** tests how carbonate sand and mud are exported down a slope, compared against ODP and BDP cores.
 
-Both have Granjeon as co-author. Both draw on the shared Dionisos production library (Montaggioni, Kolodka, Lanteaume, Seard), which Boyden 2023 reproduces in its Fig. 2 ([ESurf](https://esurf.copernicus.org/articles/11/917/2023/)). Once case C is built, most production curves are already in hand. The missing numbers are subsidence, transport coefficients and supply.
+Both have Granjeon as co-author. Both draw on the shared Dionisos production library (Montaggioni, Kolodka, Lanteaume, Seard), which Boyden 2023 reproduces in its Fig. 2 ([ESurf](https://esurf.copernicus.org/articles/11/917/2023/)). With case C built, most production curves are already in hand. The missing numbers are subsidence, transport coefficients and supply.
 
 ### Tier 3: Useful partial or process-specific tests
 
@@ -164,22 +164,24 @@ Mapping the cases onto SedArch's modules shows how far the tiers already reach:
 | Subsidence maps | Ding 2019 (McKenzie β field); SAFL DB-2 | Gulf of Lions 20–0 Ma tilt; New Jersey backstrip |
 | Flexure | Congo fan (flexure-only accommodation); pyBadlands flexure example | Pannonian; Taiwan foreland |
 | Sea-level curves | Spratt & Lisiecki (0–800 ka, about 9–12 m 1σ; [NOAA](https://www.ncei.noaa.gov/pub/data/metadata/published/paleo/json/noaa-ocean-19982.json)); LR04 ([NOAA DOI](https://doi.org/10.25921/K88J-0106)); Miller 2020 (0–66 Ma, CC-BY; [PANGAEA](https://doi.pangaea.de/10.1594/PANGAEA.923139)) | all |
-| Faults | CarboCATLite fault-block subsidence | Balázs 2019 half-grabens |
+| Faults and folds | Masiero 2020 fault blocks (E); trishear growth folds (F); Zagros (G); Sobrarbe (H); Tremp (I); Clevis foreland (J); Dead Sea bends (K) | Balázs 2019 half-grabens |
 
-The weakest area is faults. No Dionisos paper found treats faults as an explicit, tabulated input. The best options are the a-priori fault subsidence fields in enhanced CarboCAT ([CSDMS](https://csdms.colorado.edu/wiki/Model:CarboCAT)) and the imported half-graben subsidence in Balázs et al. ([open PDF](https://ojs.mtak.hu/index.php/foldtanikozlony/article/download/1698/1300)).
+Faults were the weakest area at the time of the search; cases E-K, built since, now test the fault, fold, thrust and strike-slip processes against published models. No Dionisos paper found treats faults as an explicit, tabulated input. The best options are the a-priori fault subsidence fields in enhanced CarboCAT ([CSDMS](https://csdms.colorado.edu/wiki/Model:CarboCAT)) and the imported half-graben subsidence in Balázs et al. ([open PDF](https://ojs.mtak.hu/index.php/foldtanikozlony/article/download/1698/1300)).
 
 No true multi-code stratigraphic inter-comparison exists. The XES basin was designed for that purpose, but its data trail is legacy NCED files ([SERC](https://serc.carleton.edu/NAGTWorkshops/sedimentary/models/how_xes_basin_works.html)). Any SedArch-vs-Dionisos, -Badlands or -CarboCAT comparison would therefore itself be new.
 
-## Recommended order for the next eight cases
+## Recommended order for the next cases
 
-1. **Case B, Rabineau et al. 2005 (queued).** Finish it with PROMESS1 PRGL1-4 ages and carbonate logs ([PANGAEA.604923](https://doi.pangaea.de/10.1594/PANGAEA.604923), [PANGAEA.610045](https://doi.pangaea.de/10.1594/PANGAEA.610045)) and the Spratt & Lisiecki stack. This reuses the case A grid.
-2. **Case C, Boyden et al. 2023 (queued).** Build the shared Dionisos carbonate production-curve library from Fig. 2 ([ESurf](https://esurf.copernicus.org/articles/11/917/2023/)). Treat it as a reproducibility test, because it has no boreholes.
-3. **Case D, Laurent et al. 2020 Congo fan.** This is the first fully numeric new rebuild. Score it on cycle volumes A–D and fan length and width ([Archimer](https://archimer.ifremer.fr/doc/00646/75800/76723.pdf)).
-4. **Case E, Ding et al. 2019 synthetic margin.** A model-to-model test of subsidence plus sea level on shoreline and shelf-edge trajectories, run from the GitHub deck ([GMD](https://gmd.copernicus.org/articles/12/2571/2019/)).
-5. **Case F, Leroux et al. 2015 Gulf of Lions 20–0 Ma.** Extends case A to the post-rift tilt (subsidence-map test). It needs the HAL PDF, fetched by you because HAL blocks automated access ([HAL](https://hal.archives-ouvertes.fr/hal-01413034)).
-6. **Case G, Montaggioni et al. 2015 Mururoa (2D).** The first observationally constrained carbonate strip. It needs the Wiley full text.
-7. **Case H, CarboCATLite fault-block platform** (or Balázs 2019). Tests the fault module with a prescribed fault subsidence field.
-8. **Case I, SAFL Delta Basin-2 or TDB-12-1 tank.** A known-boundary-condition test of two-grain diffusion under controlled subsidence. Needs your permission to download (32 MB TDB subsample first).
+Cases A-K in the status table are built. The order below continues from
+the review's remaining tier-1 and tier-2 items; its numbers are an order,
+not case letters (a case takes the next free letter when it is built).
+
+1. **Ding et al. 2019 synthetic margin.** A model-to-model test of subsidence plus sea level on shoreline and shelf-edge trajectories, run from the GitHub deck ([GMD](https://gmd.copernicus.org/articles/12/2571/2019/)).
+2. **Leroux et al. 2015 Gulf of Lions 20–0 Ma.** Extends case A to the post-rift tilt (subsidence-map test). It needs the HAL PDF, fetched by you because HAL blocks automated access ([HAL](https://hal.archives-ouvertes.fr/hal-01413034)).
+3. **Montaggioni et al. 2015 Mururoa (2D).** The first observationally constrained carbonate strip. It needs the Wiley full text.
+4. **Balázs et al. 2019 Pannonian half-grabens.** Tests the fault module against imported half-graben subsidence (open PDF), after the conceptual fault-block test of case E.
+5. **SAFL Delta Basin-2 or TDB-12-1 tank.** A known-boundary-condition test of two-grain diffusion under controlled subsidence. Needs your permission to download (32 MB TDB subsample first).
+6. **CarboKitten Central Luconia pinnacle.** A carbonate code check of Bosscher–Schlager factories against a published run.
 
 The longer-term targets are the Great Bahama Bank, Tahiti and New Jersey.
 
