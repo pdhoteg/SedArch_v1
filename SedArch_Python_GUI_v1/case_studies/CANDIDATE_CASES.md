@@ -7,9 +7,16 @@ is built.
 | case | reference | status | folder |
 |---|---|---|---|
 | A | Leroux et al. 2014, Terra Nova 26:230 — Gulf of Lions Plio-Quaternary shelf | built | `gulf_of_lions/` |
-| B | Rabineau et al. 2005, Mar. Pet. Geol. 22:775 — Gulf of Lions last 500 ka | queued | — |
-| C | Boyden, Stocchi & Rovere 2023, ESurf 11:917 — Madagascar Last Interglacial reef | queued | — |
-| next | Laurent et al. 2020, Mar. Geol. 429:106334 — Congo deep-sea fan | candidate (tier 1) | — |
+| B | Rabineau et al. 2005, Mar. Pet. Geol. 22:775 — Gulf of Lions last 500 ka | built | `gulf_of_lions_500ka/` |
+| C | Boyden, Stocchi & Rovere 2023, ESurf 11:917 — Madagascar Last Interglacial reef | built | `madagascar_reef/` |
+| D | Laurent et al. 2020, Mar. Geol. 429:106334 — Congo deep-sea fan | built | `congo_fan/` |
+| E | Masiero et al. 2020, Comput. Geosci. 138:104453 — fault-block carbonate platforms | built | `fault_block_platform/` |
+| F | Ford et al. 1997, J. Struct. Geol. 19:413 (Sant Llorenç de Morunys); Ahmadi et al. 2013, Swiss J. Geosci. 106:91 (Gafsa) — trishear growth folds | built | `growth_folds_trishear/` |
+| G | Collignon et al. 2016, ESPL 41:1521 — Zagros fold growth, wind gaps and drainage | built | `zagros_wind_gaps/` |
+| H | Rodriguez-Salgado et al. 2015 (IAS abstract) — Sobrarbe delta against a growing anticline (Ainsa basin) | built | `sobrarbe_delta/` |
+| I | Clevis 2003 ch. 4; Chanvry et al. 2018 — Tremp-Graus thrust-top basin | built | `thrust_top_basin_tremp/` |
+| J | Clevis et al. 2004, Sedimentology 51:809 — foreland fans and axial delta | built | `foreland_fans_axial_delta/` |
+| K | Heckenbach et al. 2024, Tektonika 2(2):33 — Dead Sea Fault bends | built | `dead_sea_pullapart/` |
 
 ## Candidate review
 
