@@ -63,7 +63,7 @@ age = 120.0
 depth = { file = "maps/prerift_depth.txt" }
 
 # Facies on the pliocene horizon: code = [min, max] water depth or an
-# environment name (see docs/PALEOBATHYMETRY.md).
+# environment name (see docs/METHOD.md).
 [[facies]]
 horizon = "pliocene"
 map = { file = "maps/pliocene_facies.txt" }
