@@ -99,7 +99,7 @@ def payload(result: pb.Result, live: bool) -> dict:
                 "beta": "auto" if th.beta is None else
                 (float(np.mean(th.beta)) if th.model == "mckenzie" else None)},
             "quick": _quick(s),
-            "output": str(s.output),
+            "output": str(s.output) if live else Path(s.output).name,
         },
     }
 
