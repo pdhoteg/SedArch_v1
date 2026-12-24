@@ -30,7 +30,6 @@ level_curve = { include = "case_studies/foreland_fans_axial_delta/curves/disp_le
 [[channel]]  # axial river: 4000 km3/kyr of water, 0.4 km3/kyr of sediment
 # (the sediment rates are the volume of one step / 3.1e6 s, see make_case)
 factor = 100  # x the water only: spreads the load (NOTE.md)
-rework_factor = 0.1
 sources = [  # x (m), y (m), water (m3/s), sediment of each type (m3/s)
   [74500, 25000, 126.8, 0, 129.03, 1161.3, 0, 0],
 ]

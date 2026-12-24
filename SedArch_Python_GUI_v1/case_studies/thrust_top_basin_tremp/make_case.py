@@ -217,7 +217,6 @@ level_curve = {{ include = "{rel}/curves/disp_level.toml" }}
 [[channel]]  # axial river: 4000 km3/kyr of water, 0.4 km3/kyr of sediment
 # (the sediment rates are the volume of one step / 3.1e6 s, see make_case)
 factor = 1
-rework_factor = 0.1
 sources = [  # x (m), y (m), water (m3/s), sediment of each type (m3/s)
   [{XK[-1] * 1000 - CS:g}, {INLET_Y * 1000:g}, {WATER:.4g}, 0, {sand:.5g}, {fine:.5g}, 0, 0],
 ]
