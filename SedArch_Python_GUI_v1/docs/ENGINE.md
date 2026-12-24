@@ -88,17 +88,13 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | **processes/** | |
 | `processes/base.py` | `Process` interface, `StepTime` (times of a step or sub-step) |
 | `processes/wave_power.py` | waves (`[[wave]]`) as they are without other settings, `transport = "average"`: friction and breaking of the waves, sediment carried down the slope (Bailard 1981); sub-steps limited by the change of each cell (`CHANGE`, 16 × S) and by its outflow (`THROUGH`, 64 × S, ASSUMED, numerical; test 10 compares it with 16 × S within 5 cm, ASSUMED, after 2 to 3.5 cm were measured; whole runs with different limits can end metres apart, so "average" results are not reproducible to centimetres across limits) (FILE_FORMATS 4z5; tests: `validation/wave_power_benchmarks.py`) |
-| `processes/wave_fronts.py` | waves with `[wave_fronts]` `transport = "shoreface"`: way to the shore, breaking, friction, energy and height (FILE_FORMATS 4z5; tests: `validation/wave_front_benchmarks.py`) |
-| `processes/wave_shoreface.py` | sediment moved by these waves, size by size, implicit (FILE_FORMATS 4z5; tests: `validation/wave_shoreface_benchmarks.py`) |
-| `processes/wave_strip.py` | sea floor outside the open edges of the grid, for the sediment moved by waves (FILE_FORMATS 4z5, Grid edges) |
-| `processes/wave_drift.py` | onshore drift (`[wave_fronts]` `onshore_efficiency`) and the threshold of motion under waves |
 | `processes/slope_diffusion.py` | slope dispersion (`[[dispersion]]`): diffusion of several grain sizes that keeps the mass of each, implicit (FILE_FORMATS 4z4; tests: `validation/slope_diffusion_benchmarks.py`) |
 | `processes/wave_base.py` | wave base of `[[dispersion]]`: erosion above it, no deposit there (tests: `validation/wave_base_benchmarks.py`) |
 | `processes/rivers.py` | rivers of `[[channel]]` groups without turbidity events: size of the river, flood share, implicit bed (eq. 5) on the sediment layers, course and change of course, sub-steps (FILE_FORMATS 4z6; tests: `validation/river_benchmarks.py`) |
 | `processes/lakes.py` | priority flood (Barnes et al. 2014), lake levels and outlets, settling of the load in standing water (eq. 6) |
 | `processes/bends.py` | bends of the river course (`bank_migration`): centre line, eq. 7 of Howard and Knutson (1984), neck cutoffs |
 | `processes/turbidity.py` | turbidity currents (`[[channel]]` with `event_period` and `event_duration`): the four-equation model of Parker et al. (1986) down a path, entrainment of Garcia and Parker (1993) for sand and of Partheniades (1965) for mud, the deposit and the erosion on the sediment layers (FILE_FORMATS 4z7; tests: `validation/turbidity_benchmarks.py`) |
-| `processes/in_place_growth.py` | growth in place (`[[growth]]`, stage 6): laws of depth (eq. 1 of Bosscher and Schlager 1992 as a table, level curves, fuzzy rules), the exact piecewise solution of the surface under a moving sea (no sub-steps; step doubling of pieces with a changing time curve), muddy water (eq. 4, conjugate gradients); the layers go into the Strata (FILE_FORMATS 4m; tests: `validation/growth_benchmarks.py`) |
+| `processes/in_place_growth.py` | growth in place (`[[growth]]`, stage 6): laws of depth (eq. 1 of Bosscher and Schlager 1992 as a table, level curves), the exact piecewise solution of the surface under a moving sea (no sub-steps; step doubling of pieces with a changing time curve), muddy water (eq. 4, conjugate gradients); the layers go into the Strata (FILE_FORMATS 4m; tests: `validation/growth_benchmarks.py`) |
 | `processes/wave_currents.py` | wave-induced (longshore) currents |
 | `processes/sheet_flow.py` | sheet flow and stream-power erosion (overland flow routing, orographic rain) |
 | `processes/tides.py` | tides: currents from the tidal prism (priority flood), erosion, settling of the load |
@@ -143,33 +139,26 @@ keeps nothing between runs but its own totals. The order is fixed
    (`BEDROCK_UNIT_MAP`; it sets the erodibility of the bare rock and the
    composition of the basement), then every process is prepared (growth: the sediment not grown, for the turbidity),
    then they run in turn:
-   1. high-energy events (tsunami and storm sand sheets from the
-      shoreface, inland floods; `HEE_DEPOSIT`, `HEE_EROSION`,
-      `HEE_FLOW_DEPTH`, `HEE_SPEED`);
-   2. waves: the power they spend on the bed, once (`WAVE_ERG_MAP`,
+   1. waves: the power they spend on the bed, once (`WAVE_ERG_MAP`,
       `WAVE_ERGVX_MAP`, `WAVE_ERGVY_MAP`, `WAVE_HEIGHT`), and the spreading
-      of the sediment they keep in motion. With `transport = "shoreface"`
-      they are computed again whenever the bed has changed by `max_change`;
-      the maps are those over the new bed, and the onshore drift follows;
-   3. wave currents (`WAVE_CUR_VX_MAP`, `WAVE_CUR_VY_MAP`);
-   4. slope dispersion (`slope_diffusion.py`, on the sediment layers
+      of the sediment they keep in motion;
+   2. wave currents (`WAVE_CUR_VX_MAP`, `WAVE_CUR_VY_MAP`);
+   3. slope dispersion (`slope_diffusion.py`, on the sediment layers
       themselves), then the wave base of its groups;
-   5. rivers (`rivers.py`: each source in turn, in an order that changes
+   4. rivers (`rivers.py`: each source in turn, in an order that changes
       from step to step, in parts of the step), then the turbidity currents
       (`turbidity.py`: the events of the step, each source in turn);
-   6. sheet flow (`SFLOW_DISCHARGE_MAP`, `SFLOW_DEPTH_MAP`);
-   7. tides (`TIDE_VELOCITY_MAP`);
-   8. hillslope diffusion;
-   9. stream power (with orographic rain), or instead landform dynamics
-      (rivers, offshore spreading and creep; `LD_DISCHARGE`,
-      `LD_EROSION`, `LD_DEPOSITION`);
-   10. growth (`in_place_growth.py`: exact, no sub-steps; `TURBIDITY_MAP`
-       with a clarity curve or a fuzzy rule on `clastic_rate`);
-   11. pelagic rain (`PELAGIC_MAP`);
-   12. slope failure (`SLOPE_FAILURE_MAP`);
-   13. karst (`EXPOSURE_MAP`, `KARST_MAP`);
-   14. cementation (`CEMENT_MAP`);
-   15. organic matter (`TOC_MAP`, `OXYGEN_MAP`; the TOC of what the step
+   5. sheet flow (`SFLOW_DISCHARGE_MAP`, `SFLOW_DEPTH_MAP`);
+   6. tides (`TIDE_VELOCITY_MAP`);
+   7. hillslope diffusion;
+   8. stream power (with orographic rain);
+   9. growth (`in_place_growth.py`: exact, no sub-steps; `TURBIDITY_MAP`
+       with a clarity curve);
+   10. pelagic rain (`PELAGIC_MAP`);
+   11. slope failure (`SLOPE_FAILURE_MAP`);
+   12. karst (`EXPOSURE_MAP`, `KARST_MAP`);
+   13. cementation (`CEMENT_MAP`);
+   14. organic matter (`TOC_MAP`, `OXYGEN_MAP`; the TOC of what the step
        laid down);
 
    after each process `Balance.after` checks eq. 1 (the top of the rock,
@@ -194,8 +183,7 @@ keeps nothing between runs but its own totals. The order is fixed
    rounding of sums over the layers (some 1e-18 m), which rivers and waves
    can grow into different results (example 22). A break raises `BalanceError`
    with the process, the time and the amount; the run stops and the
-   result file keeps the steps before. Wave currents, the carbonate
-   platform and landform dynamics
+   result file keeps the steps before. Wave currents
    do not report their volumes: their change is recorded only (eq. 1 is
    still checked after them);
 3. with `[structure]` order `"start"` or several sub-steps, the structure
@@ -260,17 +248,14 @@ wore, and the largest error of eq. 6 (or "recorded only").
 **Mobility.** One law, M = (1 mm / D)^0.3 (`[sediments]`
 `mobility_exponent`, ASSUMED; or `mobility`, one per sediment), is used
 by every process without grain-size physics of its own (slope dispersion,
-sheet flow, stream power, wave currents, wave drift, coastal floods); the
+sheet flow, stream power, wave currents); the
 log names them. Waves go by the settling speed, rivers by their transport
 laws and tides by their critical velocities.
 
-**Settings counted in steps.** `[checkpoint] every`, `export_every`,
-`[carbonatePlatform] cellular_every`, the source order of the rivers
+**Settings counted in steps.** `[checkpoint] every`, `export_every`, the source order of the rivers
 (step modulo the number of sources) and the maps of pelagic rain,
 organic matter, slope failure, karst and cementation (they hold the whole
-layer step) count layer steps; `[landformDynamics] substeps` and
-`[carbonatePlatform] transport_substeps` are counted inside each
-(sub-)step.
+layer step) count layer steps.
 
 A new transport process is a `Process` subclass in `model/processes.py`
 (`describe`, `prepare`, `run`, and `volumes()` for eq. 6) with its numerical work in `processes/`, a
