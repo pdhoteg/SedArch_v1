@@ -1,0 +1,48 @@
+Program SedArch, Rev. 1.0 - NO WARRANTY
+
+==========================================================
+Run file = SedArch_Python_GUI_v1/examples/51_delta_calibration/run.toml
+Relative paths are taken from 'SedArch_Python_GUI_v1'
+Setting: channel[1].sources[1][5]=3.39133e-05
+Setting: tectonics[1].factor=-0.269444
+Setting: time.sealevel_curve[2][2]=-3.44136
+Setting: output='SedArch_Python_GUI_v1/examples/51_delta_calibration/output/ensemble/member_047/result.gridb'
+Starting state: 160 x 100 nodes, 3 sediment(s), surface -30.43 to 41 m at 0 ka
+Grid: 160 x 100 nodes (west-east x south-north), cell side 100 m, 15900 m x 9900 m
+Time: 50 step(s) of 2 ka from 0 ka to 100 ka
+Sea level: 2 curve point(s), the exact mean over each (sub-)step
+Tectonics: 1 group(s)
+  group 1: factor -0.269444
+  mobility of the sediments: 0.8123 1.516 3.234
+  dispersion group 1: diffusivity 300 m2/ka, 10 level curve point(s)
+    (from factor = 0.03, the old key: diffusivity = 10000 x factor)
+  river group 1: water times 1, 1 source(s), flood share from the supply (eq. 9), mud with sand 1, change of course at 0.8 depths
+  river group 1: rework_factor has no effect any more (stage 5); bank_migration gives bends
+Processes: dispersion, rivers, tectonics
+
+Running...
+
+Surface budget of the run (km3; volume by which each process raised and lowered the surface):
+  process                   raised     lowered         net
+  dispersion                0.1935      0.1935      0.0000
+  rivers                    0.4779      0.0485      0.4294
+  tectonics, faults         0.0000      2.8157     -2.8157
+  river group 1 source 1: supply 0.432522 km3, 0.00316856 km3 of it out over the grid edges (0.00732222 km3 more taken from the basement where the river cut through the layers); flood share 0.0001071 (mean over the time); 6316 part(s) of steps, 165 change(s) of course
+Balance of each process over the run (km3 of solid; eq. 6 tested where the process reports its volumes, else only measured):
+  process                     change          in         out     bedrock  check
+  dispersion                0.081490    0.000000    0.000000    0.081490  tested for each sediment, largest error 8.9e-16 of the volume moved
+  rivers                    0.436676    0.432522    0.003169    0.007322  tested for each sediment, largest error 3.6e-15 of the volume moved
+  structure                 0.000000    0.000000    0.000000    0.000000  recorded only (the process does not report its volumes)
+Stability of the explicit schemes (most increments of a call; diffusion number D dt / dx2 of the fastest sediment and its explicit limit; calls cut short by the cap):
+  scheme               calls        most   number   limit  capped
+  slope dispersion        50           2    0.970   1.000       0
+
+Measures (SedArch_Python_GUI_v1/examples/51_delta_calibration/output/ensemble/member_047/measures.csv):
+  sand_fraction            0.286361
+  shoreline_km             4.529
+  isopach_rms_m            1.11035
+  top_rms_m                2.50807
+  delta_volume_km3         0.518166
+
+Run completed normally.
+Total elapsed time = 45.7849 sec

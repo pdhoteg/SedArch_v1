@@ -1,0 +1,12 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+work/
+SAView_v1/
+
+# Case study results (too large for GitHub) and the manuscript
+SedArch_Python_GUI_v1/case_studies/**/output/
+Manuscript for publication/
+# Checkpoints hold local paths; a run recreates them
+*.ckpt
