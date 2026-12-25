@@ -171,7 +171,7 @@ class ChannelGroup:
     mud_critical_stress: REAL = REAL(0.7)  # Pa, erosion of mud (ASSUMED)
     mud_erosion_rate: REAL = REAL(7e-5)  # kg m-2 s-1 (ASSUMED)
     # Rivers (processes/rivers.py); groups with turbidity events ignore them
-    flood_share: REAL = REAL(-1)  # I; below 0: from the supply (eq. 9)
+    flood_share: REAL = REAL(-1)  # I; below 0: rivers.FLOOD_SHARE
     mud_with_sand: REAL = REAL(1)  # Parker et al. (2008)
     avulsion_depths: REAL = REAL(0.8)  # Mohrig et al. (2000)
     bank_migration: REAL = REAL(0)  # k, share of the width per year
@@ -335,9 +335,11 @@ class WaveFrontSettings:
 
 @dataclass
 class WaveCurrentSettings:
-    factor: REAL = REAL(0)  # 0: off
-    sed_factor: REAL = REAL(0)
-    max_depth: REAL = REAL(10)
+    on: bool = False  # a [wave_currents] table is given
+    transport_coefficient: REAL = REAL(0.39)  # k, CERC (1984); 0: no sand
+    drag: REAL = REAL(0.010)  # C, Longuet-Higgins (1970)
+    mixing: REAL = REAL(0.2)  # P, ASSUMED
+    breaker_index: REAL = REAL(0.78)  # H_sb / h_b, McCowan (1894)
 
 
 @dataclass
@@ -1760,16 +1762,30 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
     # Wave-induced currents
     v = root.find('wave_currents')
     if v is not None:
-        t = r.single(v, 'wave_currents', {'factor', 'sed_factor',
-                                          'max_depth'})
+        KEYS = ('transport_coefficient', 'drag', 'mixing', 'breaker_index')
+        OLD = ('factor', 'sed_factor', 'max_depth')
+        t = r.single(v, 'wave_currents', set(KEYS) | set(OLD))
+        for k in OLD:
+            if t.find(k) is not None:
+                r.fail(t.find(k), f'[wave_currents] {k} is no longer used: '
+                       'the current and the drift now come from published '
+                       'equations; the keys are ' + ', '.join(KEYS) +
+                       ' (FILE_FORMATS), all optional')
         w = cfg.wave_currents
-        if t.find('factor') is None:
-            r.fail(t, '[wave_currents] needs factor')
-        w.factor = r.number(t.find('factor'), '[wave_currents] factor')
-        if t.find('sed_factor') is not None:
-            w.sed_factor = r.number(t.find('sed_factor'), 'sed_factor')
-        if t.find('max_depth') is not None:
-            w.max_depth = r.number(t.find('max_depth'), 'max_depth')
+        w.on = True
+        for k in KEYS:
+            x = t.find(k)
+            if x is not None:
+                setattr(w, k, r.number(x, f'[wave_currents] {k}'))
+        if not w.transport_coefficient >= 0:
+            r.fail(t, '[wave_currents] transport_coefficient must be 0 or '
+                   'more')
+        if not w.drag > 0:
+            r.fail(t, '[wave_currents] drag must be above 0')
+        if not 0 < w.mixing < 0.4:
+            r.fail(t, '[wave_currents] mixing must be above 0 and below 0.4')
+        if not w.breaker_index > 0:
+            r.fail(t, '[wave_currents] breaker_index must be above 0')
 
     # Wave fronts
     EDGES = ('west_edge', 'east_edge', 'south_edge', 'north_edge')

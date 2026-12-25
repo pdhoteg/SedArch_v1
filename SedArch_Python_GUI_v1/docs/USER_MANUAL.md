@@ -401,8 +401,14 @@ volume laid down (pores included) as a long-term mean rate over the run, in
 m³/s, whatever the step length. What leaves over
 the grid edges is written in the log at the end of the run (with what the
 river cut from the basement below all the layers, if any), with the share
-of the time the river was in flood (`flood_share`, from the supply unless
-you give it).
+of the time the river was in flood (`flood_share`, 0.1 unless you give it).
+
+**The flood share is set by the water, not the sediment.** The default 0.1 is
+the median of 201 gauged rivers (Hayden et al. 2021; 5 to 95 per cent: 0.0064
+to 0.73). While in flood the river gets supply / flood share: with less than
+it can carry it erodes its bed (with no supply at all too), with more it
+builds it up. Doubling the flood share doubles the time the river works on
+its bed with the same sediment.
 
 **Run files from before 22 Dec 2026** gave the supply by the old rule: the
 old river code added each rate × 3.1e6 s every step, whatever the step
@@ -433,7 +439,7 @@ are not modelled.
 | `factor` | 1 | water of every source times this |
 | `sources` | | x, y, water, supply of each sediment, one row per source |
 | `time_curve` | 1 | the water through time |
-| `flood_share` | from the supply | share of the time in flood, above 0 to 1 |
+| `flood_share` | 0.1 | share of the time in flood, above 0 to 1 |
 | `mud_with_sand` | 1 | parts of mud laid on land with each part of sand and gravel |
 | `avulsion_depths` | 0.8 | rise of the bed, in depths, at which the river changes course |
 | `bank_migration` | 0 | k: bend migration, share of the width per year (0: no bends) |
@@ -510,8 +516,14 @@ Two runs of one file give the same result, but runs made with a different
 numerical limit or version can end metres apart in places, because small
 differences grow from step to step: compare runs of one version only.
 `[wave_currents]` adds the current that waves drive along the shore when
-they break at an angle (longshore drift). That current carries sand
-along the coast, builds spits and deflects river mouths.
+they break at an angle, and the sand it carries (longshore drift). The drift
+builds spits and deflects river mouths. It follows published equations
+(Longuet-Higgins 1970; CERC 1984; FILE_FORMATS 4z5b); the table alone is
+enough, its keys have published defaults. Only sand moves. The drift of
+strong waves acting all the time is large (waves 3 m high at an angle can carry
+some million m³ a year), and such runs take hours. Over long steps
+the drift cannot be kept stable at an affordable cost: the log then warns, and
+the bed has noise of a cell or two (FILE_FORMATS 4z5b).
 
 **Example 05_cuspate_wavefront** (a wave-dominated delta):
 
@@ -544,8 +556,7 @@ straight, smooth beach ridges.
   thicker, 1.86 × wave height × slope (Ferreira et al. 2000).
 - The energy map is the power spent per area (W/m²) times a reference length
   of 100 m, so it is in W/m, whatever the size of the cells. The energy curves
-  of growth and the `factor` of the wave currents
-  refer to it.
+  of growth refer to it.
 
 ## 7. Sheet flow
 
@@ -715,7 +726,8 @@ meteoric_depth = 10  # m below the surface
 ```
 
 Cemented grains are a separate sediment type with a very large diameter,
-so they hardly move. Hardgrounds and exposed tops resist erosion.
+so they hardly move. Hardgrounds and exposed tops resist erosion, except by
+`[[channel]]` rivers, which cut them like any layer.
 `CEMENT_MAP` gives the cement of each step, and `CEMENT_FRACTION` the
 cemented part of each step's deposit after the run.
 

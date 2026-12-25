@@ -90,12 +90,12 @@ surface, shape `(nx, ny)`. The callback does not change the output.
 | `processes/wave_power.py` | waves (`[[wave]]`) as they are without other settings, `transport = "average"`: friction and breaking of the waves, sediment carried down the slope (Bailard 1981); sub-steps limited by the change of each cell (`CHANGE`, 16 × S) and by its outflow (`THROUGH`, 64 × S, ASSUMED, numerical; test 10 compares it with 16 × S within 5 cm, ASSUMED, after 2 to 3.5 cm were measured; whole runs with different limits can end metres apart, so "average" results are not reproducible to centimetres across limits) (FILE_FORMATS 4z5; tests: `validation/wave_power_benchmarks.py`) |
 | `processes/slope_diffusion.py` | slope dispersion (`[[dispersion]]`): diffusion of several grain sizes that keeps the mass of each, implicit (FILE_FORMATS 4z4; tests: `validation/slope_diffusion_benchmarks.py`) |
 | `processes/wave_base.py` | wave base of `[[dispersion]]`: erosion above it, no deposit there (tests: `validation/wave_base_benchmarks.py`) |
-| `processes/rivers.py` | rivers of `[[channel]]` groups without turbidity events: size of the river, flood share, implicit bed (eq. 5) on the sediment layers, course and change of course, sub-steps (FILE_FORMATS 4z6; tests: `validation/river_benchmarks.py`) |
+| `processes/rivers.py` | rivers of `[[channel]]` groups without turbidity events: size of the river, flood share (`flood_share` or `FLOOD_SHARE`, never from the sediment supply), implicit bed (eq. 5) on the sediment layers, course and change of course, sub-steps (FILE_FORMATS 4z6; tests: `validation/river_benchmarks.py`) |
 | `processes/lakes.py` | priority flood (Barnes et al. 2014), lake levels and outlets, settling of the load in standing water (eq. 6) |
 | `processes/bends.py` | bends of the river course (`bank_migration`): centre line, eq. 7 of Howard and Knutson (1984), neck cutoffs |
 | `processes/turbidity.py` | turbidity currents (`[[channel]]` with `event_period` and `event_duration`): the four-equation model of Parker et al. (1986) down a path, entrainment of Garcia and Parker (1993) for sand and of Partheniades (1965) for mud, the deposit and the erosion on the sediment layers; thickness limited by the water depth, run-up on rising ground (FILE_FORMATS 4z7; tests: `validation/turbidity_benchmarks.py`) |
 | `processes/in_place_growth.py` | growth in place (`[[growth]]`, stage 6): laws of depth (eq. 1 of Bosscher and Schlager 1992 as a table, level curves), the exact piecewise solution of the surface under a moving sea (no sub-steps; step doubling of pieces with a changing time curve), muddy water (eq. 4, conjugate gradients); the layers go into the Strata (FILE_FORMATS 4m; tests: `validation/growth_benchmarks.py`) |
-| `processes/wave_currents.py` | wave-induced (longshore) currents |
+| `processes/wave_currents.py` | longshore current and sand drift of breaking waves (Longuet-Higgins 1970; CERC 1984): fluxes of the cells, stable sub-steps, sand carried cell after cell through the mixing layer (FILE_FORMATS 4z5b; tests: `validation/longshore_benchmarks.py`) |
 | `processes/sheet_flow.py` | sheet flow and stream-power erosion (overland flow routing, orographic rain) |
 | `processes/tides.py` | tides: currents from the tidal prism (priority flood), erosion, settling of the load |
 | `processes/hillslope.py` | hillslope diffusion of the land (linear or non-linear creep) |
@@ -168,7 +168,7 @@ keeps nothing between runs but its own totals. The order is fixed
    sediment equals in − out plus the rock worn, within 1e-9 of the volume
    moved and 1e-9 m over the grid (ASSUMED). It is tested for each
    sediment where the process reports its volumes for each (rivers,
-   growth, hillslope, sheet flow, stream power, waves, slope
+   growth, hillslope, sheet flow, stream power, waves, wave currents, slope
    dispersion and turbidity currents; the worn bedrock enters with the fractions of the
    basement), else on the sum of the sediments, and the log says which.
    The solid of each sediment of every column is summed once after each
@@ -183,9 +183,7 @@ keeps nothing between runs but its own totals. The order is fixed
    rounding of sums over the layers (some 1e-18 m), which rivers and waves
    can grow into different results (example 22). A break raises `BalanceError`
    with the process, the time and the amount; the run stops and the
-   result file keeps the steps before. Wave currents
-   do not report their volumes: their change is recorded only (eq. 1 is
-   still checked after them);
+   result file keeps the steps before.
 3. with `[structure]` order `"start"` or several sub-steps, the structure
    moves before (start) or after (end) the transport of each sub-step, and
    the surface is raised at once; faults with lateral motion move the
@@ -248,7 +246,7 @@ wore, and the largest error of eq. 6 (or "recorded only").
 **Mobility.** One law, M = (1 mm / D)^0.3 (`[sediments]`
 `mobility_exponent`, ASSUMED; or `mobility`, one per sediment), is used
 by every process without grain-size physics of its own (slope dispersion,
-sheet flow, stream power, wave currents); the
+sheet flow, stream power); the
 log names them. Waves go by the settling speed, rivers by their transport
 laws and tides by their critical velocities.
 
@@ -261,6 +259,10 @@ A new transport process is a `Process` subclass in `model/processes.py`
 (`describe`, `prepare`, `run`, and `volumes()` for eq. 6) with its numerical work in `processes/`, a
 settings class and table in `config.py`, and an entry in
 `make_transport`.
+
+Grid edges have no single rule. Each process has its own, some closed and some
+open, given with each in FILE_FORMATS.md, and the log gives what left the
+grid where a process counts it.
 
 ## Data
 
@@ -318,3 +320,8 @@ rm USER_MANUAL.docx
 - Close LibreOffice first, or the second command may do nothing.
 - On macOS `soffice` is
   `/Applications/LibreOffice.app/Contents/MacOS/soffice`.
+
+**Known weakness of the river step.** The land a delta builds depends on the
+size of the parts a step is split into (about a fifth less with parts 16 times
+smaller, 8 random floors). Test 11 of `validation/river_benchmarks.py` fails
+for this reason and keeps its limit.
