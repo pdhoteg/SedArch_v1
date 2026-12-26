@@ -48,7 +48,6 @@ Laws of depth G_j(w), normalised (the group's factor is G_m)
   light keys    eq. 1 as a table, a point every TABLE_SPACING m down to the
                 depth where G < TABLE_FLOOR G_m; none above sea level
   level_curve   the curve, against elevation above sea level (as given)
-  fuzzy rules   1 under water, 0 above sea level (the rate is in a_j)
   none          1 everywhere (sediment supply: rate x map at any depth)
 """
 
@@ -60,7 +59,6 @@ import numpy as np
 
 from ..errors import InputError
 from ..numerics import REAL
-from . import fuzzy as fz
 from .wave_shoreface import settling_speed
 
 # Numerical choices (section 4; tested by halving and doubling)
@@ -174,11 +172,6 @@ def curve_law(curve):
         dp.append(v[j])
         i = j + 1
     return DepthLaw(pts, sh, dp)
-
-
-def wet_law():
-    """1 under water, 0 above sea level: growth that stops at sea level"""
-    return DepthLaw([0.0], [0.0], [1.0])
 
 
 def merged(laws):
@@ -419,10 +412,8 @@ def light_keys(g):
         or g.light_extinction is not None
 
 
-def group_law(g, ruled, spacing=TABLE_SPACING, floor=TABLE_FLOOR):
-    """The law of depth of group g; ruled: it has fuzzy rules"""
-    if ruled:
-        return wet_law()
+def group_law(g, spacing=TABLE_SPACING, floor=TABLE_FLOOR):
+    """The law of depth of group g"""
     if light_keys(g):
         return light_law(float(g.surface_light) / float(g.saturating_light),
                          g.light_extinction, spacing, floor)
@@ -458,16 +449,9 @@ def check_groups(groups, shape):
                                  'growth factor must be 0 or more')
 
 
-def uses_turbidity(groups, sets, rules):
-    """Does any group read the turbidity (clarity curve or a fuzzy rule on
-    clastic_rate)?"""
-    if any(len(g.clarity_curve) for g in groups):
-        return True
-    for _, conds, _ in rules:
-        for name, _ in conds:
-            if sets[name][0] == 'clastic_rate':
-                return True
-    return False
+def uses_turbidity(groups):
+    """Does any group read the turbidity (clarity curve)?"""
+    return any(len(g.clarity_curve) for g in groups)
 
 
 def grown_sediments(groups):
@@ -556,8 +540,8 @@ def finest_settling(diameters):
 # ---------------------------------------------------------------------------
 # A step
 
-def coefficients(groups, shape, wave_energy, turbidity, rates):
-    """factor x map x energy factor x clarity factor (x fuzzy rate) of each
+def coefficients(groups, shape, wave_energy, turbidity):
+    """factor x map x energy factor x clarity factor of each
     group, (groups, nx, ny), double; the time curve comes on top"""
     out = np.zeros((len(groups),) + tuple(shape))
     we = wave_energy if np.asarray(wave_energy).size else np.zeros(shape)
@@ -571,31 +555,7 @@ def coefficients(groups, shape, wave_energy, turbidity, rates):
             c *= g.energy_curve.evaluate(we)
         if len(g.clarity_curve):
             c *= g.clarity_curve.evaluate(tb)
-        if rates[j] is not None:
-            c *= rates[j]
         out[j] = c
-    return out
-
-
-def fuzzy_rates(groups, sets, rules, top, sea, wave_energy, turbidity,
-                cellside):
-    """Rate (m/ka) of each group with fuzzy rules at the start of the step
-    (Nordlund 1999, processes/fuzzy.py); None for the others"""
-    out = [None] * len(groups)
-    if not rules:
-        return out
-    shape = top.shape
-    inputs = {
-        'water_depth': float(sea) - np.asarray(top, np.float64),
-        'wave_energy': (np.asarray(wave_energy, np.float64)
-                        if np.asarray(wave_energy).size else np.zeros(shape)),
-        'clastic_rate': (np.asarray(turbidity, np.float64)
-                         if np.asarray(turbidity).size else np.zeros(shape)),
-        'slope': fz.slope_degrees(top, cellside),
-    }
-    for j in sorted({g for g, _, _ in rules}):
-        rr = [(c, t) for g, c, t in rules if g == j]
-        out[j] = fz.infer(sets, rr, inputs)
     return out
 
 
@@ -680,10 +640,10 @@ def lay_growth(strata, top, groups, grown):
     return total
 
 
-__all__ = ['DepthLaw', 'light_law', 'curve_law', 'wet_law', 'merged',
+__all__ = ['DepthLaw', 'light_law', 'curve_law', 'merged',
            'segment_lines', 'solve_piece', 'pieces', 'group_law',
            'check_groups', 'uses_turbidity', 'grown_sediments', 'not_grown',
-           'spread_mud', 'finest_settling', 'coefficients', 'fuzzy_rates',
+           'spread_mud', 'finest_settling', 'coefficients',
            'grow', 'lay_growth', 'MUD_MIXING', 'TABLE_SPACING',
            'TABLE_FLOOR', 'TIME_SHARE', 'CG_TOLERANCE', 'DOUBLING_TOLERANCE',
            'DOUBLING_SHORTEST',

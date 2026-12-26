@@ -37,11 +37,6 @@ from .io.numbers import parse_int, parse_prefix, same_real
 from .io.surface_import import (GridGeometry, read_polylines,
                                 read_surface_points, regrid_surface)
 from .io.toml import TABLE, TomlError, Value
-from .landformDynamics.settings import LandformSettings, read_landform
-from .highEnergyEvents.settings import EventSettings, read_events
-from .paleoEnvironment.classes import NAMES as ENV_CLASS_NAMES
-from .paleoEnvironment.settings import EnvironmentSettings, read_environment
-from .carbonatePlatform.settings import PlatformSettings, read_platform
 from .numerics import COMPLEX, REAL
 
 
@@ -267,14 +262,6 @@ class FlexureSettings:
 
 
 @dataclass
-class HorizontalMotion:
-    start: REAL = REAL(0)  # ka
-    end: REAL = REAL(0)  # ka
-    east: np.ndarray | None = None  # m over the window, each node
-    north: np.ndarray | None = None
-
-
-@dataclass
 class ThermalSettings:
     beta: np.ndarray | None = None  # stretching factor map (None: off)
     rift_end: REAL = REAL(0)  # ka
@@ -466,7 +453,6 @@ class FaciesClass:
     has_thickness: bool = False
     thickness_min: REAL = REAL(0)  # thickness (m)
     thickness_max: REAL = REAL(0)
-    environments: list = field(default_factory=list)  # ENV_CLASS codes
     net: bool = False
 
 
@@ -629,16 +615,10 @@ class RunConfig:
     tide: TideSettings = field(default_factory=TideSettings)
     structure: StructureSettings = field(default_factory=StructureSettings)
     flexure: FlexureSettings = field(default_factory=FlexureSettings)
-    horizontal_motion: list = field(default_factory=list)
     thermal: ThermalSettings = field(default_factory=ThermalSettings)
     stream_power: StreamPowerSettings = field(
         default_factory=StreamPowerSettings)
     hillslope: HillslopeSettings = field(default_factory=HillslopeSettings)
-    landform: LandformSettings = field(default_factory=LandformSettings)
-    events: EventSettings = field(default_factory=EventSettings)
-    environment: EnvironmentSettings = field(
-        default_factory=EnvironmentSettings)
-    platform: PlatformSettings = field(default_factory=PlatformSettings)
     slope_failure: SlopeFailureSettings = field(
         default_factory=SlopeFailureSettings)
     karst: KarstSettings = field(default_factory=KarstSettings)
@@ -667,10 +647,6 @@ class RunConfig:
         default_factory=WaveCurrentSettings)
     wave_fronts: WaveFrontSettings = field(
         default_factory=WaveFrontSettings)
-    # [[fuzzy_set]] name -> (variable, points); [[fuzzy_rule]] rows
-    # (growth group index from 0, [(set, negated), ...], conclusion set)
-    fuzzy_sets: dict = field(default_factory=dict)
-    fuzzy_rules: list = field(default_factory=list)
     compaction: CompactionSettings = field(
         default_factory=CompactionSettings)
     testing: TestingSettings = field(default_factory=TestingSettings)
@@ -1585,11 +1561,9 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
              'cementation', 'pelagic', 'organic', 'salt', 'backstrip',
              'bedrock_unit', 'maps', 'thrust_sequence', 'synthetic',
              'seismic', 'well', 'provenance', 'wave_currents',
-             'wave_fronts', 'fuzzy_set', 'fuzzy_rule',
+             'wave_fronts',
              'compaction', 'tide', 'facies', 'checkpoint',
-             'stability', 'budget', 'sequence', 'horizontal_motion',
-             'landformDynamics',
-             'highEnergyEvents', 'paleoEnvironment', 'carbonatePlatform',
+             'stability', 'budget', 'sequence',
              'testing'}
     known.update(g[0] for g in _GROUPS)
     r.check_keys(root, '', known)
@@ -1904,26 +1878,10 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
     _read_synthetic(r, root, cfg)
     _read_provenance(r, root, cfg)
     _read_facies(r, root, cfg)
-    _read_fuzzy(r, root, cfg)
     _read_checkpoint(r, root, cfg)
     _read_stability(r, root, cfg)
     _read_budget(r, root, cfg)
     _read_sequence(r, root, cfg)
-    read_landform(r, root, cfg)
-    read_events(r, root, cfg)
-    read_environment(r, root, cfg)
-    read_platform(r, root, cfg)
-    if cfg.landform.fill_initial_depressions:
-        if cfg.bathymetry is None or cfg.continue_from:
-            r.fail(root.find('landformDynamics'),
-                   'fill_initial_depressions needs a .grid bathymetry and '
-                   'no continue_from')
-        from .landformDynamics.process import fill_initial
-        sea0 = cfg.time.sealevel if cfg.time.sealevel is not None else 0.0
-        if len(cfg.time.sealevel_curve):
-            sea0 = cfg.time.sealevel_curve(cfg.time.start or REAL(0))
-        cfg.bathymetry = fill_initial(cfg.bathymetry, sea0,
-                                      cfg.landform.edge)
     cfg.import_notes = r.notes
     return cfg
 
@@ -2159,8 +2117,6 @@ def _read_structure(r: _Reader, root: Value, cfg: RunConfig):
             r.fail(t, '[flexure] needs 0 < isotherm < mantle_temperature '
                    'and thermal_diffusivity above 0')
 
-    _read_horizontal_motion(r, root, cfg)
-
     v = root.find('stream_power')
     if v is not None:
         if not v.is_table() or v.table_array:
@@ -2251,41 +2207,6 @@ def _read_structure(r: _Reader, root: Value, cfg: RunConfig):
             th.tau = r.number(t.find('time_constant'), 'time_constant')
         if t.find('e0') is not None:
             th.e0 = r.number(t.find('e0'), 'e0')
-
-
-def _read_horizontal_motion(r: _Reader, root, cfg):
-    """[[horizontal_motion]]: start, end (ka), east, north (m moved over
-    the window, a number or a map)"""
-    v = root.find('horizontal_motion')
-    if v is None:
-        return
-    if v.is_table():
-        tabs = [v]
-    elif v.is_array() and v.table_array:
-        tabs = list(v.items)
-    else:
-        r.fail(v, 'horizontal_motion must be tables [[horizontal_motion]]')
-    for t0 in tabs:
-        t = r.table(t0, 'horizontal_motion',
-                    {'start', 'end', 'east', 'north'})
-        m = HorizontalMotion()
-        for k in ('start', 'end'):
-            if t.find(k) is None:
-                r.fail(t, f'[[horizontal_motion]] needs {k} (ka)')
-            setattr(m, k, r.number(t.find(k), k))
-        if not m.end > m.start:
-            r.fail(t, '[[horizontal_motion]]: end must be after start')
-        if t.find('east') is None and t.find('north') is None:
-            r.fail(t, '[[horizontal_motion]] needs east and/or north (m)')
-        for k in ('east', 'north'):
-            x = t.find(k)
-            if x is None:
-                continue
-            if x.is_number():
-                setattr(m, k, np.full((1, 1), r.number(x, k), REAL))
-            else:
-                setattr(m, k, r.map(x, k))
-        cfg.horizontal_motion.append(m)
 
 
 def _numbers(r: _Reader, t, obj, keys):
@@ -2519,79 +2440,6 @@ def _read_bedrock_units(r: _Reader, root: Value, cfg: RunConfig):
         cfg.bedrock.append(u)
 
 
-def _read_fuzzy(r: _Reader, root: Value, cfg: RunConfig):
-    """[[fuzzy_set]] and [[fuzzy_rule]]: fuzzy-logic growth rules of the
-    [[growth]] groups (processes/fuzzy.py)"""
-    from .processes.fuzzy import VARIABLES
-    for t in _tables(r, root, 'fuzzy_set', {'name', 'variable', 'points'},
-                     'name'):
-        name = r.string(t.find('name'), 'name')
-        if not name or name.startswith('not ') or name in cfg.fuzzy_sets:
-            r.fail(t.find('name'), f'[[fuzzy_set]] name {name!r} must be '
-                   'new, not empty and not start with "not "')
-        x = t.find('variable')
-        if x is None:
-            r.fail(t, f'[[fuzzy_set]] {name} needs variable')
-        var = r.string(x, 'variable')
-        if var not in VARIABLES:
-            r.fail(x, '[[fuzzy_set]] variable must be one of: ' +
-                   ', '.join(VARIABLES))
-        x = t.find('points')
-        if x is None:
-            r.fail(t, f'[[fuzzy_set]] {name} needs points')
-        pts = []
-        for row in r.rows(x, 'points'):
-            if len(row) != 2:
-                r.fail(x, '[[fuzzy_set]] points are [value, degree] rows')
-            pts.append((_float(row[0]), _float(row[1])))
-        if len(pts) < 2 or any(b[0] <= a[0] for a, b in zip(pts, pts[1:])) \
-                or any(not 0 <= p[1] <= 1 for p in pts):
-            r.fail(x, f'[[fuzzy_set]] {name}: at least 2 points, values '
-                   'increasing, degrees 0 to 1')
-        if var == 'growth' and not any(p[1] > 0 for p in pts):
-            r.fail(x, f'[[fuzzy_set]] {name}: a growth set needs a degree '
-                   'above 0')
-        cfg.fuzzy_sets[name] = (var, np.array(pts))
-    for t in _tables(r, root, 'fuzzy_rule', {'growth', 'when', 'then'},
-                     'then'):
-        gi = 1
-        if t.find('growth') is not None:
-            gi = r.number(t.find('growth'), 'growth')
-        if gi != int(gi) or not 1 <= gi <= len(cfg.growth):
-            r.fail(t, f'[[fuzzy_rule]] growth ({float(gi):g}) must be a '
-                   f'[[growth]] group, 1 to {len(cfg.growth)}')
-        then = r.string(t.find('then'), 'then')
-        if then not in cfg.fuzzy_sets or cfg.fuzzy_sets[then][0] != 'growth':
-            r.fail(t.find('then'), f'[[fuzzy_rule]] then {then!r} must be a '
-                   '[[fuzzy_set]] of the variable growth')
-        conds = []
-        x = t.find('when')
-        if x is None or not x.is_array() or not x.items:
-            r.fail(t, '[[fuzzy_rule]] needs when = ["set", "not set", ...]')
-        for it in x.items:
-            c = r.string(it, 'when')
-            neg = c.startswith('not ')
-            name = c[4:].strip() if neg else c
-            if name not in cfg.fuzzy_sets or \
-                    cfg.fuzzy_sets[name][0] == 'growth':
-                r.fail(it, f'[[fuzzy_rule]] when {c!r}: not a [[fuzzy_set]] '
-                       'of water_depth, wave_energy, clastic_rate or slope')
-            if cfg.fuzzy_sets[name][0] == 'wave_energy' and not cfg.waves:
-                r.fail(it, '[[fuzzy_rule]] wave_energy needs [[wave]] groups')
-            conds.append((name, neg))
-        cfg.fuzzy_rules.append((int(gi) - 1, conds, then))
-    ruled = {g for g, _, _ in cfg.fuzzy_rules}
-    for i in sorted(ruled):
-        g = cfg.growth[i]
-        if len(g.level_curve) or len(g.energy_curve) or \
-                len(g.clarity_curve) or g.factory or \
-                g.surface_light is not None or g.light_extinction is not None:
-            raise InputError(f'[[growth]] {i + 1} has [[fuzzy_rule]]s: its '
-                             'rate comes from them; remove level_curve, '
-                             'energy_curve, clarity_curve, factory and the '
-                             'light keys')
-
-
 def _tables(r: _Reader, root: Value, name, keys, required):
     """Tables [name] or [[name]], includes merged and keys checked; each
     must give required"""
@@ -2747,18 +2595,6 @@ def _read_facies(r: _Reader, root: Value, cfg: RunConfig):
                     r.fail(t.find('sediments'), '[[facies]] sediments must '
                            'be whole numbers (1 = SED1, ...)')
                 f.sediments.append(int(k))
-        x = t.find('environments')
-        if x is not None:
-            items = x.items if x.is_array() else [x]
-            for it in items:
-                name = r.string(it, 'environments').lower()
-                if name not in ENV_CLASS_NAMES[1:]:
-                    r.fail(it, '[[facies]] environments must name classes '
-                           'of [paleoEnvironment.classes]: ' +
-                           ', '.join(ENV_CLASS_NAMES[1:]))
-                f.environments.append(ENV_CLASS_NAMES.index(name))
-            if not f.environments:
-                r.fail(x, '[[facies]] environments needs one or more names')
         x = t.find('net')
         if x is not None:
             f.net = r.flag(x, 'net')

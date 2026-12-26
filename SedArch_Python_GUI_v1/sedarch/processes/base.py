@@ -79,9 +79,6 @@ class Process:
         for name, m in self._of_step[1].items():
             if not m[2]:
                 move_grid(m[0], src)
-                shown = state.env_maps.get(name)
-                if shown is not None:
-                    move_grid(shown, src)
 
     def __init__(self, cfg, log=sys.stderr):
         self.cfg = cfg

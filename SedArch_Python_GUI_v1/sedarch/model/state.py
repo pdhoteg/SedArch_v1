@@ -85,20 +85,6 @@ class ModelState:
     bedrock_unit: np.ndarray = field(default_factory=_empty_grid)
     # stream-power erodibility factor of the bare rock (not written)
     rock_erodibility: np.ndarray = field(default_factory=_empty_grid)
-    # landformDynamics: discharge (m3/s), river erosion and deposition (m)
-    ld_discharge: np.ndarray = field(default_factory=_empty_grid)
-    ld_erosion: np.ndarray = field(default_factory=_empty_grid)
-    ld_deposition: np.ndarray = field(default_factory=_empty_grid)
-    # landformDynamics rain (m/a) of the last sub-step, when it varies
-    ld_rain: np.ndarray = field(default_factory=_empty_grid)
-    # highEnergyEvents: sheet laid and shoreface eroded (m), flow depth (m)
-    # and speed (m/s) of the last event of the step
-    hee_deposit: np.ndarray = field(default_factory=_empty_grid)
-    hee_erosion: np.ndarray = field(default_factory=_empty_grid)
-    hee_flow_depth: np.ndarray = field(default_factory=_empty_grid)
-    hee_speed: np.ndarray = field(default_factory=_empty_grid)
-    # paleoEnvironment maps of the step, by name (in the order written)
-    env_maps: dict = field(default_factory=dict)
     # names of the maps of the last step of the result continued from
     carried: frozenset = frozenset()
     carried_fault_throw: np.ndarray | None = None

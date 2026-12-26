@@ -46,12 +46,6 @@ from ..numerics import REAL
 from ..processes import rivers
 from ..processes import turbidity
 from ..processes.base import Process, StepTime, move_grid
-from ..landformDynamics.process import LandformDynamics, landform_on
-from ..highEnergyEvents.coastal import CoastalEvents, events_on
-from ..paleoEnvironment.process import PaleoEnvironment, environment_on
-from ..carbonatePlatform.process import CarbonatePlatform
-from ..carbonatePlatform.settings import platform_on
-from ..paleoEnvironment.aeolian import Aeolian, aeolian_on
 from ..processes.cementation import cement_columns, cementation_on
 from ..processes.wave_base import apply_wave_base, has_wave_base
 from ..processes import in_place_growth as ipg
@@ -1398,11 +1392,8 @@ class Growth(_Counts, Process):
 
     def __init__(self, cfg, state, log=sys.stderr):
         super().__init__(cfg, log)
-        ruled = {g for g, _, _ in cfg.fuzzy_rules}
-        self.laws = [ipg.group_law(g, i in ruled)
-                     for i, g in enumerate(cfg.growth)]
-        self.clarity = ipg.uses_turbidity(cfg.growth, cfg.fuzzy_sets,
-                                          cfg.fuzzy_rules)
+        self.laws = [ipg.group_law(g) for g in cfg.growth]
+        self.clarity = ipg.uses_turbidity(cfg.growth)
         self.grown_ids = ipg.grown_sediments(cfg.growth)
         self.settling = ipg.finest_settling(_class_diameters(state))
         self.length = cfg.growth_clarity_distance
@@ -1418,11 +1409,8 @@ class Growth(_Counts, Process):
         return _each(self.total_each, n), np.zeros(n), 0.0
 
     def describe(self):
-        ruled = {g for g, _, _ in self.cfg.fuzzy_rules}
         for i, g in enumerate(self.cfg.growth):
-            if i in ruled:
-                law = 'fuzzy rules, none above sea level'
-            elif ipg.light_keys(g):
+            if ipg.light_keys(g):
                 law = (f'eq. 1, I0/Ik {format_g(g.surface_light)}/'
                        f'{format_g(g.saturating_light)}, k '
                        f'{format_g(g.light_extinction)} 1/m')
@@ -1441,9 +1429,6 @@ class Growth(_Counts, Process):
                      f'; law of depth: {law}; curve points: time '
                      f'{len(g.time_curve)}, energy {len(g.energy_curve)}, '
                      f'clarity {len(g.clarity_curve)}')
-        for i in sorted(ruled):
-            n = sum(1 for g, _, _ in self.cfg.fuzzy_rules if g == i)
-            self.say(f'  growth group {i + 1}: rate from {n} fuzzy rule(s)')
         if self.clarity:
             if self.length is not None:
                 self.say(f'  muddy water: L = {format_g(self.length)} m '
@@ -1476,13 +1461,8 @@ class Growth(_Counts, Process):
             tb, _ = ipg.spread_mud(rate, depth, float(s.cellside),
                                    self.length, self.mixing, self.settling)
             s.turbidity = tb.astype(REAL)
-        sea0 = cfg.time.sealevel_curve(t.begin) \
-            if len(cfg.time.sealevel_curve) else 0.0
-        rates = ipg.fuzzy_rates(cfg.growth, cfg.fuzzy_sets, cfg.fuzzy_rules,
-                                s.top, sea0, s.wave_energy, s.turbidity,
-                                s.cellside)
         coeff = ipg.coefficients(cfg.growth, s.top.shape, s.wave_energy,
-                                 s.turbidity, rates)
+                                 s.turbidity)
         grown, npieces, _ = ipg.grow(s.top, t.begin, t.end,
                                      cfg.time.sealevel_curve, cfg.growth,
                                      coeff, self.laws)
@@ -1516,58 +1496,6 @@ def _check_growth(cfg, ndiam, shape):
     ipg.check_groups(cfg.growth, shape)
 
 
-def _check_environment(cfg, ndiam, shape, cellside):
-    es = cfg.environment
-    for q in es.producers:
-        if not 1 <= q.sediment <= ndiam:
-            raise InputError(f'[[paleoEnvironment.producer]] {q.name}: '
-                             f'sediment ({q.sediment}) must be a sediment, '
-                             f'1 to {ndiam}')
-        if 'wave_energy' in q.factors and not cfg.waves:
-            raise InputError(f'[[paleoEnvironment.producer]] {q.name}: '
-                             'wave_energy needs [[wave]] groups')
-    if not 0 <= es.lime_mud_sediment <= ndiam:
-        raise InputError(f'[paleoEnvironment]: lime_mud_sediment '
-                         f'({es.lime_mud_sediment}) must be 0 or a '
-                         f'sediment, 1 to {ndiam}')
-    for q in es.producers:
-        if len(q.suspended_harm) not in (0, 1, ndiam):
-            raise InputError(f'[[paleoEnvironment.producer]] {q.name}: '
-                             f'suspended_harm needs one value or {ndiam}, '
-                             'one for each sediment')
-        if 'oxygen' in q.factors and not organic_on(cfg):
-            raise InputError(f'[[paleoEnvironment.producer]] {q.name}: '
-                             'oxygen needs [organic]')
-    sp = es.suspension
-    if sp is not None and len(sp.settling_velocity) != ndiam:
-        raise InputError('[paleoEnvironment.suspension]: settling_velocity '
-                         f'and critical_velocity need {ndiam} values, one '
-                         'for each sediment')
-    if sp is not None and sp.carry_lime_mud and \
-            sp.settling_velocity[es.lime_mud_sediment - 1] <= 0:
-        raise InputError('[paleoEnvironment.suspension]: carry_lime_mud '
-                         'needs a settling_velocity for the lime mud '
-                         f'(sediment {es.lime_mud_sediment})')
-    for k, f in enumerate(es.inflows):
-        where = f'[[paleoEnvironment.inflow]] {k + 1}'
-        if f.sediment_supply and len(f.sediment_supply) != ndiam:
-            raise InputError(f'{where}: sediment_supply needs {ndiam} '
-                             'values, one for each sediment')
-        if f.sediment_supply and sp is None:
-            raise InputError(f'{where}: sediment_supply needs '
-                             '[paleoEnvironment.suspension]')
-        if sp is not None and any(a > 0 and v <= 0 for a, v in zip(
-                f.sediment_supply, sp.settling_velocity)):
-            raise InputError(f'{where}: a sediment it supplies has no '
-                             'settling_velocity')
-        nx, ny = shape
-        if not (0 <= f.x <= (nx - 1) * cellside and
-                0 <= f.y <= (ny - 1) * cellside):
-            raise InputError(f'{where}: x, y must be inside the grid (0 to '
-                             f'{(nx - 1) * cellside:g} and 0 to '
-                             f'{(ny - 1) * cellside:g} m)')
-
-
 def _count_active(groups, key='factor'):
     return sum(1 for g in groups if getattr(g, key) != 0)
 
@@ -1576,8 +1504,6 @@ def _needs_mobility(p):
     """Does the process p exchange sediment with a flow (core/exchange.py)?"""
     if isinstance(p, Waves):
         return p.cfg.wave_fronts.onshore_efficiency > 0
-    if isinstance(p, CoastalEvents):
-        return len(p.cfg.events.floods) > 0
     return isinstance(p, (SheetFlow, StreamPower))
 
 
@@ -1587,23 +1513,6 @@ def make_transport(cfg, state, log=sys.stderr) -> list[Process]:
     nx, ny = state.top.shape
     ndiam = len(state.diameters)
     _check_growth(cfg, ndiam, (nx, ny))
-    if environment_on(cfg.environment):
-        _check_environment(cfg, ndiam, (nx, ny), float(state.cellside))
-    if platform_on(cfg.platform):
-        for f in cfg.platform.factories:
-            for k in ('sediment', 'transported_sediment'):
-                if not 1 <= getattr(f, k) <= ndiam:
-                    raise InputError(f'[[carbonatePlatform.factory]] '
-                                     f'{f.name}: {k} ({getattr(f, k)}) '
-                                     f'must be a sediment, 1 to {ndiam}')
-        k = cfg.platform.soil_sediment
-        if k is not None and not 1 <= k <= ndiam:
-            raise InputError(f'[carbonatePlatform]: soil_sediment ({k}) must '
-                             f'be a sediment, 1 to {ndiam}')
-        if not cfg.waves and (cfg.platform.occupancy == 'wave_energy' or any(
-                f.wave_energy is not None for f in cfg.platform.factories)):
-            raise InputError('[carbonatePlatform]: wave_energy needs [[wave]] '
-                             'groups')
     _check_channels(cfg, nx, ny, state.cellside, ndiam)
     if stream_power_on(cfg.stream_power):
         _check_stream_power(cfg.stream_power)
@@ -1628,15 +1537,9 @@ def make_transport(cfg, state, log=sys.stderr) -> list[Process]:
     if cfg.hillslope.diffusivity < 0 or cfg.hillslope.critical_slope < 0:
         raise InputError('[hillslope]: diffusivity and critical_slope must '
                          'be 0 or more')
-    if landform_on(cfg.landform) and (stream_power_on(cfg.stream_power) or
-                                      hillslope_on(cfg.hillslope)):
-        raise InputError('[landformDynamics] replaces [stream_power] and '
-                         '[hillslope]: use one or the other')
     channels = _count_active(cfg.channels) > 0
     waves = len(cfg.waves) > 0  # also with zero factors
     out = []
-    if events_on(cfg.events):
-        out.append(CoastalEvents(cfg, log))
     if waves:
         out.append(Waves(cfg, log))
     if cfg.wave_currents.on:
@@ -1661,19 +1564,10 @@ def make_transport(cfg, state, log=sys.stderr) -> list[Process]:
         out.append(Hillslope(cfg, log))
     if stream_power_on(cfg.stream_power):
         out.append(StreamPower(cfg, log))
-    if landform_on(cfg.landform):
-        out.append(LandformDynamics(cfg, log))
     if _count_active(cfg.growth) > 0:
         out.append(Growth(cfg, state, log))
     if pelagic_on(cfg.pelagic):
         out.append(Pelagic(cfg, log))
-    es = cfg.environment
-    if environment_on(es) and (es.producers or es.fields_on):
-        out.append(PaleoEnvironment(cfg, log))
-    if platform_on(cfg.platform):
-        out.append(CarbonatePlatform(cfg, log))
-    if aeolian_on(es):
-        out.append(Aeolian(cfg, log))
     if slope_failure_on(cfg.slope_failure):
         out.append(SlopeFailure(cfg, log))
     if karst_on(cfg.karst):

@@ -54,13 +54,12 @@ from .measures import (compute_measures, measure_text, measures_path,
                        read_measure_file, write_measures)
 from .provenance import (expand_measures, source_fraction, source_keyword,
                          source_volumes, write_deposit)
-from .processes import landform_on, make_transport, stream_power_on
+from .processes import make_transport, stream_power_on
 from .loop import Balance, BalanceError, layer_time, substep_spans
 from .start import initial_state
 from .state import ModelState
 from .structure import Structure
 from .facies import Facies, facies_on
-from ..paleoEnvironment.classes import EnvClasses
 from .stability import Stability
 from .sequence import Sequence, _rows_up_to
 from ..io.result_export import (ExportError, ExportOptions, export_result,
@@ -84,14 +83,6 @@ STEP_MAPS = (('WAVE_ERG_MAP', 'wave_energy'),
              ('WAVE_HEIGHT', 'wave_height'),
              ('SFLOW_DISCHARGE_MAP', 'sheet_discharge'),
              ('SFLOW_DEPTH_MAP', 'sheet_depth'),
-             ('LD_DISCHARGE', 'ld_discharge'),
-             ('LD_EROSION', 'ld_erosion'),
-             ('LD_DEPOSITION', 'ld_deposition'),
-             ('LD_RAIN', 'ld_rain'),
-             ('HEE_DEPOSIT', 'hee_deposit'),
-             ('HEE_EROSION', 'hee_erosion'),
-             ('HEE_FLOW_DEPTH', 'hee_flow_depth'),
-             ('HEE_SPEED', 'hee_speed'),
              ('PELAGIC_MAP', 'pelagic'),
              ('SLOPE_FAILURE_MAP', 'slope_failure'),
              ('EXPOSURE_MAP', 'exposure'),
@@ -206,7 +197,6 @@ class Simulation:
         self.bedrock = False
         self.bedrock_units = BedrockUnits()
         self.facies = Facies()
-        self.env_classes = EnvClasses()
         # [budget]: volume of each grain class after the last process and at
         # the start of the run (m3); the file of the rows of every step
         self.inventory = []
@@ -301,8 +291,6 @@ class Simulation:
         state.stability.report(self.say)
         if cfg.provenance.on:
             self.report_provenance()
-        if self.env_classes.on and self.ok:
-            self.env_classes.report(state.strata, state.cellside, self.say)
         if facies_on(cfg.facies) and self.ok:
             self.facies.finish(state.strata, state.top, self.bs_layers,
                                state.cellside, state.writer, self.say)
@@ -348,8 +336,7 @@ class Simulation:
                          os.path.dirname(state.output), self.err,
                          self.cfg.provenance.sources
                          if self.cfg.provenance.on else [],
-                         self.facies if facies_on(self.cfg.facies) else None,
-                         self.env_classes if self.env_classes.on else None)
+                         self.facies if facies_on(self.cfg.facies) else None)
 
     def report_provenance(self):
         v = source_volumes(self.state.strata)
@@ -468,11 +455,6 @@ class Simulation:
                             comp.decay if self.compaction else [], self.err)
         if facies_on(cfg.facies):
             self.facies.setup(cfg.facies, state.strata)
-        self.env_classes.setup(cfg, state.strata, state.diameters)
-        if not self.env_classes.on and any(f.environments
-                                           for f in cfg.facies):
-            raise InputError('[[facies]] environments needs '
-                             '[paleoEnvironment.classes]')
         self.layer_counts = b.on or cementation_on(cfg.cementation) or \
             cfg.synthetic.on or facies_on(cfg.facies)
         if self.layer_counts:
@@ -511,14 +493,11 @@ class Simulation:
                     line += ', fractions ' + ' '.join(
                         g(REAL(f)) for f in unit.fractions)
                 self.say(line)
-            if not (stream_power_on(cfg.stream_power) or
-                    landform_on(cfg.landform)):
-                self.say('WARNING: bedrock units without [stream_power] or '
-                         '[landformDynamics]: only their fractions are used')
+            if not stream_power_on(cfg.stream_power):
+                self.say('WARNING: bedrock units without [stream_power]: only '
+                         'their fractions are used')
         if facies_on(cfg.facies):
             self.facies.describe(self.say)
-        if self.env_classes.on:
-            self.env_classes.describe(self.say)
         q = cfg.sequence
         self.sequence.setup(
             q, cfg.resolve(q.file), state.cellside,
@@ -577,7 +556,7 @@ class Simulation:
     _SAVED = ('cfg', 'state', 'transport', 'structure', 'horizons', 'budget',
               'top_before', 'step_change', 'exhumation', 'last_top',
               'sealevel_last', 'timelast', 'bs_water', 'bs_sea', 'bs_layers',
-              'layer_times', 'bedrock_units', 'facies', 'env_classes',
+              'layer_times', 'bedrock_units', 'facies',
               'inventory',
               'inventory_start', 'sequence', 'balance')
 
@@ -890,8 +869,6 @@ class Simulation:
             move_with_columns(w, src, told, False)
         if facies_on(self.cfg.facies):
             self.facies.gather(src)
-        if self.env_classes.on:
-            self.env_classes.gather(src)
         for g in (s.cement, s.exposure):  # held for each column
             if g.size:
                 move_with_columns(g, src, told, False)
@@ -1030,14 +1007,9 @@ class Simulation:
             for k, name in enumerate(cfg.provenance.sources):
                 out.write(Record(source_keyword(name),
                                  source_fraction(s.strata, k)))
-        env = None
-        if self.env_classes.on:
-            env = self.env_classes.after_step(s.strata, s.top, sealevel_end,
-                                              s.cellside, s)
-            out.write(Record('ENV_CLASS', env))
         if facies_on(cfg.facies):
             out.write(Record('FACIES', self.facies.after_step(
-                s.strata, s.top, sealevel_end, env)))
+                s.strata, s.top, sealevel_end)))
         if self.sequence.on():
             maps = self.sequence.end_step(istep, time, s.top, s.tectonics,
                                           s.strata, sealevel_end)
@@ -1053,8 +1025,6 @@ class Simulation:
             out.write(Record('BEDROCK_UNIT_MAP', unit))
         if s.tectonics.size:
             out.write(Record('TECTONICS', s.tectonics))
-        for key, g in s.env_maps.items():
-            out.write(Record(key, g))
         self.structure.write_maps(out)
         if cfg.map_erosion:
             # taken off by the transport: -change where the surface did not rise

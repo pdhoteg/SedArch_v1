@@ -49,9 +49,7 @@ trace at that time, the fraction of each sediment and, with [provenance],
 the fraction from each source (PROV_<NAME>) and, with [[facies]], the
 facies class of the layer (FACIES); its ~Well section also gives BASE
 (deposit thickness), TBASE (two-way time of the basement), DATUM, SEA and,
-with [[facies]], the names of the classes (FAC1, ...); with
-[paleoEnvironment.classes] the environment class of each layer (ENV_CLASS)
-and the names of the classes (ENV0, ENV1, ...).
+with [[facies]], the names of the classes (FAC1, ...).
 """
 
 from __future__ import annotations
@@ -306,13 +304,12 @@ def _fixed(v, prec):
 
 def write_synthetics(sy, strata, top, sealevel, cellside, xorigin, yorigin,
                      rotation, layers, times, folder, log,
-                     sources=(), facies=None, env=None) -> bool:
+                     sources=(), facies=None) -> bool:
     """Make the synthetics and write their files; report to log. layers,
     times: number of layers at the start and at the end of each step, and the
     times (ka) of those (empty: no ages); sources: the [provenance] sources
     (copies of each grain class; empty: none);
-    facies: the Facies of [[facies]] (None: none); env: the EnvClasses of
-    [paleoEnvironment.classes] (None: none). Returns False if a file cannot
+    facies: the Facies of [[facies]] (None: none). Returns False if a file cannot
     be written."""
     m = _Model(sy, strata, top, sealevel, cellside, xorigin, yorigin,
                rotation)
@@ -422,11 +419,6 @@ def write_synthetics(sy, strata, top, sealevel, cellside, xorigin, yorigin,
             c.append(LasCurve('FACIES', '',
                               'Facies class (FAC parameters; 0: none)'))
             cfac = c[-1]
-        cls = env.codes[iy * nx + ix] if env is not None else None
-        if cls is not None:
-            c.append(LasCurve('ENV_CLASS', '', 'Environment class (ENV '
-                              'parameters; 0: none)'))
-            cenv = c[-1]
         ztop = float(top[ix, iy])
         li = 0
         for k in range(nd):
@@ -467,9 +459,6 @@ def write_synthetics(sy, strata, top, sealevel, cellside, xorigin, yorigin,
             if fac is not None:
                 cfac.values.append(float(fac[lay.index])
                                    if lay.index < len(fac) else 0.0)
-            if cls is not None:
-                cenv.values.append(float(cls[lay.index])
-                                   if lay.index < len(cls) else 0.0)
         wx, wy = m.world(ix, iy)
         path = os.path.join(folder, w.file or w.name + '.las')
         params = [
@@ -482,9 +471,6 @@ def write_synthetics(sy, strata, top, sealevel, cellside, xorigin, yorigin,
         if fac is not None:
             for k, name in enumerate(facies.names()):
                 params.append(LasParam(f'FAC{k + 1}', '', float(k + 1), name))
-        if cls is not None:
-            for k, name in enumerate(env.names()):
-                params.append(LasParam(f'ENV{k}', '', float(k), name))
         try:
             write_las(path, w.name, wx, wy, float(step), params, c)
         except SeismicFileError as e:

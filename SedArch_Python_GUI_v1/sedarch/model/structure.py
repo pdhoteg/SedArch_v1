@@ -30,7 +30,6 @@ from ..io.records import Record
 from ..io.numbers import format_g
 from ..numerics import REAL
 from ..processes.faults import (FaultSet, fold_columns, fold_horizon)
-from ..processes.horizontal_motion import HorizontalMotion, motion_on
 from ..processes.isostasy import (Flexure, Plate, ThermalSubsidence,
                                   flexure_on, general_plate,
                                   thermal_on)
@@ -47,8 +46,6 @@ class Structure:
         self.cfg = None
         self.faults = FaultSet()
         self.tect_on = self.faults_on = self.lateral_on = False
-        self.motion_on = False
-        self.motion = None
         self.flexure_on = self.thermal_on = False
         self.first_ = False
         self.substeps_ = 1
@@ -120,10 +117,6 @@ class Structure:
             print(f'Structure: at the {"start" if self.first_ else "end"} '
                   f'of each step, {self.substeps_} sub-step'
                   f'{"s" if self.substeps_ > 1 else ""} per step', file=log)
-        self.motion_on = motion_on(cfg.horizontal_motion)
-        if self.motion_on:
-            self.motion = HorizontalMotion(cfg.horizontal_motion,
-                                           state.cellside, nx, ny, log)
         f = cfg.flexure
         self.flexure_on = flexure_on(f)
         self.thermal_on = thermal_on(cfg.thermal)
@@ -181,7 +174,7 @@ class Structure:
 
     def on(self) -> bool:
         return self.tect_on or self.faults_on or self.flexure_on or \
-            self.thermal_on or self.salt_on or self.motion_on
+            self.thermal_on or self.salt_on
 
     def split(self) -> bool:
         return self.first_ or self.substeps_ > 1
@@ -193,7 +186,7 @@ class Structure:
         return self.substeps_
 
     def lateral(self) -> bool:
-        return self.lateral_on or self.motion_on
+        return self.lateral_on
 
     def fold_layers(self) -> bool:
         return self.fold_
@@ -208,8 +201,6 @@ class Structure:
         if self.faults_on:
             names.append('faults, with lateral motion' if self.lateral_on
                          else 'faults')
-        if self.motion_on:
-            names.append('horizontal motion')
         if self.salt_on:
             names.append('salt')
         if self.thermal_on:
@@ -278,7 +269,7 @@ class Structure:
         if self.faults_on and self.faults.sequence_by_taper():
             surface = s.top.copy()
         s.top -= s.tectonics
-        told = s.tectonics.copy() if self.lateral_on or self.motion_on \
+        told = s.tectonics.copy() if self.lateral_on \
             else _empty()
         add_uplift(s.tectonics, t.begin, t.end, cfg.tectonics)
         if self.faults_on:
@@ -307,12 +298,6 @@ class Structure:
                     self.buried[...] = bf.reshape(self.buried.shape,
                                                   order='F')
                 move(src if moved else np.zeros(0, np.int64), told)
-        if self.motion_on:
-            # The columns keep their thickness: the tectonic and flexural
-            # displacement stays with the grid (the plate under them)
-            moved, src = self.motion.sources(t.begin, t.end)
-            move(src if moved else np.zeros(0, np.int64),
-                 np.zeros(s.top.shape, REAL))
         if self.salt_on:  # the salt flows: the surface moves with it
             sea = REAL(cfg.time.sealevel_curve(t.end))
             deposit = s.top - self.salt_top0

@@ -21,8 +21,6 @@ the first class (in file order) whose rules it meets:
   sediments, fraction  [min, max]: part of the deposit made of the grain
                classes listed (1 = SED1, ...)
   thickness    [min, max]: thickness of the deposit of the step (m)
-  environments names of ENV_CLASS classes ([paleoEnvironment.classes])
-               the node may have at the end of the step
 A rule not given always holds. A deposit that meets no class, and an empty
 one, has class 0. The class stays with the layer for the rest of the run
 (moving with the columns), even if the layer is later partly eroded; layers
@@ -55,7 +53,6 @@ from ..errors import InputError
 from ..io.records import Record
 from ..io.numbers import format_g
 from ..numerics import REAL
-from ..paleoEnvironment.classes import NAMES as ENV_CLASS_NAMES
 
 # The thicknesses of the parts of a deposit add up to its thickness only to
 # this part of it
@@ -110,11 +107,8 @@ class Facies:
             if f.has_thickness:
                 line += f', thickness {format_g(f.thickness_min)} to ' \
                     f'{format_g(f.thickness_max)} m'
-            if f.environments:
-                line += ', environment ' + '/'.join(
-                    ENV_CLASS_NAMES[k] for k in f.environments)
             if not f.has_depth and not f.has_fraction and \
-                    not f.has_thickness and not f.environments:
+                    not f.has_thickness:
                 line += ', always'
             say(line + (', net' if f.net else ''))
 
@@ -122,15 +116,12 @@ class Facies:
         """Names of the classes (class i + 1 is names()[i])"""
         return [f.name for f in self.classes]
 
-    def class_of(self, sed, h, d, env=-1) -> int:
-        """Class of a deposit sed (thickness h) at water depth d in
-        environment class env (-1: none)"""
+    def class_of(self, sed, h, d) -> int:
+        """Class of a deposit sed (thickness h) at water depth d"""
         if not h > 0:
             return 0
         g = self.ncopy
         for c, f in enumerate(self.classes):
-            if f.environments and env not in f.environments:
-                continue
             if f.has_depth and (d < f.depth_min or d > f.depth_max):
                 continue
             if f.has_thickness and (h < f.thickness_min or
@@ -148,9 +139,9 @@ class Facies:
             return c + 1
         return 0
 
-    def after_step(self, strata, top, sealevel, env=None):
+    def after_step(self, strata, top, sealevel):
         """After a step: class the layers added since the last call (water
-        depth sealevel - top; env: the ENV_CLASS map or None); they are one
+        depth sealevel - top); they are one
         deposit with one class. Returns the class of the deposit of the step
         at every node."""
         nx, ny = self.nx, self.ny
@@ -163,8 +154,7 @@ class Facies:
             for ix in range(nx):
                 if h[ix, iy] > 0:
                     out[ix, iy] = self.class_of(
-                        dep[ix, iy], h[ix, iy], depth[ix, iy],
-                        -1 if env is None else int(env[ix, iy]))
+                        dep[ix, iy], h[ix, iy], depth[ix, iy])
         new = out.ravel(order='F').astype(np.uint8)
         self.codes = np.hstack([self.codes] +
                                [new[:, None]] * (strata.count - n0))
