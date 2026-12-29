@@ -140,8 +140,9 @@ keeps nothing between runs but its own totals. The order is fixed
    composition of the basement), then every process is prepared (growth: the sediment not grown, for the turbidity),
    then they run in turn:
    1. waves: the power they spend on the bed, once (`WAVE_ERG_MAP`,
-      `WAVE_ERGVX_MAP`, `WAVE_ERGVY_MAP`, `WAVE_HEIGHT`), and the spreading
-      of the sediment they keep in motion;
+      `WAVE_ERGVX_MAP`, `WAVE_ERGVY_MAP`, `WAVE_HEIGHT`; with a
+      `bed_speed_curve` in `[[growth]]` also `WAVE_BED_SPEED`), and the
+      spreading of the sediment they keep in motion;
    2. wave currents (`WAVE_CUR_VX_MAP`, `WAVE_CUR_VY_MAP`);
    3. slope dispersion (`slope_diffusion.py`, on the sediment layers
       themselves), then the wave base of its groups;

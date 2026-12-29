@@ -64,7 +64,7 @@ from ..processes.wave_drift import drift_sediment
 from ..processes.wave_fronts import (bed_roughness, check_time_share,
                                      wave_energy, wave_sources)
 from ..processes import wave_shoreface
-from ..processes.wave_power import (bed_in_motion, carry_by_waves,
+from ..processes.wave_power import (bed_in_motion, bed_slope, carry_by_waves,
                                     median_roughness, rock_wear,
                                     sediment_constants, transport_rates,
                                     wave_power)
@@ -412,6 +412,7 @@ class TurbidityCurrents(_Counts, Process):
 
 class Waves(_Counts, Process):
     name = 'waves'
+    bed_speed = False  # Not in checkpoints from before bed_speed_curve
     told_unused = False
 
     def __init__(self, cfg, log=sys.stderr):
@@ -425,6 +426,7 @@ class Waves(_Counts, Process):
         self.events = {'again': 0, 'sweeps': 0}  # Of the solver, in all
         self.came = self.left = 0.0  # W, summed over the steps
         self.average = cfg.wave_fronts.transport == 'average'
+        self.bed_speed = ipg.uses_bed_speed(cfg.growth)
         self.constants = None  # Settling speed and porosity of the sediments
         # For eq. 6 (model/loop.py): m3 of each sediment out over the grid
         # edges (negative: in), and m3 moved between cells
@@ -622,6 +624,8 @@ class Waves(_Counts, Process):
         s.wave_energy_x += e['ex'].astype(REAL)
         s.wave_energy_y += e['ey'].astype(REAL)
         s.wave_height[...] = e['height']
+        if self.bed_speed:  # Of the significant height: sqrt(2) Hrms
+            s.wave_bed_speed = (math.sqrt(2.0) * e['ubot']).astype(REAL)
         bad = _first_nonfinite(s.wave_energy)
         if bad:
             return self.not_number(t, 'wave energy', *bad)
@@ -650,6 +654,8 @@ class Waves(_Counts, Process):
         s.wave_energy_x[...] = p['ex']
         s.wave_energy_y[...] = p['ey']
         s.wave_height[...] = p['height']
+        if self.bed_speed:  # Of the significant height: sqrt(2) Hrms
+            s.wave_bed_speed = (math.sqrt(2.0) * p['ub']).astype(REAL)
         bad = _first_nonfinite(s.wave_energy)
         if bad:
             return self.not_number(t, 'wave energy', *bad)
@@ -1491,7 +1497,12 @@ class Growth(_Counts, Process):
                      (f', factory {g.factory}' if g.factory else '') +
                      f'; law of depth: {law}; curve points: time '
                      f'{len(g.time_curve)}, energy {len(g.energy_curve)}, '
-                     f'clarity {len(g.clarity_curve)}')
+                     f'clarity {len(g.clarity_curve)}' +
+                     (f', speed at the bed {len(g.bed_speed_curve)}'
+                      if len(g.bed_speed_curve) else '') +
+                     ('' if g.bed_speed_slope is None else
+                      f' (not where steeper than '
+                      f'{format_g(g.bed_speed_slope)} degrees)'))
         if self.clarity:
             if self.length is not None:
                 self.say(f'  muddy water: L = {format_g(self.length)} m '
@@ -1524,8 +1535,10 @@ class Growth(_Counts, Process):
             tb, _ = ipg.spread_mud(rate, depth, float(s.cellside),
                                    self.length, self.mixing, self.settling)
             s.turbidity = tb.astype(REAL)
+        slope = np.degrees(np.arctan(bed_slope(s.top, s.cellside))) \
+            if ipg.uses_bed_speed(cfg.growth) else ()
         coeff = ipg.coefficients(cfg.growth, s.top.shape, s.wave_energy,
-                                 s.turbidity)
+                                 s.turbidity, s.wave_bed_speed, slope)
         grown, npieces, _ = ipg.grow(s.top, t.begin, t.end,
                                      cfg.time.sealevel_curve, cfg.growth,
                                      coeff, self.laws)
