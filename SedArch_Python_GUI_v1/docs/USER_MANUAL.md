@@ -179,20 +179,20 @@ composition, the movement of the shoreline and the slope. It also draws
 - the deposit thickness and its composition;
 - two cross-sections coloured by sediment.
 
-The example's `NOTE.md` names its real analog (the Wax Lake and
-Atchafalaya deltas) and says which values to compare.
+The example's `NOTE.md` names its real analog (the Wax Lake Delta) and
+says which values to compare.
 
 Now open `examples/04_birdsfoot_lobes/run.toml`:
 
 ```toml
 [sediments]
-diameters = [2, 0.25, 0.02]  # mm
+diameters = [2, 0.18, 0.004]  # mm
 base_fractions = [0, 0.4, 0.6]
 
 [time]
 start = 0
-step_duration = 2  # ka
-step_count = 50  # 100 ka in all
+step_duration = 0.001  # ka
+step_count = 43  # 0.043 ka in all
 sealevel = 0  # m
 sealevel_curve = [[0, 0]]  # constant
 
@@ -200,15 +200,18 @@ sealevel_curve = [[0, 0]]  # constant
 factor = 0.02  # m2/ka
 level_curve = { include = "examples/04_birdsfoot_lobes/curves/disp_level.toml" }
 
-[[channel]]  # trunk river
+[[channel]]  # Wax Lake Outlet
 factor = 1
+mud_with_sand = 0.49
+flood_share = 0.06
 sources = [  # x (m), y (m), water (m3/s), sediment of each type (m3/s)
-  [100, 5000, 300, 0.002, 0.006, 0.009],
+  [100, 5000, 4800, 0, 0.09184, 0.4184],
 ]
 ```
 
-A river enters at the middle of the west edge, carrying 300 m³/s of
-water and a little gravel, sand and mud. Dispersion spreads what it
+(The comments of the file, which give the source of each value, are left
+out here.) A river enters at the middle of the west edge, carrying
+4800 m³/s of water in flood, sand and mud. Dispersion spreads what it
 brings. Its `level_curve` makes dispersion ten times stronger at sea
 level, where waves and currents work, than on the land or the deep sea
 floor.
@@ -218,11 +221,11 @@ elsewhere:
 
 ```bash
 python -m sedarch examples/04_birdsfoot_lobes/run.toml \
-  --set "channel[1].sources[1][5]=1.4735e-06" \
+  --set "channel[1].sources[1][5]=0.18368" \
   --set "output='my_runs/sandier/result.gridb'"
 ```
 
-With five times the sand supply, compare the shoreline and the sand
+With twice the sand supply, compare the shoreline and the sand
 fraction that `check_examples.py` prints with those of the stored run.
 `--set` is explained in chapter 27.
 
@@ -379,8 +382,9 @@ sections of `summary.png`.
 ## 5. Rivers, deltas and turbidity currents
 
 **What it does.** Water and sediment enter at point sources. A river takes
-the steepest way down to the sea, a lake or the grid edge, and shapes its own
-bed until it can carry its load (FILE_FORMATS 4z6):
+the steepest way down, in any direction to the grid, to the sea, a lake or
+the grid edge, and shapes its own bed until it can carry its load
+(FILE_FORMATS 4z6):
 
 - its width, depth and slope come from the water and the grain size, by the
   fit to 60 measured sand-bed rivers (Wilkerson and Parker 2011) or, for a
@@ -394,6 +398,8 @@ bed until it can carry its load (FILE_FORMATS 4z6):
   coarse first; a lake lets through what it does not keep;
 - when its bed has risen by 0.8 channel depths (`avulsion_depths`) the
   river changes course;
+- when its mouth has moved 10 channel widths (`mouth_bar_widths`) the river
+  goes round its mouth bar, so a delta grows as a lobe and not as a jetty;
 - with `bank_migration` above 0 the course bends and its loops are cut off.
 
 **All the supply enters the model.** The sediment of a source row is the
@@ -416,13 +422,14 @@ length. Convert such a value to a mean rate as value × 3.1e6 /
 (step_duration in s), 1 ka = 1000 × 365.25 × 86400 s. The examples and case
 studies were converted on 22 Dec 2026; a comment above `sources` says so.
 
-**These examples are demonstrations, not real cases.** Their converted
+**The converted examples are demonstrations, not real cases.** Their
 supplies have not been calibrated; they are far below what natural rivers
-of their water carry (example 04: 0.0026 km³ in 100 ka). The case studies
+of their water carry. Examples 01, 02, 04, 06 and 21 carry a measured
+supply (see their `NOTE.md`). The case studies
 carry the natural supply of their papers (0.4 km³/ka). For a real case,
 give the supply of the natural river.
 
-**Example 04_birdsfoot_lobes:** one river, 300 m³/s, at x = 100 m,
+**Example 04_birdsfoot_lobes:** one river, 4800 m³/s, at x = 100 m,
 y = 5000 m. A source row is
 
 ```
@@ -442,6 +449,7 @@ are not modelled.
 | `flood_share` | 0.1 | share of the time in flood, above 0 to 1 |
 | `mud_with_sand` | 1 | parts of mud laid on land with each part of sand and gravel |
 | `avulsion_depths` | 0.8 | rise of the bed, in depths, at which the river changes course |
+| `mouth_bar_widths` | 10 | distance a mouth moves before the river goes round its bar, in channel widths |
 | `bank_migration` | 0 | k: bend migration, share of the width per year (0: no bends) |
 | `old_bank_speed` | 1 | bank speed in ground not yet reworked, share of that in its own deposits |
 
@@ -456,14 +464,15 @@ course.
 under water (FILE_FORMATS 4z7):
 
 ```toml
-[[channel]]  # turbidity currents
+[[channel]]  # sandy flows, six from 10 to 7 ka ago
 factor = 1
 event_period = 0.5  # ka between events
-event_duration = 86400  # s
-source_width = 300  # m
+event_duration = 92700  # s
+source_width = 1000  # m
 source_thickness = 10  # m
+time_curve = [[-10, 1], [-7, 1], [-6.9, 0], [0, 0]]  # none after 7 ka ago
 sources = [
-  [4000, 5000, 3000, 0, 6, 3],  # x, y, water and each sediment (m3/s)
+  [40500, 31750, 15000, 88.67, 35.92, 83.82],  # x, y, water, sediments (m3/s)
 ]
 ```
 
@@ -475,6 +484,15 @@ source in deeper water. A source whose own deposit has made the water too
 shallow sends no more currents. A current that meets ground it cannot run up,
 such as the side of a hollow it has worn, ends there and fills it.
 
+A current thicker than the banks of its channel spills over them, most at the
+outer side of a bend: the part above the bank, mostly fine mud, goes on as a
+current of its own. For this the channel and its banks must be on the map:
+use cells smaller than the channel is wide. A current that ends in a closed
+basin makes a cloud there and its sediment settles in it; if the basin fills
+up to its sill, what is left goes on over the sill. The log says how much
+settled in closed basins, how much around ends on open ground, and how much
+left over the edges of the grid.
+
 One current comes every `event_period` ka and lasts `event_duration`
 seconds. It takes the steepest way down, speeds up or slows down with the
 slope, takes up sediment where it is fast and lays it down where it slows,
@@ -484,9 +502,19 @@ long-term mean. The optional keys are `drag`, `spreading_angle`,
 `source_width`, `source_thickness`, and for mud `mud_critical_stress` and
 `mud_erosion_rate`: mud is cohesive, and a current takes it up only where the
 stress on the bed passes the first (default 0.7 Pa), at a rate set by the
-second (default 7·10⁻⁵ kg m⁻² s⁻¹). Both defaults are assumed. The values of examples 13 and 14 are
-largely assumed (see the comments in their run files), so they are
-demonstrations, not real cases.
+second (default 7·10⁻⁵ kg m⁻² s⁻¹). Both defaults are assumed. Mud
+settles only where the current is weak (a stress on the bed of about 0.1 Pa)
+or carries much of it; a strong current takes it farther. Where a current
+divides depends on small differences of the bed and on the cell size, so take
+the volumes of single lobes as one likely outcome. Example 13 runs measured
+flows on the real floor of Navy Fan and lists what it meets and what it
+misses (its NOTE.md). Example 14 buries gullies of the slope off northern
+California under mud. The gullies are put in and the values of its currents are
+assumed, so it does not show how gullies start, grow or fill.
+
+Flows of different kinds in one run are groups of their own, each with its
+`event_period` and a `time_curve` that is 0 while that kind does not come
+(example 13: six sandy flows, then a muddy one).
 
 **Look at:** changes of course and lobe switching in the thickness map; the
 coarse river deposits, the sand of the delta front and the mud beyond it in
@@ -519,11 +547,15 @@ differences grow from step to step: compare runs of one version only.
 they break at an angle, and the sand it carries (longshore drift). The drift
 builds spits and deflects river mouths. It follows published equations
 (Longuet-Higgins 1970; CERC 1984; FILE_FORMATS 4z5b); the table alone is
-enough, its keys have published defaults. Only sand moves. The drift of
+enough, its keys have published defaults. Only sand moves. Nothing comes in
+over the edges of the grid unless you say so: give the edge the drift comes
+from a supply (`south_inflow = [0, 0.02, 0]`, m³/s of each sediment), or keep
+it far from the part that matters in a short run. The drift of
 strong waves acting all the time is large (waves 3 m high at an angle can carry
-some million m³ a year), and such runs take hours. Over long steps
-the drift cannot be kept stable at an affordable cost: the log then warns, and
-the bed has noise of a cell or two (FILE_FORMATS 4z5b).
+some million m³ a year). Away from the edges a uniform beach stays uniform over
+steps of any length. With `transport = "average"` the waves are computed once a
+step, though, so where the drift changes the coast much within a step the
+result depends on the step: compare with shorter steps (FILE_FORMATS 4z5b).
 
 **Example 05_cuspate_wavefront** (a wave-dominated delta):
 
@@ -568,7 +600,8 @@ by slope.
   first and the least mobile grains settle first.
 - At the sea, coarse grains fill the water near the entry up to sea
   level, and fines spread offshore as a plume. `plume_length` is the
-  decay length of the finest sediment.
+  decay length of the finest sediment. Fines too stop at sea level; where
+  the sea near the mouth is full they go to the nearest water with room.
 
 **Example 23_sheetflood_fan_delta:**
 
@@ -591,11 +624,26 @@ gravelly fan delta builds where the flood reaches the sea.
 ## 8. Tides
 
 **What it does.** `[tide]` computes the tidal prism of every bay and
-estuary: the water that fills and drains it in each tide. It routes the
-prism to the open sea and turns it into a peak current. Where the
+estuary: the water that fills and drains it in each tide. The prism
+crosses to the sea at the grid edges, against the friction of the bed,
+and gives a peak current. Where the
 current exceeds a sediment's `critical_velocity`, the bed erodes, until
-the channel is deep enough to carry its prism. Sand stays near the
-channels, and mud settles on the flats where the current is weak.
+the channel is deep enough to carry its prism. The tide spreads the load
+mostly along the current. Sand stays near the channels, and mud settles
+on the flats where the current is weak. Load that reaches the open sea at
+the grid edges leaves the model; the log says how much.
+
+**Mind the size.** The current grows with the length of the estuary. A
+bay of 10 km with a 4 m range has only a few tenths of a m/s; currents of
+1 m/s and more, as in the Severn or the Fly, need estuaries of 100 km.
+Example 06_tidal_funnel is the Fly at its real size; its `NOTE.md` compares
+the run with the measured sediment budget.
+
+**Firm old ground.** Every bed erodes until its peak current is down to its
+`critical_velocity`. Where the ground at the start is firmer than fresh
+sediment, make it a sediment of its own with a higher `critical_velocity`
+and give it all of `base_fractions`, as in 06_tidal_funnel. It keeps that
+value when it is eroded and laid down again.
 
 **Example 42_macrotidal_estuary:**
 
@@ -606,12 +654,12 @@ factor = 0.02  # m/ka, erosion rate scale
 critical_velocity = [1, 0.35, 0.2]  # m/s, per sediment
 ```
 
-A river enters a funnel-shaped bay with a 4 m tide. Tidal channels cut
-the estuary, sand bars form along them, and mud flats form at the
-margins.
+A river enters a funnel-shaped bay, 9 km long, with a 4 m tide. The
+currents reach 0.3 to 0.4 m/s: enough to move the mud, hardly the sand.
+The head of the bay fills, and its floor deepens evenly to the sea.
 
-**Look at:** `TIDE_VELOCITY_MAP` (peak m/s) and the channel network in
-the final surface.
+**Look at:** `TIDE_VELOCITY_MAP` (peak m/s) and the bed change along the
+bay.
 
 **Try:**
 - Range 2 m against range 6 m.
@@ -857,6 +905,12 @@ listed above it. As the upland rises and erodes:
 
 `BEDROCK_UNIT_MAP` is the geological map of the outcrop.
 
+Where the rivers cut through the deposits into a unit, they cut the deposits
+first and the rock then at its own rate. `erodibility = 0` is a rock that
+rivers, turbidity currents and tsunami and storm events do not cut: they
+take only what lies on it. Sheet flow, floods, hillslopes, slope failure,
+tides, waves and wind still wear it (FILE_FORMATS 4l).
+
 **Try:**
 - Set every `erodibility` to 1: the cuestas vanish.
 - `windward_factor = 1` in example 36 for even rain.
@@ -870,27 +924,35 @@ than the `critical_angle` of its sediment:
 - grains finer than `fine_diameter` run on as turbidity currents to
   `turbidite_angle`.
 
-**Example 40_fan_delta_collapse:** a sheet-flow fan delta builds into a
-300 m deep basin:
+The angles are those of the steepness of the ground in any direction, not
+only along the grid lines.
+
+**Example 40_fan_delta_collapse:** the fan delta of the Meganitis river
+(Gulf of Corinth, Greece) builds into 350 m of water for 6000 years. One
+step is 50 years and holds one strong earthquake, so the critical angles
+are those of shaken ground, gentler than at rest (35, 30 and 25 degrees):
 
 ```toml
 [slope_failure]
-critical_angle = [30, 20, 8]  # degrees, per sediment
+critical_angle = [14.2, 9.2, 15.2]  # degrees, per sediment
 runout_angle = 2
 fine_diameter = 0.05  # mm
 turbidite_angle = 0.3
+failure_depth = 5  # m
 ```
 
-The muddy delta front fails again and again. `SLOPE_FAILURE_MAP` shows
-the scars (negative) and the lobes (positive) of each step.
+The delta front fails in every step. `SLOPE_FAILURE_MAP` shows the scars
+(negative) and the lobes (positive) of each step. The program has no
+earthquakes of its own: they are in the angles and in the length of the step.
 
 **Try:**
-- Raise the critical angle of mud (8° → 15°): fewer, larger failures.
-- `submarine_only = true` to keep the land intact.
+- The angles without an earthquake, `[35, 30, 25]`: a steeper front.
+- `submarine_only = true` to keep the land intact: the last cell of land
+  then stays as a cliff over the failing front.
 - `bedrock = true` to let the basement fail too.
-- `failure_depth = 5` to take the critical angle from the top 5 m of
-  the column instead of its top layer, so a thin mud drape no longer
-  sets the angle of a sandy or cemented slope.
+- `failure_depth = 0` to take the critical angle from the top layer
+  instead of the top 5 m of the column: a thin mud drape then sets the
+  angle of a sandy or cemented slope.
 
 ## 13. Compaction and backstripping
 
@@ -953,7 +1015,7 @@ layer records the level at the end of the step.
 | 18_falling_stage_wedge | steady fall of 70 m | forced regression: downstepping, attached shoreface wedges |
 | 19_drowning_shoreline | rise | transgression: backstepping shoreline, ravinement |
 | 20_cyclothem_stack | repeated cycles | stacked regressive–transgressive cycles |
-| 21_incised_valley_fill | fall then rise | a valley cut at lowstand and filled during the rise |
+| 21_incised_valley_fill | rise of 120 m, then a stand | the Gironde valley, given as it was at the lowstand, floods and fills from its head |
 
 ```toml
 sealevel_curve = { include = "examples/18_falling_stage_wedge/curves/sealevel.toml" }
@@ -1743,14 +1805,14 @@ therefore comes from a change in the input or the code.
 
 | Topic | Examples |
 |---|---|
-| Dispersion, channels | 01 scree apron, 02 braided gravel sheet, 03 sinuous floodbelt, 04 bird's-foot lobes, 06 tidal funnel |
-| Turbidity currents | 13 basin-floor lobes, 14 gullied slope |
+| Dispersion, channels | 01 scree apron, 02 braided gravel sheet, 03 sinuous floodbelt, 04 bird's-foot lobes |
+| Turbidity currents | 13 basin-floor lobes, 14 gullied slope (gullies buried by mud) |
 | Waves, longshore currents | 05 cuspate wavefront, 07 strandplain drift, 22 longshore spit (longshore currents) |
 | Sheet flow | 23 sheetflood fan delta, 40 fan-delta collapse |
-| Tides | 42 macrotidal estuary, 56 ria stability control |
+| Tides | 06 tidal funnel (the Fly River delta at real size), 21 incised valley fill (the Gironde at real size), 42 macrotidal estuary, 56 ria stability control |
 | Carbonate growth | 08 ooid ramp, 09 windward rim, 10 lagoon ring, 11 reef versus river, 12 pinnacle field, 24 reef gap fans, 48 carbonate factory ramp |
 | Karst, cementation | 41 karst cycle platform, 49 cemented platform top |
-| Pelagic rain, organic matter | 43 pelagic drape and CCD, 44 silled-basin source rock |
+| Pelagic rain, organic matter | 14 gullied slope, 43 pelagic drape and CCD, 44 silled-basin source rock |
 | Eroding land | 34 thrust range and foreland, 36 orographic range rain, 47 cuesta scarp retreat |
 | Slope failure | 40 fan-delta collapse |
 | Compaction, backstripping | 25 compacting mud delta, 46 backstripped shelf margin |

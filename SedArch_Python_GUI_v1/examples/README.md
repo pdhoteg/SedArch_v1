@@ -9,8 +9,8 @@ All examples use the same grid and time span:
 
 | | |
 |---|---|
-| Grid | 160 × 100 nodes, 100 m cells (16 km west–east × 10 km south–north) |
-| Time | 50 steps of 2 ka (100 ka); examples 27, 45 and 46: 40 steps of 5 ka (200 ka); examples 34–36: 50 steps of 10 ka (500 ka); example 37: 60 steps of 10 ka (600 ka); example 38: 100 steps of 2.5 ka (250 ka); examples 39, 41 and 49: 100 steps of 2 ka (200 ka); examples 43, 44 and 47: 50 steps of 10 ka (500 ka); example 57: 12 steps of 5 ka (60 ka); example 58: 30 steps of 2 ka (60 ka); example 59: 40 steps of 2.5 ka (100 ka); example 60: 55 steps of 2 ka (110 ka) |
+| Grid | 160 × 100 nodes, 100 m cells (16 km west–east × 10 km south–north); example 6: 1 km cells (160 × 100 km); example 14: 400 × 160 nodes, 25 m cells (10 × 4 km) |
+| Time | 50 steps of 2 ka (100 ka); example 6: 50 steps of 10 years; example 14: 40 steps of 1 ka; examples 27, 45 and 46: 40 steps of 5 ka (200 ka); examples 34–36: 50 steps of 10 ka (500 ka); example 37: 60 steps of 10 ka (600 ka); example 38: 100 steps of 2.5 ka (250 ka); examples 39, 41 and 49: 100 steps of 2 ka (200 ka); examples 43, 44 and 47: 50 steps of 10 ka (500 ka); example 57: 12 steps of 5 ka (60 ka); example 58: 30 steps of 2 ka (60 ka); example 59: 40 steps of 2.5 ka (100 ka); example 60: 55 steps of 2 ka (110 ka) |
 | Orientation | x west → east, y south → north; land in the west unless stated |
 | Sediments | gravel 2 mm, sand 0.25 mm, mud 0.02 mm, plus carbonate (1 mm) grown in place |
 
@@ -18,27 +18,27 @@ All examples use the same grid and time span:
 
 | Folder | Setting | Processes | Nearest analog |
 |---|---|---|---|
-| [01_scree_apron](01_scree_apron/NOTE.md) | **Scree apron**: coalescing alluvial fans at a range front | Dispersion · Channels | Death Valley range-front fans (e.g. Hanaupah, Badwater), California |
-| [02_braided_gravel_sheet](02_braided_gravel_sheet/NOTE.md) | **Braided gravel sheet**: high-load rivers on a steep plain | Dispersion · Channels | Canterbury Plains (Waimakariri and Rakaia rivers), New Zealand |
+| [01_scree_apron](01_scree_apron/NOTE.md) | **Scree apron**: coalescing alluvial fans at a range front | Dispersion · Channels | three fans south of Badwater, Black Mountains front, Death Valley, California (Jayko 2005) |
+| [02_braided_gravel_sheet](02_braided_gravel_sheet/NOTE.md) | **Braided gravel sheet**: a high-load river on a steep plain | Dispersion · Channels | Waimakariri River, Canterbury Plains, New Zealand (Hudson 2005; Hicks et al. 2002) |
 | [03_sinuous_floodbelt](03_sinuous_floodbelt/NOTE.md) | **Sinuous floodbelt**: a suspended-load river on a low plain | Dispersion · Channels · Tectonics | Lower Mississippi alluvial valley, USA |
-| [04_birdsfoot_lobes](04_birdsfoot_lobes/NOTE.md) | **Bird's-foot lobes**: river-dominated delta into calm water | Dispersion · Channels | Wax Lake and Atchafalaya deltas, Louisiana |
+| [04_birdsfoot_lobes](04_birdsfoot_lobes/NOTE.md) | **Bird's-foot lobes**: river-dominated delta into calm water | Dispersion · Channels | Wax Lake Delta, Louisiana, 1973-2016 (Shaw 2013; Shaw et al. 2018) |
 | [05_cuspate_wavefront](05_cuspate_wavefront/NOTE.md) | **Cuspate wavefront**: wave-dominated delta | Dispersion · Channels · Waves | Sao Francisco delta, Brazil |
-| [06_tidal_funnel](06_tidal_funnel/NOTE.md) | **Tidal funnel**: tide-influenced delta mouth | Dispersion · Channels | Fly River delta, Gulf of Papua |
+| [06_tidal_funnel](06_tidal_funnel/NOTE.md) | **Tidal funnel**: a tide-dominated delta at its real size | Channels · Tides · Provenance | Fly River delta, Gulf of Papua (Harris et al. 1993, 2004; Wolanski et al. 1995; Canestrelli et al. 2010) |
 | [07_strandplain_drift](07_strandplain_drift/NOTE.md) | **Strandplain drift**: wave-built shoreface fed by longshore drift | Dispersion · Channels · Waves | Nayarit strandplain, Pacific coast of Mexico |
-| [08_ooid_ramp](08_ooid_ramp/NOTE.md) | **Ooid ramp**: carbonate ramp without a rim | Dispersion · Waves · Growth | Trucial Coast ramp, Abu Dhabi (Persian Gulf) |
+| [08_ooid_ramp](08_ooid_ramp/NOTE.md) | **Ooid ramp**: carbonate ramp without a rim | Waves · Growth · Sea level | Ooid sands near Sila, western Sabkha Matti, Abu Dhabi (Persian Gulf) |
 | [09_windward_rim](09_windward_rim/NOTE.md) | **Windward rim**: rimmed carbonate shelf with a reef margin | Dispersion · Waves · Growth · Sea-level curve | Belize barrier reef / Great Bahama Bank margin |
 | [10_lagoon_ring](10_lagoon_ring/NOTE.md) | **Lagoon ring**: atoll on a subsiding volcanic cone | Dispersion · Waves · Growth · Tectonics · Sea-level curve | Enewetak / Bikini atolls, Marshall Islands |
 | [11_reef_versus_river](11_reef_versus_river/NOTE.md) | **Reef versus river**: mixed carbonate-siliciclastic shelf | Dispersion · Channels · Waves · Growth | Central Great Barrier Reef shelf (Burdekin River), Australia |
 | [12_pinnacle_field](12_pinnacle_field/NOTE.md) | **Pinnacle field**: isolated reefs on a drowning ramp | Dispersion · Growth · Sea-level curve | Silurian pinnacle reefs of the Michigan Basin; modern pinnacles of the South China Sea |
-| [13_basin_floor_lobes](13_basin_floor_lobes/NOTE.md) | **Basin-floor lobes**: sand-rich turbidite fan | Dispersion · Channels | Navy Fan, California Borderland |
-| [14_gullied_slope](14_gullied_slope/NOTE.md) | **Gullied slope**: erosive slope channels and aprons | Dispersion · Channels | Niger Delta and US Atlantic (New Jersey) continental slopes |
+| [13_basin_floor_lobes](13_basin_floor_lobes/NOTE.md) | **Basin-floor lobes**: turbidity currents on the sea floor of a small sand-rich fan | Channels | Navy Fan, California Borderland (Normark et al. 1979; Piper and Normark 1983; Bowen et al. 1984; Normark and Piper 1984) |
+| [14_gullied_slope](14_gullied_slope/NOTE.md) | **Gullied slope**: gullies, put in at the start, keep their shape while mud buries them | Channels · Pelagic rain | Continental slope off northern California, north of the Eel River (Spinelli and Field 2001; Field et al. 1999) |
 | [15_halfgraben_lake](15_halfgraben_lake/NOTE.md) | **Half-graben lake**: rift basin with a fluctuating lake | Dispersion · Channels · Faults · Lake-level curve | Lake Tanganyika and Lake Malawi half-grabens, East African Rift |
 | [16_thrustfront_wedge](16_thrustfront_wedge/NOTE.md) | **Thrust-front wedge**: foreland basin in front of a thrust | Dispersion · Channels · Tectonics · Faults | South-Pyrenean foreland (Tremp-Graus basin), Spain |
 | [17_releasing_bend_trough](17_releasing_bend_trough/NOTE.md) | **Releasing-bend trough**: pull-apart basin on a strike-slip fault | Dispersion · Channels · Faults | Dead Sea basin; Ridge Basin, California |
 | [18_falling_stage_wedge](18_falling_stage_wedge/NOTE.md) | **Falling-stage wedge**: forced regression | Dispersion · Channels · Waves · Sea-level curve | Late Pleistocene forced-regressive wedges, Rhone shelf (Gulf of Lions) |
 | [19_drowning_shoreline](19_drowning_shoreline/NOTE.md) | **Drowning shoreline**: transgression | Dispersion · Channels · Waves · Sea-level curve | Holocene transgression of the US mid-Atlantic shelf |
 | [20_cyclothem_stack](20_cyclothem_stack/NOTE.md) | **Cyclothem stack**: highstand and lowstand cycles | Dispersion · Channels · Waves · Sea-level curve | Late Pleistocene shelf-margin deltas of the Gulf of Mexico (Lagniappe delta) |
-| [21_incised_valley_fill](21_incised_valley_fill/NOTE.md) | **Incised valley fill**: cut at lowstand, filled at rise | Dispersion · Channels · Sea-level curve | Gironde estuary incised valley, France |
+| [21_incised_valley_fill](21_incised_valley_fill/NOTE.md) | **Incised valley fill**: the Gironde valley since the lowstand, at its real size | Channels · Tides · Sea-level curve · Provenance | Gironde estuary, France (Allen and Posamentier 1993; Lericolais et al. 2001) |
 | [22_longshore_spit](22_longshore_spit/NOTE.md) | **Longshore spit**: drift-built spit at a coastal corner | Dispersion · Channels · Waves · Wave currents | Sandy Hook spit, New Jersey |
 | [23_sheetflood_fan_delta](23_sheetflood_fan_delta/NOTE.md) | **Sheetflood fan delta**: unconfined floods building a fan into the sea | Dispersion · Sheet flow | Dahab and Nuweiba fan deltas, Gulf of Aqaba |
 | [24_reef_gap_fans](24_reef_gap_fans/NOTE.md) | **Reef gap fans**: fringing reef cut by fan deltas | Dispersion · Sheet flow · Growth (water clarity) | Fringing reefs of the Gulf of Aqaba between Eilat and Nuweiba, with gaps at the wadi fan deltas |
@@ -57,7 +57,7 @@ All examples use the same grid and time span:
 | [37_critical_taper_wedge](37_critical_taper_wedge/NOTE.md) | **Critical-taper wedge**: thrusts that break forward and slip out of sequence | Dispersion · Stream power · Hillslope diffusion · Faults (fault-bend profile, thrust sequence by taper) · Erosion maps | Taiwan foothills; sub-Andean belt of Bolivia |
 | [38_trishear_folded_layers](38_trishear_folded_layers/NOTE.md) | **Trishear folded layers**: a blind thrust folds a carbonate platform | Dispersion · Growth · Sea-level curve · Faults (trishear profile, folding of buried layers) | Sant Llorenc de Morunys, south Pyrenees; folded platforms of the Zagros |
 | [39_thrust_stack_repeat](39_thrust_stack_repeat/NOTE.md) | **Thrust stack**: imbricates carry their hanging wall over the basin fill | Dispersion · Channels · Faults (fault-bend profile, lateral motion, thrust sequence by slip, thrust stacking) | foothills of the Canadian Rockies; Moine thrust belt |
-| [40_fan_delta_collapse](40_fan_delta_collapse/NOTE.md) | **Fan-delta collapse**: slumps, debris lobes and turbidites | Dispersion · Sheet flow · Slope failure (debris flows, turbidity currents) | fan deltas of the Gulf of Corinth, Greece |
+| [40_fan_delta_collapse](40_fan_delta_collapse/NOTE.md) | **Fan-delta collapse**: slumps, debris lobes and turbidites; one earthquake in each step of 50 years | Dispersion · Rivers · Slope failure (debris flows, turbidity currents) | the Meganitis fan delta, Gulf of Corinth, Greece |
 | [41_karst_cycle_platform](41_karst_cycle_platform/NOTE.md) | **Karst cycle platform**: exposure surfaces on a carbonate platform | Dispersion · Growth · Karst (exposure, dissolution) | Pleistocene of the Bahamas and Florida Keys |
 | [42_macrotidal_estuary](42_macrotidal_estuary/NOTE.md) | **Macrotidal estuary**: tidal channels, sand bars and mud flats | Dispersion · Channels · Tides (prism currents, erosion, settling) | Severn estuary and Bristol Channel, UK; Cobequid Bay – Salmon River, Bay of Fundy |
 | [43_pelagic_drape_ccd](43_pelagic_drape_ccd/NOTE.md) | **Pelagic drape and CCD**: hemipelagic mud, carbonate ooze and a condensed basin floor | Dispersion · Pelagic rain (hemipelagic, ooze, CCD) | northern Gulf of Mexico slope; Ontong Java Plateau flanks |
@@ -169,8 +169,13 @@ Without names it rebuilds all 60.
 - Source sediment rates mainly control how fast closed basins (lakes, pull-aparts) fill.
 - Deep water is kept inside the grid wherever waves are used; shallow water on the grid
   edge lets waves pile up or scour sediment against the boundary.
-- `06_tidal_funnel` represents tides by strong dispersion in the intertidal zone;
-  `42_macrotidal_estuary` uses the tide process (`[tide]`).
+- `21_incised_valley_fill` is the Gironde at its real size (240 × 150 km). Its valley is
+  given, from boreholes and seismic lines, and the run fills it; a river of the model
+  cuts deep enough but only one cell wide.
+- `06_tidal_funnel`, `21_incised_valley_fill` and `42_macrotidal_estuary` use the tide
+  process (`[tide]`). The first is the Fly River delta at its real size (160 × 100 km), with
+  its matches and misses and an assumed firmer older ground; the last is a small
+  bay with weak currents.
 - Tectonic movement is stored as cumulative uplift (`TECTONICS`), separate from the
   surfaces. A surface's present-day position is the stored surface plus the final
   uplift; `check_examples.py` does this for the sections and maps.
@@ -198,6 +203,10 @@ Without names it rebuilds all 60.
   as fast as the rock allows (detachment-limited) and the contrast of the units
   shows in the relief; most of the debris is carried off the grid. Compare with
   the same run without the `[[bedrock_unit]]` tables.
+- `40_fan_delta_collapse` has its own grid (8 × 6 km, cells of 50 m) and takes
+  about 15 minutes. `check_examples.py` measures the slopes of the front, the
+  slope and the apron, the thickness and the volume of the failures
+  (`fandelta.png`).
 - `50_delta_supply_ensemble` stores no result of its own: its test compares
   `output/ensemble/members.csv` and `sensitivity.csv` (built from the 40
   members, which keep only their logs and measures). Its base run file runs

@@ -169,6 +169,7 @@ class ChannelGroup:
     flood_share: REAL = REAL(-1)  # I; below 0: rivers.FLOOD_SHARE
     mud_with_sand: REAL = REAL(1)  # Parker et al. (2008)
     avulsion_depths: REAL = REAL(0.8)  # Mohrig et al. (2000)
+    mouth_bar_widths: REAL = REAL(10)  # Wright et al. (1974)
     bank_migration: REAL = REAL(0)  # k, share of the width per year
     old_bank_speed: REAL = REAL(1)
     given: tuple = ()  # the keys given in the run file
@@ -327,6 +328,12 @@ class WaveCurrentSettings:
     drag: REAL = REAL(0.010)  # C, Longuet-Higgins (1970)
     mixing: REAL = REAL(0.2)  # P, ASSUMED
     breaker_index: REAL = REAL(0.78)  # H_sb / h_b, McCowan (1894)
+    # What the drift brings in over the west, east, south and north edge:
+    # 'none', 'continues' (as the shore of the edge cells sends) or an array,
+    # m3/s of each sediment (pores included, long-term mean)
+    inflow: list = field(default_factory=lambda: ['none'] * 4)
+    inflow_curve: list = field(  # by time (ka), multiplies the array
+        default_factory=lambda: [Curve() for _ in range(4)])
 
 
 @dataclass
@@ -506,8 +513,8 @@ class TideSettings:
     factor: REAL = REAL(0)  # erosion rate scale (m/ka)
     critical_velocity: np.ndarray = field(default_factory=_empty_vec)  # m/s
     period: REAL = REAL(12.42)  # h
-    open_depth: REAL = REAL(10)  # open sea below this depth (m)
-    excursion: REAL = REAL(2000)  # tidal excursion (m)
+    open_depth: REAL = REAL(10)  # sea at the edges below this depth (m)
+    excursion: REAL = REAL(0)  # longest tidal excursion (m); 0: no limit
     time_curve: Curve = field(default_factory=Curve)
 
 
@@ -551,11 +558,14 @@ class ProvenanceSettings:
     growth: list = field(default_factory=list)  # one per [[growth]] group
     pelagic: str = 'pelagic'
     bedrock_unit: list = field(default_factory=list)  # one per unit
+    # what the drift brings in as [wave_currents] <edge>_inflow says
+    edge_inflow: str = 'edge_inflow'
     # Filled by setup_provenance
     sources: list = field(default_factory=list)  # source names (copy t)
     channel_source: list = field(default_factory=list)
     growth_source: list = field(default_factory=list)
     pelagic_source: int = 0
+    edge_source: int = 0
     unit_source: list = field(default_factory=list)
     nclass: int = 0  # grain classes
     diameters: np.ndarray = field(default_factory=_empty_vec)  # of classes
@@ -1087,6 +1097,7 @@ def _group_keys(r: _Reader, gname, t, g, cfg):
                  'spreading_angle', 'source_width', 'source_thickness',
                  'mud_critical_stress', 'mud_erosion_rate',
                  'flood_share', 'mud_with_sand', 'avulsion_depths',
+                 'mouth_bar_widths',
                  'bank_migration', 'old_bank_speed', 'rake',
                  'dip', 'hw_side', 'strike', 'hw_decay', 'fw_decay',
                  'fw_ratio', 'link_to',
@@ -1228,6 +1239,8 @@ def _check_channel(r: _Reader, t, g):
         bad('mud_with_sand', 'must be 0 or more')
     if not (np.isfinite(g.avulsion_depths) and g.avulsion_depths > 0):
         bad('avulsion_depths', 'must be above 0')
+    if not (np.isfinite(g.mouth_bar_widths) and g.mouth_bar_widths > 0):
+        bad('mouth_bar_widths', 'must be above 0')
     if not (np.isfinite(g.bank_migration) and g.bank_migration >= 0):
         bad('bank_migration', 'must be 0 or more (share of the width per '
             'year)')
@@ -1250,6 +1263,7 @@ _GROUPS = [
      ['factor', 'event_period', 'event_duration', 'sources', 'time_curve',
       'drag', 'spreading_angle', 'source_width', 'source_thickness',
       'mud_critical_stress', 'mud_erosion_rate', 'flood_share', 'mud_with_sand', 'avulsion_depths', 'bank_migration',
+      'mouth_bar_widths',
       'old_bank_speed']),
     ('wave', 'waves', WaveGroup,
      ['factor', 'sed_factor', 'sources', 'time_curve']),
@@ -1757,7 +1771,10 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
     if v is not None:
         KEYS = ('transport_coefficient', 'drag', 'mixing', 'breaker_index')
         OLD = ('factor', 'sed_factor', 'max_depth')
-        t = r.single(v, 'wave_currents', set(KEYS) | set(OLD))
+        SIDES = ('west', 'east', 'south', 'north')
+        INFLOW = [f'{e}_inflow' for e in SIDES]
+        t = r.single(v, 'wave_currents', set(KEYS) | set(OLD) | set(INFLOW) |
+                     {f'{k}_curve' for k in INFLOW})
         for k in OLD:
             if t.find(k) is not None:
                 r.fail(t.find(k), f'[wave_currents] {k} is no longer used: '
@@ -1779,6 +1796,25 @@ def _read_run(root: Value, path: str, folder: str) -> RunConfig:
             r.fail(t, '[wave_currents] mixing must be above 0 and below 0.4')
         if not w.breaker_index > 0:
             r.fail(t, '[wave_currents] breaker_index must be above 0')
+        for i, k in enumerate(INFLOW):
+            x = t.find(k)
+            what = f'[wave_currents] {k}'
+            if x is not None and x.is_string():
+                w.inflow[i] = r.string(x, what).lower()
+                if w.inflow[i] not in ('none', 'continues'):
+                    r.fail(x, f'{what} must be "none", "continues" or the '
+                           'supply of each sediment (m3/s)')
+            elif x is not None:
+                w.inflow[i] = r.vector(x, what)
+                if not (np.isfinite(w.inflow[i]).all() and
+                        (w.inflow[i] >= 0).all()):
+                    r.fail(x, f'{what} must hold finite numbers, 0 or more')
+            x = t.find(f'{k}_curve')
+            if x is not None:
+                if isinstance(w.inflow[i], str):
+                    r.fail(x, f'{what}_curve needs {k} with the supply of '
+                           'each sediment (m3/s)')
+                w.inflow_curve[i] = r.curve(x, f'{what}_curve')
 
     # Wave fronts
     EDGES = ('west_edge', 'east_edge', 'south_edge', 'north_edge')
@@ -2606,7 +2642,8 @@ def _read_provenance(r: _Reader, root: Value, cfg: RunConfig):
     if v is None:
         return
     t = r.single(v, 'provenance', {'basement', 'channel', 'growth',
-                                   'pelagic', 'bedrock_unit'})
+                                   'pelagic', 'bedrock_unit',
+                                   'edge_inflow'})
     p = cfg.provenance
     p.on = True
 
@@ -2636,6 +2673,9 @@ def _read_provenance(r: _Reader, root: Value, cfg: RunConfig):
     x = t.find('pelagic')
     if x is not None:
         p.pelagic = text(x, 'pelagic')
+    x = t.find('edge_inflow')
+    if x is not None:
+        p.edge_inflow = text(x, 'edge_inflow')
     if cfg.continue_from:
         r.fail(t, '[provenance] cannot be used with continue_from (the '
                'result keeps no sources)')

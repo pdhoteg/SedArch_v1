@@ -454,7 +454,7 @@ class Simulation:
                             comp.porosity if self.compaction else [],
                             comp.decay if self.compaction else [], self.err)
         if facies_on(cfg.facies):
-            self.facies.setup(cfg.facies, state.strata)
+            self.facies.setup(cfg.facies, state.strata, state.facies_before)
         self.layer_counts = b.on or cementation_on(cfg.cementation) or \
             cfg.synthetic.on or facies_on(cfg.facies)
         if self.layer_counts:
@@ -766,6 +766,8 @@ class Simulation:
         if self.bedrock:  # The units at the top of the rock
             s.bedrock_unit, s.rock_erodibility = self.bedrock_units.update(
                 s.top, s.tectonics, s.strata)
+            hard = s.rock_erodibility.ravel(order='F') == 0
+            s.strata.hard = hard if hard.any() else None
             if self.bedrock_first is None:
                 self.bedrock_first = s.bedrock_unit.copy()
         before = s.top.copy() if self.cfg.map_erosion else None
@@ -869,7 +871,11 @@ class Simulation:
             move_with_columns(w, src, told, False)
         if facies_on(self.cfg.facies):
             self.facies.gather(src)
-        for g in (s.cement, s.exposure):  # held for each column
+        if self.bedrock:
+            self.bedrock_units.move_columns(src)
+        # held for each column (the last three: sums over the sub-steps of
+        # the step)
+        for g in (s.cement, s.exposure, s.karst, s.pelagic, s.slope_failure):
             if g.size:
                 move_with_columns(g, src, told, False)
         for p in self.transport:

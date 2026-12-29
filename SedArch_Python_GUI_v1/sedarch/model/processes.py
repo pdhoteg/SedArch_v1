@@ -58,7 +58,8 @@ from ..processes.sheet_flow import erode_by_stream_power, move_by_sheet_flow
 from ..processes.slope_failure import (SlopeFailureTotals, fail_slopes,
                                        slope_failure_on)
 from ..processes.tides import TideTotals, move_by_tides, tides_on
-from ..processes.wave_currents import move_by_longshore, run_waves
+from ..processes.wave_currents import (check_inflow, move_by_longshore,
+                                       run_waves)
 from ..processes.wave_drift import drift_sediment
 from ..processes.wave_fronts import (bed_roughness, check_time_share,
                                      wave_energy, wave_sources)
@@ -210,7 +211,8 @@ class Rivers(_Counts, Process):
                      f'{format_g(g.factor)}, {_ncols(g.sources)} source(s), '
                      f'flood share {share}, mud with sand '
                      f'{format_g(g.mud_with_sand)}, change of course at '
-                     f'{format_g(g.avulsion_depths)} depths' +
+                     f'{format_g(g.avulsion_depths)} depths, mouth bar at '
+                     f'{format_g(g.mouth_bar_widths)} widths' +
                      (f', bends k = {format_g(g.bank_migration)} per year'
                       if g.bank_migration > 0 else ''))
 
@@ -238,7 +240,8 @@ class Rivers(_Counts, Process):
                     else -1.0, float(g.mud_with_sand),
                     float(g.avulsion_depths),
                     f'group {i + 1} source {j + 1}',
-                    float(g.bank_migration), float(g.old_bank_speed))))
+                    float(g.bank_migration), float(g.old_bank_speed),
+                    float(g.mouth_bar_widths))))
         if len(out) > 1:  # the order changes from step to step
             k = t.step % len(out)
             out = out[k:] + out[:k]
@@ -299,6 +302,7 @@ EVENTS = 20  # Events of the solver written to the log in one step, at most
 
 class TurbidityCurrents(_Counts, Process):
     name = 'turbidity'
+    after = None  # the surface when this process last ran
 
     def __init__(self, cfg, state, log=sys.stderr):
         super().__init__(cfg, log)
@@ -308,7 +312,8 @@ class TurbidityCurrents(_Counts, Process):
         self.settings = turbidity.Settings(nx, ny, float(state.cellside),
                                            state.diameters, pore)
         self.runs = {}  # (group, source) -> turbidity.SourceRun
-        self.elapsed = 0.0  # ka since the first step
+        # ka since the first step (of the earlier run, when continued)
+        self.elapsed = state.elapsed_before
         self.work = None
         self.nsed = state.strata.nsed
 
@@ -344,6 +349,9 @@ class TurbidityCurrents(_Counts, Process):
         # a copy: s.top.T may be a view
         h = np.array(s.top.T, np.float64, order='C').ravel()
         first = h.copy()
+        if self.after is not None and not np.array_equal(self.after, s.top):
+            for sr in self.runs.values():  # other processes moved the bed:
+                sr.path = []               # the paths are taken anew
         for i, g in enumerate(self.cfg.channels):
             if not has_events(g):
                 continue
@@ -384,6 +392,7 @@ class TurbidityCurrents(_Counts, Process):
             return self.not_number(t, 'surface', bad % st.nx, bad // st.nx)
         change = (h - first).reshape(st.ny, st.nx).T
         s.top[...] += change.astype(REAL)
+        self.after = s.top.copy()
         return True
 
     def report_totals(self):
@@ -394,12 +403,16 @@ class TurbidityCurrents(_Counts, Process):
                      f'{r.events:.6g} events, {r.paths} path(s) taken; '
                      f'supplied {r.supplied.sum() * 1e-9:.6g} km3 of '
                      f'deposit, eroded {r.eroded * 1e-9:.6g} km3, laid down '
-                     f'{r.deposited * 1e-9:.6g} km3, lost over the edges '
+                     f'{r.deposited * 1e-9:.6g} km3 (of it '
+                     f'{r.basins * 1e-9:.6g} from the clouds in closed '
+                     f'basins, {r.ends * 1e-9:.6g} around ends on open '
+                     f'ground), lost over the edges '
                      f'{r.lost.sum() * 1e-9:.6g} km3')
 
 
 class Waves(_Counts, Process):
     name = 'waves'
+    told_unused = False
 
     def __init__(self, cfg, log=sys.stderr):
         super().__init__(cfg, log)
@@ -522,6 +535,15 @@ class Waves(_Counts, Process):
         if self.average:
             return self.spread(t, s)
         diameters = _class_diameters(s)
+        if not self.told_unused:
+            self.told_unused = True
+            unused = [k for k, given in (
+                ('rock_wear', cfg.rock_wear >= 0),
+                ('roughness', cfg.roughness is not None)) if given]
+            if unused:
+                self.say('WARNING: [sediments] ' + ' and '.join(unused) +
+                         ' act(s) on waves of transport = "average" only; '
+                         'the shoreface waves do not use it')
         if wf.roughness < 0:
             wf.roughness = REAL(bed_roughness(diameters))
         sea = float(mean_sea_level(cfg.time.sealevel_curve, t.begin, t.end))
@@ -660,8 +682,8 @@ class WaveCurrents(_Counts, Process):
         super().__init__(cfg, log)
         self.lost_each = self.gained_each = None
         self.moved_volume = 0.0
-        self.steps = self.updates = self.calls = 0
-        self.longer = 0.0
+        self.steps = self.updates = 0
+        self.edge = {k: np.zeros(4) for k in ('supplied', 'came', 'kept')}
 
     def describe(self):
         c = self.cfg.wave_currents
@@ -670,6 +692,16 @@ class WaveCurrents(_Counts, Process):
                  f'{format_g(c.mixing)}; CERC drift, coefficient '
                  f'{format_g(c.transport_coefficient)}, breaker index '
                  f'{format_g(c.breaker_index)}; sand only')
+        words = []
+        for name, x, rule in zip(EDGE_NAMES, c.inflow,
+                                 self.cfg.wave_fronts.edges):
+            words.append(f'{name} ' + (
+                'closed' if rule == 'closed' else
+                'none' if isinstance(x, str) and x == 'none' else
+                'as from a shore that continues' if isinstance(x, str) else
+                f'{x.sum():.6g} m3/s'))
+        self.say('  wave currents: sand that comes in over the edges: ' +
+                 ', '.join(words))
 
     def run(self, t, s) -> bool:
         cfg = self.cfg
@@ -700,6 +732,7 @@ class WaveCurrents(_Counts, Process):
                              cfg, s.diameters)
 
         try:
+            check_inflow(cfg.wave_currents, s.diameters, closed)
             if wf.transport != 'average':
                 check_time_share(cfg.waves, mid)
             r = move_by_longshore(s.top, s.strata, s.cellside, t.begin,
@@ -719,11 +752,11 @@ class WaveCurrents(_Counts, Process):
             return self.not_number(t, 'surface', *bad)
         self.lost_each += r['lost']
         self.gained_each += r['got']
+        for k, x in self.edge.items():
+            x += r[k]
         self.moved_volume += r['moved']
         self.steps += r['steps']
         self.updates += r['updates']
-        self.longer += r['longer']
-        self.calls += 1
         return True
 
     def counts(self):
@@ -739,11 +772,16 @@ class WaveCurrents(_Counts, Process):
                  f'{self.moved_volume * 1e-9:g} km3 between cells in '
                  f'{self.steps} sub-steps; their waves were computed '
                  f'{self.updates} times')
-        if self.longer > 0:
-            self.say(f'WARNING: wave currents: '
-                     f'{100 * self.longer / self.calls:.0f} % of the time in '
-                     f'sub-steps longer than the stable one; the bed has '
-                     f'noise of a cell or two (shorter steps avoid it)')
+        for key, text in (
+                ('supplied', 'given supply that came in'),
+                ('came', 'sand from a shore that continues, which no source '
+                 'of the run gave'),
+                ('kept', 'WARNING: given supply that did not come in, as the '
+                 'drift moved nothing at the edge')):
+            if self.edge[key].any():
+                self.say(f'  wave currents, {text} (km3): ' + ', '.join(
+                    f'{n} {x * 1e-9:.6g}' for n, x in
+                    zip(EDGE_NAMES, self.edge[key]) if x > 0))
 
 
 # Dispersion
@@ -828,6 +866,7 @@ class SheetFlow(_Counts, Process):
     def __init__(self, cfg, log=sys.stderr):
         super().__init__(cfg, log)
         self.lost = 0.0
+        self.no_room = None  # m3 that found no room under the sea
         self.to_sea = 0.0
         self.lost_each = None  # m3 out over the grid edges, each sediment
 
@@ -853,11 +892,12 @@ class SheetFlow(_Counts, Process):
                 s.writer.write(Record('SFLOW_DEPTH_MAP', s.sheet_depth))
         if self.lost_each is None:
             self.lost_each = np.zeros(s.strata.nsed)
+            self.no_room = np.zeros(s.strata.nsed)
         q, d, lost, to_sea = move_by_sheet_flow(
             s.top, s.strata, s.cellside, t.begin, t.end, sea, s.diameters,
             cfg.sheet_flow, cfg.sheet_flow_sed_factor,
             cfg.sheet_flow_plume_length, s.mobility, cfg.mixing_depth,
-            s.stability, lost_each=self.lost_each)
+            s.stability, lost_each=self.lost_each, no_room=self.no_room)
         s.sheet_discharge[...] = q
         s.sheet_depth[...] = d
         self.lost += lost
@@ -869,9 +909,14 @@ class SheetFlow(_Counts, Process):
         return True
 
     def report_totals(self):
+        full = 0.0 if self.no_room is None else float(self.no_room.sum())
+        if full > 0:
+            self.say(f'  sheet flow: {full * 1e-9:g} km3 found no room '
+                     'under the sea near where it came in and left the '
+                     'model')
         self.say(f'  sheet flow brought {self.to_sea * 1e-9:g} km3 to the sea '
-                 f'and carried {self.lost * 1e-9:g} km3 out over the grid '
-                 'edges')
+                 f'and carried {(self.lost - full) * 1e-9:g} km3 out over '
+                 'the grid edges')
 
 
 class StreamPower(_Counts, Process):
@@ -880,6 +925,7 @@ class StreamPower(_Counts, Process):
     def __init__(self, cfg, log=sys.stderr):
         super().__init__(cfg, log)
         self.lost = 0.0
+        self.no_room = None  # m3 that found no room under the sea
         self.to_sea = 0.0
         self.discharge = None
         self.lost_each = None  # m3 out over the grid edges, each sediment
@@ -903,11 +949,12 @@ class StreamPower(_Counts, Process):
         sea = mean_sea_level(self.cfg.time.sealevel_curve, t.begin, t.end)
         if self.lost_each is None:
             self.lost_each = np.zeros(s.strata.nsed)
+            self.no_room = np.zeros(s.strata.nsed)
         self.discharge, lost, to_sea = erode_by_stream_power(
             s.top, s.strata, s.cellside, t.begin, t.end, sea, s.diameters,
             self.cfg.stream_power, s.mobility,
             s.rock_erodibility if s.rock_erodibility.size else None,
-            s.stability, lost_each=self.lost_each)
+            s.stability, lost_each=self.lost_each, no_room=self.no_room)
         self.lost += lost
         self.to_sea += to_sea
         bad = _first_nonfinite(self.discharge)
@@ -916,9 +963,14 @@ class StreamPower(_Counts, Process):
         return True
 
     def report_totals(self):
+        full = 0.0 if self.no_room is None else float(self.no_room.sum())
+        if full > 0:
+            self.say(f'  stream power: {full * 1e-9:g} km3 found no room '
+                     'under the sea near where it came in and left the '
+                     'model')
         self.say(f'  stream power brought {self.to_sea * 1e-9:g} km3 to the '
-                 f'sea and carried {self.lost * 1e-9:g} km3 out over the grid '
-                 'edges')
+                 f'sea and carried {(self.lost - full) * 1e-9:g} km3 out '
+                 'over the grid edges')
 
 
 # Hillslope diffusion
@@ -968,7 +1020,9 @@ class Tides(_Counts, Process):
         self.totals = TideTotals()
 
     def counts(self):
-        return 0.0, 0.0, self.totals.eroded
+        lost = self.totals.lost_each
+        n = 0 if lost is None else lost.size
+        return np.zeros(n), _each(lost, n), self.totals.eroded
 
     def describe(self):
         d = self.cfg.tide
@@ -976,8 +1030,10 @@ class Tides(_Counts, Process):
         text = (f'  tides: range {g(d.range)} m, period {g(d.period)} h, '
                 f'erosion factor {g(d.factor)} m/ka, critical velocity ' +
                 ' '.join(g(u) for u in d.critical_velocity) +
-                f' m/s, open sea below {g(d.open_depth)} m, excursion '
-                f'{g(d.excursion)} m')
+                f' m/s, sea at the grid edges below '
+                f'{g(d.open_depth)} m, excursion ' +
+                (f'at most {g(d.excursion)} m' if d.excursion > 0 else
+                 'from the current'))
         if len(d.time_curve):
             text += ', range times the time curve'
         self.say(text)
@@ -988,7 +1044,7 @@ class Tides(_Counts, Process):
         s.tide_velocity = move_by_tides(s.top, s.strata, s.cellside,
                                         t.begin, t.end, sea, s.diameters,
                                         self.cfg.tide, self.totals,
-                                        s.stability)
+                                        self.cfg.mixing_depth)
         if first:  # first step: written as initial state too
             s.writer.write(Record('TIDE_VELOCITY_MAP', s.tide_velocity))
         bad = _first_nonfinite(s.top)
@@ -997,18 +1053,25 @@ class Tides(_Counts, Process):
         return True
 
     def report_totals(self):
-        self.say(f'  tides took up {self.totals.eroded * 1e-9:g} km3 and '
-                 'laid it down where the water is quiet')
+        lost = _each(self.totals.lost_each, 0)
+        text = (f'  tides took up {self.totals.eroded * 1e-9:g} km3, laid '
+                f'down {(self.totals.eroded - lost.sum()) * 1e-9:g} km3 '
+                f'where the water is quiet and carried {lost.sum() * 1e-9:g} '
+                'km3 out to the sea over the grid edges')
+        if lost.sum() > 0:
+            text += (' (each sediment: ' +
+                     ' '.join(format_g(x * 1e-9) for x in lost) + ')')
+        self.say(text)
 
 
 def _check_tides(d, nsed):
     ok = d.critical_velocity.size == nsed and d.factor >= 0 and \
-        d.period > 0 and d.open_depth >= 0 and d.excursion > 0 and \
+        d.period > 0 and d.open_depth >= 0 and d.excursion >= 0 and \
         all(u > 0 for u in d.critical_velocity)
     if not ok:
         raise InputError(f'[tide]: critical_velocity needs one value above 0 '
-                         f'per sediment ({nsed}); factor and open_depth must '
-                         'be 0 or more, period and excursion above 0')
+                         f'per sediment ({nsed}); factor, open_depth and '
+                         'excursion must be 0 or more, period above 0')
 
 
 # Pelagic rain

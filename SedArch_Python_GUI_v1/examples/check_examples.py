@@ -41,6 +41,8 @@ which works on any result.
 
 from __future__ import annotations
 
+import math
+
 import os
 import struct
 import sys
@@ -54,15 +56,26 @@ from sedarch_check import (Result, measures, figure, colours,  # noqa: E402
                            read_gridb,
                            _section, TYPE_COLORS)
 
+# Sediments named by their role where the grain size does not tell them apart
+NAMES = {'08_ooid_ramp': ['ooids', 'skeletal sand'],
+         '13_basin_floor_lobes': ['sand, 0.105 mm', 'coarse mud (3 mm/s)',
+                                  'fine mud (1 mm/s)'],
+         '06_tidal_funnel': ['older ground', 'sand', 'mud'],
+         '21_incised_valley_fill': ['older ground', 'gravel', 'sand', 'mud']}
+
 # Section lines: (west-east row y in km, south-north column x in km)
-SECTIONS = {'01_scree_apron': (5.2, 3.5), '15_halfgraben_lake': (5.0, 8.0),
+SECTIONS = {'01_scree_apron': (5.2, 3.5), '06_tidal_funnel': (50.0, 100.0),
+            '15_halfgraben_lake': (5.0, 8.0),
             '16_thrustfront_wedge': (5.0, 6.0),
             '17_releasing_bend_trough': (5.0, 7.5),
+            '21_incised_valley_fill': (75.0, 90.0),
+            '08_ooid_ramp': (5.0, 2.5),
             '10_lagoon_ring': (5.0, 8.0), '12_pinnacle_field': (4.5, 7.5),
-            '13_basin_floor_lobes': (5.0, 10.0),
-            '14_gullied_slope': (4.5, 6.0),
+            '13_basin_floor_lobes': (32.0, 25.0),
+            '14_gullied_slope': (2.4, 6.0),
             '28_offset_fan_belt': (5.0, 5.5),
             '33_detachment_fold_growth': (5.0, 9.0),
+            '40_fan_delta_collapse': (3.0, 2.8),
             '43_pelagic_drape_ccd': (5.0, 7.0),
             '45_salt_withdrawal_minibasins': (2.0, 12.5),
             '52_synthetic_seismic_margin': (5.0, 11.5),
@@ -1305,10 +1318,7 @@ def sequence_report(r, name, folder, path):
     print(f'  land area of every step = the result (sea joined to the grid '
           f'edge) within {worst:.4f} km2')
     # Maps of the result
-    maps = {'SYSTEMS_TRACT': [], 'ACCOMMODATION': [], 'A_TO_S': []}
-    for k, v in read_gridb(os.path.join(folder, 'result.gridb')):
-        if k in maps:
-            maps[k].append(np.asarray(v))
+    maps = _step_maps(folder, ['SYSTEMS_TRACT'])
     code = {'FSST': 1, 'LST': 2, 'TST': 3, 'HST': 4}
     if len(maps['SYSTEMS_TRACT']) == n + 1:   # the starting record has one too (all 0)
         maps = {k: v[1:] for k, v in maps.items()}
@@ -1525,6 +1535,246 @@ def import_report(r, name, folder, path):
     print(f'  wrote {os.path.relpath(path, HERE)}')
 
 
+
+def _maps_of(folder, keys):
+    """All maps of the given keywords in the result, in step order"""
+    out = {k: [] for k in keys}
+    for k, v in read_gridb(os.path.join(folder, 'result.gridb')):
+        if k in out:
+            out[k].append(np.asarray(v, np.float64))
+    return out
+
+
+def _step_maps(folder, keys):
+    """The maps of the given keywords of the steps only, in step order: the
+    first is that of step 1. Results now also hold each map for the starting
+    surface (the first TIME); older ones have some of them from step 1 on"""
+    out = {k: [] for k in keys}
+    layer = -1
+    for k, v in read_gridb(os.path.join(folder, 'result.gridb')):
+        if k == 'TIME':
+            layer += 1
+        elif k in out and layer > 0:
+            out[k].append(np.asarray(v, np.float64))
+    return out
+
+
+def _patches(on):
+    """Labels (1, 2, ...; 0 outside) of the connected cells of a mask, the
+    four sides counted"""
+    lab = np.zeros(on.shape, np.int64)
+    n = 0
+    for i0, j0 in zip(*np.nonzero(on)):
+        if lab[i0, j0]:
+            continue
+        n += 1
+        lab[i0, j0] = n
+        todo = [(i0, j0)]
+        while todo:
+            i, j = todo.pop()
+            for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                if 0 <= a < on.shape[0] and 0 <= b < on.shape[1] and \
+                        on[a, b] and not lab[a, b]:
+                    lab[a, b] = n
+                    todo.append((a, b))
+    return lab, n
+
+
+def _quantiles(v, w, q):
+    """Quantiles q of the values v with the weights w"""
+    o = np.argsort(v)
+    c = np.cumsum(w[o])
+    return [float(v[o][min(np.searchsorted(c, p * c[-1]), v.size - 1)])
+            for p in q]
+
+
+def fan_delta_measures(r, folder, front=150.0, least=0.5):
+    """Numbers of the fan delta (40) at the end of the run. The front is the
+    first `front` m of the sea floor from the shore, the slope lies from
+    there to 250 m of water, the apron below it. least: thickness (m) from
+    which a cell counts as scar, lobe or deposit"""
+    cs = r.cellside
+    area = cs * cs
+    z0 = np.asarray(r.abs_top[0], np.float64)
+    z = np.asarray(r.abs_top[-1], np.float64)
+    sea = float(r.sea[-1])
+    th = np.clip(r.thickness(), 0, None).sum(0)
+    ix = np.arange(r.nx)
+    out = {'th': th, 'z': z, 'z0': z0}
+    # Shore of each row: the last land cell from the west
+    land = z >= sea
+    shore = np.where(land.all(0), r.nx - 1, np.argmin(land, axis=0) - 1)
+    shore0 = np.argmin(z0 >= sea, axis=0) - 1
+    out['advance'] = (shore - shore0) * cs
+    fed = (shore - shore0) * cs >= 100.0         # rows where the delta grew
+    out['fed'] = fed
+    n = int(round(front / cs))
+    fs, ss, sa, edge = [], [], [], []
+    zone = np.full(z.shape, 0)                   # 0 land, 1 front, 2 slope,
+    for j in range(r.ny):                        # 3 apron and floor
+        d = ix - shore[j]
+        zone[(d > 0) & (d <= n), j] = 1
+        deep = z[:, j] < sea - 250.0
+        zone[(d > n) & ~deep, j] = 2
+        zone[(d > n) & deep, j] = 3
+        if not fed[j]:
+            continue
+        s = shore[j]
+        fs.append((z[s, j] - z[s + n, j]) / (n * cs))
+        edge.append((z[s, j] - z[s + 1, j]) / cs)
+        k = s + n
+        e = int(np.argmax((ix > k) & deep))
+        if e > k:
+            ss.append((z[k, j] - z[e, j]) / ((e - k) * cs))
+        lobe = np.nonzero((ix > e) & (th[:, j] > least))[0]
+        if lobe.size and lobe[-1] > e:
+            f = min(lobe[-1], r.nx - 1)
+            sa.append((z[e, j] - z[f, j]) / ((f - e) * cs))
+    out['zone'] = zone
+
+    def deg(v):
+        v = np.degrees(np.arctan(np.array(v))) if len(v) else \
+            np.array([np.nan])
+        return float(np.mean(v)), float(v.min()), float(v.max())
+    out['front'], out['slope'], out['apron'] = deg(fs), deg(ss), deg(sa)
+    out['edge'] = deg(edge)
+    # Slope of the plain along the river, 0.2 km below the source to the shore
+    j = r.ny // 2
+    i0 = int(round(300.0 / cs))
+    i1 = max(shore[j], i0 + 1)
+    out['plain'] = math.degrees(math.atan((z[i0, j] - z[i1, j]) /
+                                          ((i1 - i0) * cs)))
+    vol = th * area
+    out['volume'] = float(vol.sum())
+    out['share'] = [float(vol[zone == k].sum() / vol.sum()) for k in range(4)]
+    under = (zone == 1) | (zone == 2)
+    out['thick'] = {}
+    for k, m in (('front', zone == 1), ('slope', zone == 2),
+                 ('both', under)):
+        t = th[m & (th > least) & fed[None, :]]
+        out['thick'][k] = (float(t.mean()), float(np.median(t)),
+                           float(t.max())) if t.size else (0.0, 0.0, 0.0)
+    # Failures: net change of the failures in each step
+    maps = _step_maps(folder, ['SLOPE_FAILURE_MAP'])['SLOPE_FAILURE_MAP']
+    each, single, scar, lobe = [], [], [], []
+    for m in maps:
+        cut = np.clip(-m, 0, None)
+        each.append(float(cut.sum()) * area)
+        lab, n = _patches(cut > least)
+        if n:
+            single += list(np.bincount(lab.ravel(),
+                                       cut.ravel())[1:] * area)
+        scar.append(cut[cut > least])
+        lobe.append(m[m > least])
+    out['each'] = np.array(each)
+    out['single'] = np.array(single)
+    out['scar'] = np.concatenate(scar) if scar else np.zeros(0)
+    out['lobe'] = np.concatenate(lobe) if lobe else np.zeros(0)
+    out['maps'] = maps
+    return out
+
+
+def fan_delta_report(r, name, folder, path):
+    """Fan delta collapse (40): slopes, thickness, failures and where the
+    sediment lies, against the Meganitis fan delta (Papatheodorou and
+    Ferentinos 1997; Lykousis et al. 2009; Beckers et al. 2018), and
+    fandelta.png"""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    m = fan_delta_measures(r, folder)
+    age = float(r.steps[-1]['time']) - float(r.steps[0]['time'])
+    adv = m['advance'][m['fed']]
+    print(f'  shore: moved seaward on {m["fed"].sum() * r.cellside / 1000:.1f}'
+          f' km of the coast, {adv.mean() if adv.size else 0:.0f} m on '
+          f'average, at most {m["advance"].max():.0f} m')
+    for k, t, v in (('front', 'front (first 150 m)', 14),
+                    ('slope', 'slope to 250 m of water', 8),
+                    ('apron', 'apron', 2)):
+        a, b, c = m[k]
+        print(f'  {t:26s} {a:5.1f} degrees ({b:.1f} to {c:.1f}); measured '
+              f'{v}')
+    a, b, c = m['edge']
+    print(f'  {"first cell off the shore":26s} {a:5.1f} degrees ({b:.1f} to '
+          f'{c:.1f})')
+    print(f'  {"plain along the river":26s} {m["plain"]:5.2f} degrees; '
+          'measured 1.1')
+    for k, (a, b, c) in m['thick'].items():
+        print(f'  thickness, {k:15s} mean {a:.1f}, median {b:.1f}, most '
+              f'{c:.1f} m; {a / age:.1f} m/ka')
+    print(f'  deposit {m["volume"] / 1e9:.3f} km3: ' + ', '.join(
+        f'{t} {100 * s:.0f} %' for t, s in zip(
+            ('land', 'front', 'slope', 'apron and floor'), m['share'])))
+    if m['each'].size:
+        e = m['each']
+        s = m['single']
+        print('  failed per step (net loss of the scars): '
+              f'{e.min():.2g} to {e.max():.2g} m3, median '
+              f'{np.median(e):.2g}; {e.sum() / 1e9:.3f} km3 in all, '
+              f'{100 * e.sum() / m["volume"]:.0f} % of the deposit')
+        if s.size:
+            q = np.percentile(s, [10, 50, 90])
+            print(f'  single scars: {s.size / e.size:.1f} per step, '
+                  f'{s.min():.2g} to {s.max():.2g} m3 (10, 50, 90 %: '
+                  f'{q[0]:.2g}, {q[1]:.2g}, {q[2]:.2g})')
+            for t, v in (('scars', m['scar']), ('lobes', m['lobe'])):
+                q = np.percentile(v, [10, 50, 90])
+                w = _quantiles(v, v, [0.5])[0]
+                print(f'  {t} deeper than 0.5 m: 10, 50, 90 % of the area '
+                      f'{q[0]:.1f}, {q[1]:.1f}, {q[2]:.1f} m, half of the '
+                      f'volume above {w:.1f} m, most {v.max():.1f} m')
+    cs = r.cellside / 1000
+    xk, yk = np.arange(r.nx) * cs, np.arange(r.ny) * cs
+    ext = [0, r.nx * cs, 0, r.ny * cs]
+    fig, ax = plt.subplots(2, 2, figsize=(13, 9))
+    a = ax[0, 0]
+    im = a.imshow(m['th'].T, origin='lower', extent=ext, cmap='viridis')
+    c = a.contour(xk, yk, m['z'].T, np.arange(-350, 1, 50), colors='w',
+                  linewidths=0.7)
+    a.clabel(c, fmt='%d', fontsize=7)
+    fig.colorbar(im, ax=a, label='m', shrink=0.8)
+    a.set_title('Deposit and depth at the end')
+    a = ax[0, 1]
+    if m['each'].size:
+        k = int(np.argmax(m['each']))
+        v = max(5.0, float(np.percentile(np.abs(m['maps'][k]), 99.5)))
+        im = a.imshow(m['maps'][k].T, origin='lower', extent=ext,
+                      cmap='RdBu', vmin=-v, vmax=v)
+        a.contour(xk, yk, np.asarray(r.abs_top[k + 1]).T, [r.sea[k + 1]],
+                  colors='k', linewidths=0.8)
+        fig.colorbar(im, ax=a, label='m (red: scar, blue: lobe)', shrink=0.8)
+        a.set_title('Largest failure, at '
+                    f'{float(r.steps[k + 1]["time"]):.2f} ka: '
+                    f'{m["each"][k] / 1e6:.2f} million m3')
+    a.set_xlabel('km')
+    a = ax[1, 0]
+    j = r.ny // 2
+    for k in np.linspace(0, len(r.steps) - 1, 7).round().astype(int):
+        a.plot(xk, np.asarray(r.abs_top[k])[:, j], lw=1,
+               label=f'{float(r.steps[k]["time"]):g} ka')
+    a.legend(fontsize=7)
+    a.set_xlabel('km')
+    a.set_ylabel('m')
+    a.set_title('Surface along the river')
+    a = ax[1, 1]
+    if m['single'].size:
+        a.hist(m['single'], bins=np.logspace(2, 8, 25), color='0.5')
+        a.set_xscale('log')
+        a.axvspan(4e3, 3e6, color='tab:orange', alpha=0.2,
+                  label='1995 failures, 4e3 to 3e6 m3 per site')
+        a.legend(fontsize=8)
+        a.set_xlabel('volume of a single scar (m3)')
+        a.set_ylabel('number')
+        a.set_title('Failures of all steps')
+    for a in ax[0]:
+        a.set_aspect('equal')
+        a.set_ylabel('km')
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
 # Water-depth windows of the Wheeler diagram (m, + below sea level): the
 # six windows of Ding et al. (2019), with the bounds of their code
 # (land 10 m and more above sea level, 0-10 m above it, then 0-10, 10-50,
@@ -1555,6 +1805,15 @@ def main(argv):
             print(f'{name}: no result yet')
             continue
         r = Result(res)
+        with open(os.path.join(HERE, name, 'run.toml'), encoding='utf-8') as f:
+            tables = f.read()
+        if not any(t in tables for t in ('[growth', '[pelagic',
+                                         '[carbonatePlatform',
+                                         '[paleoEnvironment')):
+            # Result names 1 mm carbonate; without these it is sand
+            r.names = [f'{d:g} mm' if n == 'carbonate' else n
+                       for n, d in zip(r.names, r.diam)]
+        r.names = NAMES.get(name, r.names)
         print(f'\n{name}')
         for k, v in measures(r).items():
             print(f'  {k:34s} {v}')
@@ -1581,6 +1840,600 @@ def main(argv):
             import_report(r, name, out, os.path.join(out, 'imported.png'))
         if os.path.exists(os.path.join(out, 'sequence.csv')):
             sequence_report(r, name, out, os.path.join(out, 'sequence.png'))
+
+
+def ooid_ramp_report(r, name, folder, path):
+    """The ooid ramp (08) against nature: the shore, the distances of the
+    2, 5 and 10 m contours from it, the share of ooids in the top 10 cm by
+    depth, the thickness and the steepest slope, and ramp.png"""
+    x = np.arange(r.nx) * r.cellside / 1000
+    z = [a.astype(np.float64) - s for a, s in zip(r.abs_top, r.sea)]
+
+    def contour(bed, depth):      # km from the west, median of the rows
+        out = []
+        for row in bed.T:
+            k = np.where(row > -depth)[0]
+            if len(k) and k[-1] + 1 < r.nx:
+                k = k[-1]
+                out.append(x[k] + (row[k] + depth) / (row[k] - row[k + 1]) *
+                           (x[1] - x[0]))
+        return float(np.median(out)) if out else math.nan
+
+    # today's sea level for the start too, as on the map
+    beds = (('start', r.abs_top[0].astype(np.float64) - r.sea[-1]),
+            ('end', z[-1]))
+    for label, bed in beds:
+        shore = contour(bed, 0)
+        print(f'  {label}: shore at {shore:.2f} km; water 2, 5 and 10 m deep '
+              + ', '.join(f'{contour(bed, d) - shore:.2f}'
+                          for d in (2, 5, 10)) +
+              ' km from it (map 0.7, 1.25, 2.9)')
+    print('  shore (km) at the sea level of the time: ' + ', '.join(
+        f'{float(r.time[k]):.1f} ka {contour(z[k], 0):.2f}'
+        for k in np.linspace(0, len(z) - 1, 8).round().astype(int)))
+    th = np.clip(r.thickness(), 0, None).astype(np.float64)
+    left = np.full(z[0].shape, 0.1)
+    ooid = np.zeros_like(left)    # m of ooids in the top 0.1 m
+    for t, f in zip(th[::-1], r.frac[:0:-1, 0]):
+        take = np.minimum(t, left)
+        ooid += take * f
+        left -= take
+    share = 100 * ooid / 0.1
+    bins = ((0, 1), (1, 2), (2, 5), (5, 10), (10, 15))
+    print('  ooids in the top 10 cm, by depth: ' + ', '.join(
+        f'{a}-{b} m {share[m].mean():.0f} %' for a, b in bins
+        for m in [(-z[-1] >= a) & (-z[-1] < b)] if m.any()) +
+        ' (nature: nearly pure to about 2 m, then skeletal sand)')
+    dz = (r.abs_top[-1] - r.abs_top[0]).astype(np.float64)
+    mean, sea = dz.mean(axis=1), z[-1] < 0
+    print(f'  thickest {mean.max():.1f} m at {x[mean.argmax()]:.1f} km (mean '
+          f'along the coast), {dz.max():.1f} m in one cell; less than 2 m in '
+          f'{100 * (dz[sea] < 2).mean():.0f} % of the sea (nature: up to '
+          'about 10 m, large areas less than 2 m)')
+    steep = [np.degrees(np.arctan(np.abs(np.diff(a, axis=0)) /
+                                  r.cellside)).max()
+             for a in (z[0].mean(axis=1)[:, None],
+                       z[-1].mean(axis=1)[:, None], z[-1])]
+    print(f'  steepest slope {steep[1]:.2f} degrees (mean along the coast; '
+          f'start {steep[0]:.2f}), {steep[2]:.2f} between two cells')
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(1, 2, figsize=(13, 4.4))
+    ax[0].plot(x, beds[0][1].mean(axis=1), 'k--', lw=1, label='start')
+    ax[0].plot(x, z[-1].mean(axis=1), 'k', lw=1.5, label='end')
+    shore = contour(z[-1], 0)
+    ax[0].plot([shore + d for d in (0, 0.7, 1.25, 2.9)], [0, -2, -5, -10],
+               'o', color='#d95f02', label='map (Loreau and Purser 1973)')
+    ax[0].axhline(0, color='#1f78b4', lw=0.8)
+    ax[0].set_xlim(0, 10)
+    ax[0].set_ylim(-13, 2)
+    ax[0].set_xlabel('km from the west')
+    ax[0].set_ylabel('m from the sea level at the end')
+    ax[0].set_title('bed, mean along the coast')
+    ax[0].legend(fontsize=8)
+    im = ax[1].pcolormesh(x, np.arange(r.ny) * r.cellside / 1000, share.T,
+                          shading='auto', cmap='YlOrBr', vmin=0, vmax=100)
+    lines = ax[1].contour(x, np.arange(r.ny) * r.cellside / 1000, z[-1].T,
+                          levels=[-10, -5, -2, 0], colors='k',
+                          linewidths=0.8, linestyles='solid')
+    ax[1].clabel(lines, fmt=lambda v: f'{abs(v):g} m', fontsize=8)
+    ax[1].set_xlim(0, 10)
+    ax[1].set_xlabel('km from the west')
+    ax[1].set_ylabel('km from the south')
+    ax[1].set_title('ooids in the top 10 cm; depth of the water')
+    fig.colorbar(im, ax=ax[1], label='%')
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def tidal_delta_report(r, name, folder, path):
+    """The Fly River delta (06) against nature: where the river's sediment
+    went, by the depth at the start, the accumulation rates, the channels of
+    the estuary, the advance of the prodelta slope and the peak currents.
+    path: None or the PNG of the change of the bed and the currents"""
+    x = np.arange(r.nx)[:, None] * r.cellside / 1000 * np.ones((1, r.ny))
+    z0, z1 = r.abs_top[0] - r.sea[0], r.abs_top[-1] - r.sea[-1]
+    dz, cell = z1 - z0, (r.cellside / 1000) ** 2          # m, km2
+    years = float(r.time[-1] - r.time[0]) * 1000
+    import tomllib
+    with open(os.path.join(HERE, name, 'run.toml'), 'rb') as f:
+        src = tomllib.load(f)['channel'][0]['sources'][0][3:]
+    supply = sum(src) * 365.25 * 86400 * years / 1e6      # Mm3 = m x km2
+    coast = 120.0
+    sea = (x >= coast) & (z0 < 0)
+    zones = (('estuary', (x < coast) & (z0 < 0), ''),
+             ('delta front, under 17 m', sea & (z0 > -17), '28 %, 1.7 cm/a'),
+             ('prodelta, 17-45 m', sea & (z0 <= -17) & (z0 > -45),
+              '26 %, 4.0 cm/a'),
+             ('distal, over 45 m', sea & (z0 <= -45), '1 %, 0.39 cm/a'),
+             ('islands and land', z0 >= 0, ''))
+    print(f'  river: {supply / 1000:.2f} km3 with pores in {years:g} years; '
+          'nature: Harris et al. (1993)')
+    left = kept = 100.0
+    th = r.thickness().clip(0)
+    own = None if r.prov is None or 'river' not in r.sources else \
+        (th * r.prov[1:, r.sources.index('river')]).sum(axis=0)
+    print('  net change of the ground (laid less eroded), and the river\'s '
+          'own sediment left there, in % of what the river brought:')
+    for label, m, nature in zones:
+        share = 100 * dz[m].sum() * cell / supply
+        left -= share
+        laid = th[:, m].sum()
+        mud = (th * r.frac[1:, -1])[:, m].sum() / laid if laid else 0
+        mine = '' if own is None else \
+            f', own {100 * own[m].sum() * cell / supply:5.1f} %'
+        if own is not None:
+            kept -= 100 * own[m].sum() * cell / supply
+        print(f'  {label:24s} net {share:6.1f} %{mine}, '
+              f'{dz[m].mean() / years * 100:6.2f} cm/a over '
+              f'{m.sum() * cell:.0f} km2, {mud * 100:.0f} % mud in what '
+              'was laid' + (f' (nature {nature})' if nature else ''))
+    print(f'  {"off the grid":24s} net {left:6.1f} %' +
+          ('' if own is None else f', own {kept:5.1f} %') +
+          ' (nature 45 %, with what stays in the estuary)')
+    fifth = max((len(r.time) - 1) // 5, 1)
+    print('  the same, one fifth of the run after the other: net % of what '
+          'the river brought in it (cm/a)')
+    for label, m, _ in zones[:4]:
+        print(f'  {label:24s} ' + ', '.join(
+            f'{100 * d * m.sum() * cell / supply * years / dt:.0f} '
+            f'({d / dt * 100:.2f})'
+            for k in range(0, 5 * fifth, fifth)
+            for d, dt in [((r.abs_top[k + fifth] - r.abs_top[k])[m].mean(),
+                           float(r.time[k + fifth] - r.time[k]) * 1000)]))
+    est = (x < coast) & (z0 < 0)
+    for label, m in (('estuary', est), ('head, x < 60 km', est & (x < 60)),
+                     ('outer part', est & (x >= 60))):
+        wet0, wet1 = m, (x < coast) & (z1 < 0) & \
+            ((x < 60) if 'head' in label else
+             (x >= 60) if 'outer' in label else True)
+        text = [f'{w.sum() * cell:.0f} km2' + (
+            f', mean depth {-z[w].mean():.1f} m, deepest '
+            f'{-z[w].min():.1f} m' if w.any() else '')
+            for w, z in ((wet0, z0), (wet1, z1))]
+        print(f'  open water, {label}: {text[0]}; at the end {text[1]}')
+
+    def advance(depths):                   # km, mean along the coast
+        return np.mean([((z1 > -d) & (x >= coast)).sum() -
+                        ((z0 > -d) & (x >= coast)).sum()
+                        for d in depths]) / r.ny * r.cellside / 1000
+    print(f'  advance of the slope: 20-40 m contours '
+          f'{advance(range(20, 41, 2)) * 1000 / years:.1f} m/a (nature about '
+          f'6), 10 m contour {advance([10]) * 1000 / years:.1f} m/a')
+    tide = _maps_of(folder, ['TIDE_VELOCITY_MAP'])
+    tide = tide.get('TIDE_VELOCITY_MAP') if tide else None
+    if tide is not None and len(tide):
+        for label, u, z in (('first step', tide[0], z0),
+                            ('last step', tide[-1], z1)):
+            u = np.asarray(u)
+            ch, fr = (x < coast) & (z < -2), (x >= coast) & (z > -17) & \
+                (z < -2)
+            print(f'  peak tidal current, {label}: channels median '
+                  f'{np.median(u[ch]):.2f}, highest tenth over '
+                  f'{np.percentile(u[ch], 90):.2f} m/s; front median '
+                  f'{np.median(u[fr]):.2f}, 15 km off the coast '
+                  f'{np.median(u[int(coast) + 15]):.2f} m/s')
+    if path:
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+        ext = (0, r.nx * r.cellside / 1000, 0, r.ny * r.cellside / 1000)
+        fig, ax = plt.subplots(2, 2, figsize=(14, 9))
+        for a, v, title, kw in (
+                (ax[0, 0], z0, 'surface at the start (m)',
+                 dict(cmap='terrain', vmin=-50, vmax=30)),
+                (ax[0, 1], z1, f'surface after {years:g} years (m)',
+                 dict(cmap='terrain', vmin=-50, vmax=30)),
+                (ax[1, 0], dz, 'change of the surface (m)',
+                 dict(cmap='RdBu', vmin=-12, vmax=12)),
+                (ax[1, 1], np.zeros_like(z0) if tide is None or
+                 not len(tide) else np.asarray(tide[-1]),
+                 'peak tidal current, last step (m/s)',
+                 dict(cmap='viridis', vmin=0, vmax=1.2))):
+            im = a.imshow(v.T, origin='lower', extent=ext, **kw)
+            a.contour(np.linspace(0, ext[1], r.nx), np.linspace(
+                0, ext[3], r.ny), z1.T, levels=[-45, -17, 0], colors='k',
+                linewidths=0.6, linestyles='solid')
+            a.set_title(title + '; lines: 0, 17 and 45 m deep at the end',
+                        fontsize=9)
+            a.set_xlabel('km')
+            fig.colorbar(im, ax=a, shrink=0.8)
+        fig.tight_layout()
+        fig.savefig(path, dpi=100)
+        plt.close(fig)
+
+
+def navy_report(r, name, folder, path):
+    """Navy Fan (13): what each flow of the history laid in the areas of the
+    fan, and the two measured beds alone (variants, where they have been run)
+    against nature. path: None or a PNG"""
+    from make_examples import NAVY_AREAS, NAVY_BEDS, navy_areas, navy_floor
+    cs = r.cellside / 1000
+    areas = navy_areas(navy_floor(r.cellside)[1], r.cellside)
+
+    def row(label, d):
+        v = [d[areas == k].sum() * cs * cs for k in (1, 2, 3, 4, 5, 0)]
+        print(f'  {label:28s}' + ''.join(f'{x:8.1f}' for x in v) +
+              f'   {d.min():6.2f} to {d.max():.2f} m')
+
+    print('  net volume, 1e6 m3 with pores: ' + ', '.join(NAVY_AREAS) +
+          ', beside the fan; change of the bed')
+    tops = np.asarray(r.abs_top, float)
+    steps = [k for k in range(1, len(tops))
+             if np.abs(tops[k] - tops[k - 1]).max() > 0]
+    for k in steps:
+        row(f'flow in the step to {float(r.time[k]) + 0.0:g} ka',
+            tops[k] - tops[k - 1])
+    row('all of them', tops[-1] - tops[0])
+    alone = {}
+    for bed, (sand, mud) in NAVY_BEDS.items():
+        res = os.path.join(folder, f'turbidite_{bed}', 'result.gridb')
+        if not os.path.exists(res):
+            continue
+        v = Result(res)
+        alone[bed] = np.asarray(v.abs_top[-1] - v.abs_top[0], float)
+        row(f'Turbidite {bed} alone', alone[bed])
+        print(f'  {"  nature (Bowen et al.)":28s}' + ''.join(
+            f'{a + b:8.1f}' for a, b in zip(sand, mud)))
+    if path is None:
+        return
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    ext = (0, r.nx * cs, 0, r.ny * cs)
+    x, y = (np.arange(r.nx) + 0.5) * cs, (np.arange(r.ny) + 0.5) * cs
+    show = [('six sandy flows, 10 to 7 ka ago (m)',
+             tops[steps[-2]] - tops[0], 3),
+            ('the muddy flow at the end (m)', tops[-1] - tops[steps[-2]],
+             0.5)] + [(f'Turbidite {b} alone (m)', d, 0.5)
+                      for b, d in alone.items()]
+    fig, ax = plt.subplots(1, 1 + len(show), figsize=(5.2 * (1 + len(show)),
+                                                      6.2))
+    for a, (label, d, most) in zip(ax, [('sea floor (m)', tops[0], 0)] +
+                                   show):
+        kw = dict(cmap='RdBu', vmin=-most, vmax=most) if most else \
+            dict(cmap='viridis', vmin=-1925, vmax=-1700)
+        im = a.imshow(d.T, origin='lower', extent=ext, **kw)
+        a.contour(x, y, tops[0].T, levels=np.arange(-1920, -1690, 20),
+                  colors='k', linewidths=0.3)
+        for k in range(1, 6):
+            a.contour(x, y, (areas == k).T.astype(float), levels=[0.5],
+                      colors='tab:orange', linewidths=0.7)
+        a.set_xlim(8, 47)
+        a.set_ylim(4, 55)
+        a.set_title(label, fontsize=10)
+        a.set_xlabel('km')
+        fig.colorbar(im, ax=a, shrink=0.8)
+    fig.tight_layout()
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+
+
+GULLY_TIMES = ((-40, 'LGS', 1.5), (-25, 'MGS', 2.1), (-18, 'lowstand', 1.8),
+               (0, 'sea floor', 1.4))  # ka, name, mean relief in nature (m)
+
+
+def gully_relief(z, cs, gullies, below, half=250.0):
+    """(relief, ridge, floor, width) in m of each gully at the distances
+    below (m) under its current source, means over 2 x half m down the slope;
+    NaN off the grid. Relief: the median height 62 to 138 m from the axis
+    less the lowest cell; width: between the points 0.1 m under the ridge"""
+    from make_examples import GULLY
+    nx, ny = z.shape
+    x, y = (np.arange(nx) + 0.5) * cs, (np.arange(ny) + 0.5) * cs
+    out = np.full((4, len(gullies), len(below)), np.nan)
+    for i, (axis, head) in enumerate(gullies):
+        for j, b in enumerate(below):
+            at = head + GULLY['ramp'] + b
+            if at + half > nx * cs:
+                continue
+            p = z[np.abs(x - at) < half].mean(0)
+            d = np.abs(y - axis)
+            ridge = np.median(p[(d > 62) & (d < 138)])
+            floor = p[d < 26].min()
+            wide = 0.0
+            for side in (y <= axis + cs / 2, y >= axis - cs / 2):
+                dd, pp = d[side], p[side]
+                o = np.argsort(dd)
+                dd, pp = dd[o], pp[o]
+                k = np.nonzero(pp >= ridge - 0.1)[0]
+                if len(k) and k[0] > 0:
+                    k = k[0]
+                    wide += dd[k - 1] + (dd[k] - dd[k - 1]) * (
+                        ridge - 0.1 - pp[k - 1]) / (pp[k] - pp[k - 1])
+            out[:, i, j] = ridge - floor, ridge, floor, wide
+    return out
+
+
+def gully_report(r, name, folder, path):
+    """Gullied slope (14): the four surfaces that Spinelli and Field (2001)
+    map, against nature. path: None or a PNG"""
+    from make_examples import eel_gullies, GULLY
+    cs = float(r.cellside)
+    gullies = eel_gullies(cs, r.ny * cs)
+    tops = np.asarray(r.abs_top, float)
+    times = np.asarray(r.time, float)
+    ks = [int(np.argmin(np.abs(times - t))) for t, _, _ in GULLY_TIMES]
+    far = np.arange(250.0, 10000.0, 250.0)
+    at = [250.0, 500.0, 1000.0, 2000.0, 3000.0, 4000.0]
+    print('  relief of the gullies (m) at distances below their sources')
+    print(f'  {"":26s}{"mean":>6s}{"nature":>8s}' + ''.join(
+        f'{b / 1000:6g}' for b in at) + ' km   width (m)  filled')
+    for k, (t, label, nature) in zip(ks, GULLY_TIMES):
+        a = gully_relief(tops[k], cs, gullies, far)
+        b = gully_relief(tops[k], cs, gullies, at)
+        whole = np.nanmean(a[0], 1)
+        print(f'  {label + f", {-t} ka ago":26s}{np.nanmean(a[0]):6.2f}'
+              f'{nature:8.1f}' + ''.join(
+                  f'{v:6.2f}' for v in np.nanmean(b[0], 0)) +
+              f'{np.nanmean(a[3]):12.0f}'
+              f'{int((whole < 0.5).sum()):6d} of {len(gullies)}')
+    print('  mud between the surfaces (m): on the ridges, on the floors')
+    for (k0, a0), (k1, a1) in zip(zip(ks, GULLY_TIMES),
+                                  zip(ks[1:], GULLY_TIMES[1:])):
+        u = gully_relief(tops[k0], cs, gullies, far)
+        v = gully_relief(tops[k1], cs, gullies, far)
+        print(f'  {a0[1] + " to " + a1[1]:26s}'
+              f'{np.nanmean(v[1] - u[1]):6.2f}{np.nanmean(v[2] - u[2]):6.2f}')
+    # heads: the least depth of today where the floor lies 0.5 m deep, about
+    # what the seismic lines of the paper resolve
+    x = (np.arange(r.nx) + 0.5) * cs
+    y = (np.arange(r.ny) + 0.5) * cs
+    for k, (t, label, _) in zip(ks, GULLY_TIMES):
+        deep = []
+        for axis, _ in gullies:
+            d = np.abs(y - axis)
+            rel = np.median(tops[k][:, (d > 62) & (d < 138)], 1) - \
+                tops[k][:, d < 26].min(1)
+            i = np.nonzero(rel >= 0.5)[0]
+            if len(i):
+                deep.append(-np.median(tops[-1][i[0], (d > 62) & (d < 138)]))
+        print(f'  heads, {label:19s}{min(deep):6.0f} to {max(deep):.0f} m of '
+              'water today')
+    if path is None:
+        return
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    fig = plt.figure(figsize=(13, 13.5))
+    grid = fig.add_gridspec(4, 1, height_ratios=[1.25, 1.25, 1.35, 1.0])
+    ext = (0, r.nx * cs / 1000, 0, r.ny * cs / 1000)
+    a = fig.add_subplot(grid[0])
+    # height above the ridge level: the slope itself taken away
+    rel = tops[-1] - np.percentile(tops[-1], 90, axis=1)[:, None]
+    im = a.imshow(rel.T, origin='lower', extent=ext, cmap='cividis',
+                  vmin=-2.5, vmax=0, aspect='auto')
+    c = a.contour(x / 1000, y / 1000, -tops[-1].T, colors='w',
+                  levels=np.arange(300, 800, 100), linewidths=0.8)
+    a.clabel(c, fmt='%d m')
+    src = [(h + GULLY['ramp']) / 1000 for _, h in gullies]
+    a.plot(src, [g / 1000 for g, _ in gullies], 'o', color='tab:red', ms=4)
+    a.set_title('sea floor at the end: height against the ridges (m); white: '
+                'water depth; red: where the currents start')
+    fig.colorbar(im, ax=a, pad=0.01)
+    a.set_ylabel('km along the slope')
+    a.set_xlabel('km down the slope')
+    a = fig.add_subplot(grid[1])
+    gain = tops[ks[1]] - tops[ks[0]] - (times[ks[1]] - times[ks[0]])
+    im = a.imshow(gain.T, origin='lower', extent=ext, cmap='magma', vmin=-0.6,
+                  vmax=0, aspect='auto')
+    a.set_title('what the currents took, 40 to 25 ka ago (m)')
+    a.set_ylabel('km along the slope')
+    a.set_xlabel('km down the slope')
+    fig.colorbar(im, ax=a, pad=0.01)
+    xs = float(np.interp(505, -tops[-1][:, 0], x))
+    i = int(xs / cs)
+    a = fig.add_subplot(grid[2])
+    for k in range(ks[0], len(tops)):
+        a.plot(y / 1000, tops[k][i], color='0.75', lw=0.5)
+    for k, (t, label, _), col in zip(ks, GULLY_TIMES, (
+            'tab:brown', 'tab:red', 'tab:blue', 'k')):
+        a.plot(y / 1000, tops[k][i], color=col, lw=1.6)
+        a.text(r.ny * cs / 1000 + 0.02, tops[k][i, -1], f'{label}\n{-t} ka',
+               color=col, va='center', fontsize=9)
+    a.set_xlim(0, r.ny * cs / 1000)
+    a.set_xlabel('km along the slope')
+    a.set_ylabel('m')
+    a.set_title(' ')
+    middle = a
+    a = fig.add_subplot(grid[3])
+    for k, (t, label, nature), col in zip(ks, GULLY_TIMES, (
+            'tab:brown', 'tab:red', 'tab:blue', 'k')):
+        b = gully_relief(tops[k], cs, gullies, far)[0]
+        n = np.isfinite(b).sum(0)
+        ok = n >= 3
+        a.plot(far[ok] / 1000, np.nanmean(b[:, ok], 0), 'o-', color=col,
+               ms=4, label=f'{label}, run')
+        a.axhline(nature, color=col, lw=0.9, ls='--')
+    a.plot([], [], 'k--', lw=0.9, label='nature: mean of each surface')
+    a.legend(fontsize=9, ncol=2)
+    a.set_ylim(0, 2.6)
+    a.set_xlabel('km below the source of the current')
+    a.set_ylabel('mean relief (m)')
+    fig.tight_layout()
+    box = middle.get_window_extent()
+    ve = (box.height / np.ptp(middle.get_ylim())) / (box.width / (r.ny * cs))
+    middle.set_title(
+        f'section along the slope {x[i] / 1000:.1f} km down, 500 m of water: '
+        f'a line each 1000 years; heights {ve:.0f} times too large')
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+
+
+SECONDS_PER_KA = 1000 * 365.25 * 86400
+
+
+def valley_measures(r, supply, low):
+    """Numbers of the Gironde run (21). supply: gravel, sand and mud of the
+    river (m3/s with pores); low: half of the tidal range (m). Lengths in
+    km, volumes in km3"""
+    from make_examples import _gironde
+    cs = r.cellside / 1000
+    x = np.arange(r.nx)[:, None] * cs * np.ones((1, r.ny))
+    y = np.ones((r.nx, 1)) * np.arange(r.ny)[None, :] * cs
+    up = 130.5 - x                                 # km inland of the mouth
+    inside = _gironde(x, y - 75)[1]
+    fill = inside & (up > 0) & (up <= 115)         # mouth to the bayline
+    t = np.array([float(v) for v in r.time])
+    rate = np.array(supply) * SECONDS_PER_KA / 1e9          # km3/ka
+    tops = np.array(r.abs_top)
+
+    def laid(k, m):
+        """River gravel, sand and mud lying in m at step k (km3)"""
+        s = np.minimum.accumulate(tops[k::-1], axis=0)[::-1]
+        th = np.diff(s, axis=0)
+        return (th[:, None] * r.frac[1:k + 1, 1:])[..., m].sum(
+            axis=(0, 2)) * cs * cs / 1000
+
+    end, late = len(t) - 1, int(np.argmin(np.abs(t + 4)))
+    out = {'supply': rate * (t[-1] - t[0]), 'time': t}
+    for key, m in (('valley', fill), ('inland', up > 115),
+                   ('beside', ~inside & (up > 0) & (up <= 115)),
+                   ('shelf', up <= 0)):
+        now, then = laid(end, m), laid(late, m)
+        out[key] = now / out['supply'] * 100
+        out[key + ' all'] = now.sum() / out['supply'].sum() * 100
+        out[key + ' late'] = (now - then) / (rate * (t[-1] - t[late])) * 100
+        out[key + ' late all'] = (now - then).sum() / (
+            rate.sum() * (t[-1] - t[late])) * 100
+    wet = np.array([tops[k] < r.sea[k] for k in range(len(t))])
+    reach = {'0-80 km': fill & (up <= 80), '80-115 km': fill & (up > 80)}
+    for key, m in reach.items():
+        out['open ' + key] = [(w & m).sum() * cs * cs for w in wet]
+        out['deep ' + key] = ((tops[-1] < r.sea[-1] - low) & m).sum() * \
+            cs * cs
+    # Along the valley: deepest node of the start in each section
+    rows = []
+    for d in (2, 10, 20, 40, 60, 75, 95, 115):
+        i = int(np.argmin(np.abs(up[:, 0] - d)))
+        j = int(np.where(inside[i], tops[0][i], np.inf).argmin())
+        th = np.clip(r.thickness()[:, i, j], 0, None)
+        mud, tot = r.frac[1:, 3, i, j], th.sum()
+        muddy = np.nonzero((mud > 0.6) & (th > 0.01))[0]
+        first = muddy[0] if len(muddy) else len(th)
+        base = r.surf[0][i, j]
+        flood = [k for k in range(1, len(t)) if base < r.sea[k] and
+                 tops[k][i, j] < r.sea[k]]
+        mix = (th[:, None] * r.frac[1:, :, i, j]).sum(0) / max(tot, 1e-9)
+        w = inside[i]
+        rows.append(dict(
+            km=d, start=tops[0][i, j], cut=tops[0][i, j] - base, fill=tot,
+            coarse=th[:first].sum(), mix=mix * 100,
+            late=th[late:].sum(), end=tops[-1][i, j],
+            mean=np.clip(tops[-1] - r.surf[0], 0, None)[i][w].mean(),
+            open=(wet[-1][i] & w).sum() / w.sum() * 100,
+            flood=t[flood[0]] if flood else np.nan))
+    out['rows'] = rows
+    # Front of the bayhead delta: going seaward from the bayline, the first
+    # section from where more than half of the valley is under water over
+    # 6 km
+    share = np.array([(wet[-1][i] & fill[i]).sum() / max(fill[i].sum(), 1)
+                      for i in range(r.nx)])
+    n = int(round(6 / cs))
+    out['front'] = np.nan
+    for i in np.nonzero(fill.any(axis=1))[0]:
+        if up[i, 0] >= 6 and (share[i:i + n] > 0.5).all():
+            out['front'] = float(up[i, 0])
+            break
+    return out
+
+
+def valley_report(r, name, folder, path):
+    """The fill of the Gironde valley (21) against nature: how much of the
+    river's gravel, sand and mud stays, the open estuary, the fill along
+    the valley and the delta at its head. path: None or a PNG"""
+    import tomllib
+    with open(os.path.join(HERE, name, 'run.toml'), 'rb') as f:
+        run = tomllib.load(f)
+    src = run['channel'][0]['sources'][0][4:]
+    low = run.get('tide', {}).get('range', 0) / 2
+    m = valley_measures(r, src, low)
+    s = m['supply']
+    print(f'  river: {s.sum():.1f} km3 with pores (gravel {s[0]:.1f}, sand '
+          f'{s[1]:.1f}, mud {s[2]:.1f})')
+    print('  where it lies at the end, % of the supply: all (gravel, sand, '
+          'mud); and of what came in the last 4 ka')
+    for key, label in (('valley', 'valley, mouth to bayline'),
+                       ('inland', 'inland of the bayline'),
+                       ('beside', 'beside the valley'),
+                       ('shelf', 'shelf')):
+        print(f'  {label:26s}' + ';'.join(
+            f' {m[key + e + " all"]:5.1f} (' + ', '.join(
+                f'{v:.0f}' for v in m[key + e]) + ')' for e in ('', ' late')))
+    print('  nature today: all of the sand and about 75 % (Allen and '
+          'Posamentier 1993) or 40 % (Kapsimalis et al. 2004) of the fines '
+          'stay in the estuary')
+    t = m['time']
+    print('  open water in the valley (km2), nature about 560 today:')
+    for key in ('0-80 km', '80-115 km'):
+        print(f'  {key:12s}' + ', '.join(
+            f'{-v:g} ka {m["open " + key][int(np.argmin(np.abs(t - v)))]:.0f}'
+            for v in (-10, -8, -6, -4, -2, 0)) +
+              f'; below low water today {m["deep " + key]:.0f}')
+    print('  along the valley, at its deepest node of the start (m): floor '
+          'at the start, cut deeper, fill (since 4 ka), river bed at its '
+          'base (layers of up to 60 % mud), gravel/sand/mud of the fill '
+          '(%), surface at the end; mean fill and open part (%) of the '
+          'section; first under the sea (ka)')
+    for q in m['rows']:
+        print(f'  {q["km"]:4d} km {q["start"]:6.1f} {q["cut"]:5.1f} '
+              f'{q["fill"]:5.1f} ({q["late"]:4.1f}) {q["coarse"]:5.1f}  ' +
+              '/'.join(f'{v:.0f}' for v in q['mix'][1:]) +
+              f'  {q["end"]:6.1f};  {q["mean"]:5.1f} {q["open"]:4.0f} %; '
+              f'{q["flood"]:g}')
+    print(f'  front of the bayhead delta (half of the valley filled): '
+          f'{m["front"]:.0f} km from the mouth')
+    tide = _maps_of(folder, ['TIDE_VELOCITY_MAP'])
+    tide = tide.get('TIDE_VELOCITY_MAP') if tide else None
+    cs = r.cellside / 1000
+    up = 130.5 - np.arange(r.nx) * cs
+    if tide is not None and len(tide):
+        print('  peak tidal current at the end, strongest in the section '
+              '(m/s): ' + ', '.join(
+                  f'{d} km {np.asarray(tide[-1])[np.argmin(np.abs(up - d))].max():.2f}'
+                  for d in (-10, 2, 20, 40, 60)))
+    if path is None:
+        return
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    ext = (up[0], up[-1], 0, r.ny * cs)
+    fig = plt.figure(figsize=(14, 10))
+    gs = fig.add_gridspec(3, 2, height_ratios=[1, 1, 1.4])
+    total = r.surf[-1] - r.surf[0]
+    k4 = int(np.argmin(np.abs(t + 4)))
+    for pos, v, lines, title, kw in (
+            (gs[0, 0], r.abs_top[0], r.abs_top[0] - r.sea[1],
+             'surface at 18 ka BP (m); line: the shore',
+             dict(cmap='terrain', vmin=-120, vmax=60)),
+            (gs[0, 1], r.abs_top[-1], r.abs_top[-1],
+             'surface today (m); line: the shore',
+             dict(cmap='terrain', vmin=-120, vmax=60)),
+            (gs[1, 0], total, r.abs_top[-1], 'thickness of the fill (m)',
+             dict(cmap='viridis', vmin=0, vmax=40)),
+            (gs[1, 1], r.abs_top[-1] - r.abs_top[k4], r.abs_top[-1],
+             'change of the surface since 4 ka BP (m)',
+             dict(cmap='RdBu', vmin=-15, vmax=15))):
+        a = fig.add_subplot(pos)
+        im = a.imshow(v.T, origin='lower', extent=ext, aspect='auto', **kw)
+        a.contour(up, np.arange(r.ny) * cs, lines.T, levels=[0],
+                  colors='k', linewidths=0.6)
+        a.set_ylim(40, 110)
+        a.set_title(title, fontsize=9)
+        a.set_xlabel('km inland of the mouth')
+        fig.colorbar(im, ax=a)
+    a = fig.add_subplot(gs[2, :])
+    j = int(round(75 / cs))
+    _section(a, r, up, r.surf[:, :, j], colours(r)[:, :, j],
+             'Section along the axis of the valley (m)')
+    a.set_xlim(120, -100)
+    a.set_ylim(-130, 25)
+    a.set_xlabel('km inland of the mouth')
+    fig.tight_layout()
+    fig.savefig(path, dpi=100)
+    plt.close(fig)
 
 
 if __name__ == '__main__':

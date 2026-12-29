@@ -144,6 +144,13 @@ def setup_provenance(cfg, nclass, log):
     p.pelagic_source = _source_index(p.sources, p.pelagic) \
         if pelagic_on(cfg.pelagic) else 0
 
+    # Sand the drift brings in at a given rate ([wave_currents] *_inflow)
+    if not _valid_name(p.edge_inflow):
+        raise InputError(f"[provenance] edge_inflow: '{p.edge_inflow}"
+                         f'{_NAME_MSG}')
+    if any(not isinstance(x, str) for x in cfg.wave_currents.inflow):
+        p.edge_source = _source_index(p.sources, p.edge_inflow)
+
     units = cfg.bedrock
     names = _names_of(p.bedrock_unit, len(units), p.basement, False,
                       'bedrock_unit')
@@ -196,6 +203,17 @@ def expand_provenance(cfg, diameters):
                 out[3 + k * g + t, j] = tab[3 + k, j]
             isrc += 1
         grp.sources = out
+
+    # Supply over the edges by the longshore drift: its own copy
+    w = cfg.wave_currents
+    for i, x in enumerate(w.inflow):
+        if isinstance(x, str):
+            continue
+        if x.size != nclass:
+            raise InputError('[wave_currents]: the supply over the '
+                             f'{("west", "east", "south", "north")[i]} edge '
+                             f'needs one value per sediment ({nclass})')
+        w.inflow[i] = into_source(x, p.edge_source, g)
 
     # Growth: the copy of its source
     for i, grp in enumerate(cfg.growth):
